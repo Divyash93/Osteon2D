@@ -126,8 +126,8 @@ Godot does not pack unknown file types by default. Under **Project > Export > Re
 
 Open **Window > Package Manager**, click **+**, then one of:
 
-- **Add package from git URL...** and paste `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.2`
-  (change `v0.2.2` to the release you want);
+- **Add package from git URL...** and paste `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.3`
+  (change `v0.2.3` to the release you want);
 - **Add package from tarball...** and pick `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases);
 - **Add package from disk...** and pick `runtimes/unity/com.osteon2d.runtime/package.json` in the source code.
 

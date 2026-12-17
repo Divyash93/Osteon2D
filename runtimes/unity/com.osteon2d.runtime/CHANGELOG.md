@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.3] - 2026-12-18
+
+### Changed
+- Version number matches the Osteon2D 0.2.3 editor. No runtime changes.
+
 ## [0.2.2] - 2026-12-17
 
 ### Changed
