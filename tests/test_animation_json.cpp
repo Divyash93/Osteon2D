@@ -140,14 +140,15 @@ static std::string readFile(const char* path) {
 }
 
 TEST(json_reads_user_photoshop_export) {
-    std::string text = readFile("C:/Users/me/Desktop/images/charachter.json");
-    if (text.empty()) { std::printf("    (skipped: user file not found)\n"); return; }
+    const char* file = std::getenv("OSTEON_TEST_PS_EXPORT"); // a Photoshop-to-Spine export on this machine
+    std::string text = file ? readFile(file) : std::string();
+    if (text.empty()) { std::printf("    (skipped: set OSTEON_TEST_PS_EXPORT to the export's .json)\n"); return; }
     SkeletonData d;
     JsonResult r = readSkeletonJson(text, d);
     CHECK(r.ok);
     CHECK(d.bones.size() == 1);
     CHECK(d.slots.size() == 18);
-    CHECK(d.imagesPath == "C:/Users/me/Desktop/images/");
+    CHECK(!d.imagesPath.empty());
     const Attachment* head = d.findAttachment(0, d.findSlot("Head"), "Head");
     CHECK(head != nullptr);
     if (head) { CHECK_NEAR(head->width, 163, 1e-4); CHECK_NEAR(head->x, 1021.5, 1e-4); }
@@ -238,7 +239,7 @@ TEST(json_export_compat_sample) {
     const char* out = std::getenv("OSTEON_EXPORT_SAMPLE");
     if (!out) return;
     SkeletonData d;
-    d.imagesPath = "C:/Users/me/Desktop/images/";
+    d.imagesPath = "./images/";
     BoneData root; root.name = "root";
     BoneData hip; hip.name = "hip"; hip.parent = 0; hip.x = 989; hip.y = -1000; hip.rotation = 90; hip.length = 180;
     BoneData chest; chest.name = "chest"; chest.parent = 1; chest.x = 180; chest.length = 160;

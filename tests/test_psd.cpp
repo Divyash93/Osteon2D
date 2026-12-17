@@ -1,6 +1,7 @@
 // PSD reader: layers, bounds, visibility, groups, raw + RLE pixels, unsupported files.
 #include "Test.h"
 #include "Psd.h"
+#include <cstdlib>
 #include "test_psd.h"
 
 using namespace osteon;
@@ -85,9 +86,11 @@ TEST(psd_rejects_unsupported_files) {
     CHECK(!readPsd("C:/definitely/not/here.psd", doc, err));
 }
 
-// A real Photoshop file, when present on this machine (skipped otherwise, like the Spineboy checks).
+// A real Photoshop file named by OSTEON_TEST_PSD (skipped when it is not set, like the Spineboy checks).
 TEST(psd_reads_real_photoshop_file_if_present) {
-    for (const char* path : {"C:/Users/me/Desktop/charachter.psd", "C:/Users/me/Desktop/Golden Spike.psd"}) {
+    const char* given = std::getenv("OSTEON_TEST_PSD");
+    if (!given) { std::printf("    (skipped: set OSTEON_TEST_PSD to a .psd file)\n"); return; }
+    for (const char* path : {given}) {
         FILE* f = std::fopen(path, "rb");
         if (!f) { std::printf("    (skipped: %s not found)\n", path); continue; }
         std::fclose(f);

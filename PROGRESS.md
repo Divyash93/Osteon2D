@@ -4,7 +4,7 @@ Status as of 2026-10-29 (second batch). The columns are tracked separately, and 
 
 - **Impl**: code exists and is wired into the app.
 - **Unit**: covered by an automated test (`build.bat test` runs 47 engine tests and 15 editor tests, all passing).
-- **App**: exercised by hand in the running `Osteon.exe` against the user's images (`C:\Users\me\Desktop\images`), with screenshots taken during development.
+- **App**: exercised by hand in the running `Osteon.exe` against the user's images (kept on the developer's computer), with screenshots taken during development.
 - **vs Spine**: compared with the running Spine 4.2.x-era behaviour or the public format specification. *partial* means the behaviour follows documented semantics but has not been compared side by side.
 
 | Feature | Impl | Unit | App | vs Spine | Notes |

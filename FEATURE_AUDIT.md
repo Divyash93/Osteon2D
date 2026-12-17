@@ -60,7 +60,7 @@ Spine binaries were not opened with Ghidra or REA disassembly. The editor is a J
 - Skeleton: bones (parent, length, x, y, rotation, scaleX, scaleY, shearX, shearY, inherit, color), slots (bone, color, dark, attachment, blend), IK, transform, path and physics constraints, skins → slot → attachment, events, animations.
 - Attachments: region, mesh (uvs, triangles, vertices weighted or unweighted, hull, edges), linkedmesh, boundingbox, path, point, clipping.
 - Animation timelines: bone (rotate, translate/x/y, scale/x/y, shear/x/y, inherit), slot (attachment, rgba, rgb, alpha, rgba2), deform, drawOrder, events, ik, transform, path, physics. Curves: linear, stepped, and cubic Bezier, with 4 floats per value.
-- U: the user's file is a Photoshop-to-Spine export with 18 slots on root and region attachments with x/y/width/height. Its images live in `C:/Users/me/Desktop/images/`.
+- U: the user's file is a Photoshop-to-Spine export with 18 slots on root and region attachments with x/y/width/height. Its images live in a separate images folder on the developer's computer.
 
 ## Interop findings from importing Osteon output into Spine 4.3.26 (O, black-box)
 - **Version gate:** Import Data rejects JSON whose `skeleton.spine` differs from the editor's own version ("The Spine version must be the same version that exported the data file"). The Trial always runs the latest, so Osteon offers a 4.3 export target.

@@ -12,7 +12,7 @@ using namespace osteon;
 namespace fs = std::filesystem;
 
 static std::string freshDir(const char* name) {
-    fs::path p = fs::path("C:/Users/me/AppData/Local/Temp/claude/C--Users-me-Desktop-Spine2d/6ebadf2a-6fff-49be-89a9-f30b11a3bb0f/scratchpad/psdtest") / name;
+    fs::path p = fs::temp_directory_path() / "osteon_psdtest" / name;
     std::error_code ec;
     fs::remove_all(p, ec);
     fs::create_directories(p, ec);

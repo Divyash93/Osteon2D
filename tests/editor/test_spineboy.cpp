@@ -6,10 +6,19 @@
 #include "Gfx.h"
 #include "Util.h"
 #include <cmath>
+#include <cstdlib>
 
 using namespace osteon;
 
-static const char* kDir = "C:/Users/me/Desktop/Spine2d/samples/spineboy_test";
+// Spine's Spineboy example is not part of this repository: OSTEON_SPINEBOY_DIR names its folder, otherwise it is looked for
+// in samples/spineboy_test here or in a Spine2d checkout next to this one (the checks are skipped when it is not found).
+static std::string spineboyDir() {
+    if (const char* e = std::getenv("OSTEON_SPINEBOY_DIR")) return e;
+    for (const char* rel : {"samples/spineboy_test", "../Spine2d/samples/spineboy_test"})
+        if (fileExists(test::repoPath(std::string(rel) + "/spineboy-pro.json"))) return test::repoPath(rel);
+    return test::repoPath("samples/spineboy_test");
+}
+static const std::string kDir = spineboyDir();
 
 static bool openSpineboy(Document& doc) {
     std::string json = joinPath(kDir, "spineboy-pro.json");

@@ -6,7 +6,7 @@
 		"width": 0.0,
 		"height": 0.0,
 		"fps": 30.0,
-		"images": "C:/Users/me/Desktop/images/"
+		"images": "./images/"
 	},
 	"bones": [
 		{
