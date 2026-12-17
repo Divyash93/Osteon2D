@@ -50,7 +50,16 @@ Bug reports and suggestions are very welcome. Every one helps make Osteon2D bett
 
 ## Showcase
 
-Everything below was rigged and animated in Osteon2D: one character (CyberCoat, 66 bones, 42 slots, 37 animations) with a cape that follows through, a hoverboard, an axe with a glowing trail and impact effects. The GIFs are rendered from the project.
+**The sample character** (22 bones, weighted meshes, leg IK and springy hair) with four animations. It comes with Osteon: open it from the Home window, or find it in [`samples/showcase`](samples/showcase) with its exported JSON and atlas, ready for the runtimes.
+
+<p align="center">
+  <img src="docs/images/showcase2-idle.gif" alt="Sample character: idle" width="23%">
+  <img src="docs/images/showcase2-walk.gif" alt="Sample character: walk" width="23%">
+  <img src="docs/images/showcase2-run.gif" alt="Sample character: run" width="23%">
+  <img src="docs/images/showcase2-jump.gif" alt="Sample character: jump" width="23%">
+</p>
+
+**CyberCoat:** everything below was rigged and animated in Osteon2D: one character (CyberCoat, 66 bones, 42 slots, 37 animations) with a cape that follows through, a hoverboard, an axe with a glowing trail and impact effects. The GIFs are rendered from the project.
 
 <p align="center">
   <img src="docs/images/showcase-spin-slash.gif" alt="Axe dash, jump and spin slash" width="31%">

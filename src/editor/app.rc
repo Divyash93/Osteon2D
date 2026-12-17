@@ -5,6 +5,22 @@ IDI_APP ICON "app.ico"
 302 RCDATA "../../assets/branding/app_icon_96.png"
 303 RCDATA "../../runtimes/web/osteon.js"          // File > Export > Web page puts the web runtime into the page
 304 RCDATA "../../runtimes/web/osteon-webgl.js"
+// The sample character on the Home window (Home.cpp kSampleFiles lists the same ids).
+320 RCDATA "../../samples/showcase/showcase.ost"
+321 RCDATA "../../samples/showcase/images/arm_back_fore.png"
+322 RCDATA "../../samples/showcase/images/arm_back_upper.png"
+323 RCDATA "../../samples/showcase/images/arm_front_fore.png"
+324 RCDATA "../../samples/showcase/images/arm_front_upper.png"
+325 RCDATA "../../samples/showcase/images/hand_back.png"
+326 RCDATA "../../samples/showcase/images/hand_front.png"
+327 RCDATA "../../samples/showcase/images/head.png"
+328 RCDATA "../../samples/showcase/images/shin_back.png"
+329 RCDATA "../../samples/showcase/images/shin_front.png"
+330 RCDATA "../../samples/showcase/images/shoe_back.png"
+331 RCDATA "../../samples/showcase/images/shoe_front.png"
+332 RCDATA "../../samples/showcase/images/thigh_back.png"
+333 RCDATA "../../samples/showcase/images/thigh_front.png"
+334 RCDATA "../../samples/showcase/images/torso.png"
 1 24 "app.manifest"
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 0,2,1,0

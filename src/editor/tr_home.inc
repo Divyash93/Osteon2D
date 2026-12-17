@@ -8,6 +8,8 @@
 {"New project", {"Nuevo proyecto", "Nouveau projet", "Neues Projekt", "Novo projeto", "नया प्रोजेक्ट", "新建项目", "新規プロジェクト"}},
 {"Open project...", {"Abrir proyecto...", "Ouvrir un projet...", "Projekt öffnen...", "Abrir projeto...", "प्रोजेक्ट खोलें...", "打开项目...", "プロジェクトを開く..."}},
 {"Import PSD...", {"Importar PSD...", "Importer un PSD...", "PSD importieren...", "Importar PSD...", "PSD आयात करें...", "导入 PSD...", "PSDを読み込む..."}},
+{"Open sample character", {"Abrir personaje de ejemplo", "Ouvrir le personnage d'exemple", "Beispielfigur öffnen", "Abrir personagem de exemplo", "नमूना कैरेक्टर खोलें", "打开示例角色", "サンプルキャラクターを開く"}},
+{"Could not unpack the sample character", {"No se pudo extraer el personaje de ejemplo", "Impossible d'extraire le personnage d'exemple", "Die Beispielfigur konnte nicht entpackt werden", "Não foi possível extrair o personagem de exemplo", "नमूना कैरेक्टर नहीं निकाला जा सका", "无法解压示例角色", "サンプルキャラクターを展開できませんでした"}},
 {"Home", {"Inicio", "Accueil", "Start", "Início", "होम", "主页", "ホーム"}},
 {"Learn Osteon", {"Aprende Osteon", "Apprendre Osteon", "Osteon lernen", "Aprenda o Osteon", "Osteon सीखें", "学习 Osteon", "Osteon を学ぶ"}},
 {"Step-by-step guide", {"Guía paso a paso", "Guide pas à pas", "Schritt-für-Schritt-Anleitung", "Guia passo a passo", "चरण-दर-चरण गाइड", "分步指南", "ステップバイステップのガイド"}},

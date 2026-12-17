@@ -10,6 +10,7 @@ This guide takes you from a picture to an animated character playing in your gam
 2. You need Windows 10 or 11 (64-bit). A Direct3D 11 graphics card is used when there is one; otherwise Osteon draws with the built-in software renderer.
 3. Osteon opens on the **Home** window:
    - **New project** starts from an empty rig. **Open project...** and **Import PSD...** are next to it.
+   - **Open sample character** opens a ready-made character with idle, walk, run and jump animations, to play and take apart. It is copied to `Documents\Osteon Samples\showcase`, so you can change and save it.
    - **Recent** lists your projects (grid or list view, with a filter). Right-click one to remove it from the list.
    - **Learn Osteon** links to the step-by-step getting-started page, the website and the source.
    - Close Home with Esc. Open it again from **Help > Home**.

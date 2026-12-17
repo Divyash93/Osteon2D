@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <shlobj.h>
 
 namespace osteon {
 
@@ -19,6 +20,52 @@ namespace {
 const char* kLearnUrl = "https://divyash93.github.io/Osteon2D/getting-started.html";
 const char* kGithubUrl = "https://github.com/Divyash93/Osteon2D";
 const char* kDocsUrl = "https://divyash93.github.io/Osteon2D/";
+
+// The sample character, built into Osteon.exe (app.rc ids 320 and up) so every copy has it, with or without the installer.
+struct SampleFile { int id; const char* name; };
+const SampleFile kSampleFiles[] = {
+    {320, "showcase.ost"},
+    {321, "images/arm_back_fore.png"},
+    {322, "images/arm_back_upper.png"},
+    {323, "images/arm_front_fore.png"},
+    {324, "images/arm_front_upper.png"},
+    {325, "images/hand_back.png"},
+    {326, "images/hand_front.png"},
+    {327, "images/head.png"},
+    {328, "images/shin_back.png"},
+    {329, "images/shin_front.png"},
+    {330, "images/shoe_back.png"},
+    {331, "images/shoe_front.png"},
+    {332, "images/thigh_back.png"},
+    {333, "images/thigh_front.png"},
+    {334, "images/torso.png"},
+};
+
+// Where the sample is unpacked: Documents\Osteon Samples (the test data folder when OSTEON_DATA_DIR is set), so people find it and can save their changes.
+std::string sampleDir() {
+    std::string base;
+    PWSTR p = nullptr;
+    if (_wgetenv(L"OSTEON_DATA_DIR")) base = appDataDir();
+    else if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &p))) base = joinPath(narrow(p), "Osteon Samples");
+    else base = joinPath(appDataDir(), "samples");
+    CoTaskMemFree(p);
+    return joinPath(base, "showcase");
+}
+
+// Unpacks any sample file that is missing (a file the person already has, perhaps changed, is kept) and returns the project path, or "" on failure.
+std::string unpackSample() {
+    const std::string dir = sampleDir();
+    if (!makeDirs(joinPath(dir, "images"))) return {};
+    for (const SampleFile& f : kSampleFiles) {
+        const std::string path = joinPath(dir, f.name);
+        if (fileExists(path)) continue;
+        HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(f.id), RT_RCDATA);
+        HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
+        const char* data = g ? (const char*)LockResource(g) : nullptr;
+        if (!data || !writeTextFile(path, std::string(data, SizeofResource(nullptr, r)))) return {};
+    }
+    return joinPath(dir, "showcase.ost");
+}
 
 ImU32 withAlpha(ImU32 c, float k) {
     unsigned a = (unsigned)(((c >> 24) & 0xFF) * std::max(0.0f, std::min(1.0f, k)));
@@ -218,6 +265,11 @@ void Editor::homeWindow() {
     auto changed = [&] { return before != std::vector<std::string>{doc.projectPath, std::to_string(doc.data.bones.size()), std::to_string(doc.data.slots.size())}; };
     if (sideRow("##homeopen", Icon::Folder, tr("Open project..."), false)) { showHome = false; cmdOpen(); if (!changed()) openHome(); }
     if (sideRow("##homepsd", Icon::Psd, tr("Import PSD..."), false)) { showHome = false; cmdImportPsd(); if (!changed()) openHome(); }
+    if (sideRow("##homesample", Icon::Skeleton, tr("Open sample character"), false)) {
+        std::string path = unpackSample();
+        if (path.empty()) setStatus(tr("Could not unpack the sample character"));
+        else { showHome = false; openPath(path); }
+    }
     y += 6 * u;
     dl->AddLine(ImVec2(sx, y), ImVec2(sx + sw, y), colBorder);
     y += 10 * u;
