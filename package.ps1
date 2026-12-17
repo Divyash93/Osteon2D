@@ -16,7 +16,7 @@ param([switch]$RequireSigning)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
-$version = '0.2.1'
+$version = '0.2.2'
 if ((Get-Content "$root\src\editor\app.rc" -Raw) -match 'VALUE "ProductVersion", "([^"]+)"') { $version = $Matches[1] }
 Write-Host "Packaging Osteon $version"
 

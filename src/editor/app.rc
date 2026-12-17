@@ -23,8 +23,8 @@ IDI_APP ICON "app.ico"
 334 RCDATA "../../samples/showcase/images/torso.png"
 1 24 "app.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,2,1,0
-PRODUCTVERSION 0,2,1,0
+FILEVERSION 0,2,2,0
+PRODUCTVERSION 0,2,2,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -34,8 +34,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Osteon 2D skeletal animation editor"
       VALUE "ProductName", "Osteon"
-      VALUE "FileVersion", "0.2.1"
-      VALUE "ProductVersion", "0.2.1"
+      VALUE "FileVersion", "0.2.2"
+      VALUE "ProductVersion", "0.2.2"
       VALUE "OriginalFilename", "Osteon.exe"
     END
   END

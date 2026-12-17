@@ -5,7 +5,7 @@
 // (runtimes/tests/check_runtimes.ps1). Licensed under the Osteon 2D Community License 1.0 (LICENSE).
 // No dependencies; works in browsers (ES module) and in Node 18+.
 
-export const VERSION = "0.2.1";
+export const VERSION = "0.2.2";
 
 const DEG_RAD = Math.PI / 180;
 const RAD_DEG = 180 / Math.PI;
