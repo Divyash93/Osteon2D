@@ -1961,6 +1961,74 @@ int Document::importPsd(const std::string& psdPath, std::string& error, int* hid
     return (int)vis.size();
 }
 
+std::vector<AutoRigPart> Document::autoRigParts(std::vector<int>* slots) const {
+    std::vector<AutoRigPart> parts;
+    if (slots) slots->clear();
+    if (data.bones.empty()) return parts;
+    Skeleton setupSk(data);
+    setupSk.updateWorldTransform(Physics::None);
+    for (int si = 0; si < (int)data.slots.size(); si++) {
+        const SlotData& slot = data.slots[si];
+        if (slot.bone != 0 || slot.attachment.empty()) continue;
+        const Attachment* a = nullptr;
+        for (const Skin& skin : data.skins)
+            if ((a = skin.get(si, slot.attachment))) break;
+        if (!a) continue;
+        std::vector<Vec2> local;
+        if (a->type == AttachmentType::Region) {
+            const float c = cosDeg(a->rotation), s = sinDeg(a->rotation);
+            for (int k = 0; k < 4; k++) {
+                float lx = (k == 1 || k == 2 ? 0.5f : -0.5f) * a->width * a->scaleX;
+                float ly = (k >= 2 ? 0.5f : -0.5f) * a->height * a->scaleY;
+                local.push_back({a->x + lx * c - ly * s, a->y + lx * s + ly * c});
+            }
+        } else if (a->type == AttachmentType::Mesh && !a->isWeighted()) {
+            for (size_t i = 0; i + 1 < a->vertices.size(); i += 2) local.push_back({a->vertices[i], a->vertices[i + 1]});
+        }
+        if (local.empty()) continue;
+        AutoRigPart p{slot.name, 1e30f, 1e30f, -1e30f, -1e30f};
+        for (Vec2 l : local) {
+            Vec2 w = setupSk.bones[0].localToWorld(l);
+            p.x0 = std::min(p.x0, w.x); p.y0 = std::min(p.y0, w.y);
+            p.x1 = std::max(p.x1, w.x); p.y1 = std::max(p.y1, w.y);
+        }
+        parts.push_back(p);
+        if (slots) slots->push_back(si);
+    }
+    return parts;
+}
+
+int Document::autoRig(const AutoRigOptions& options, std::string& error) {
+    std::vector<int> slots;
+    std::vector<AutoRigPart> parts = autoRigParts(&slots);
+    if (parts.empty()) { error = "No images sit on the root bone: auto rig makes bones for images that have none yet"; return -1; }
+    AutoRigPlan plan = planAutoRig(parts, options);
+    if (!plan.error.empty()) { error = plan.error; return -1; }
+    // Every step below records its own undo state; they are folded into this one at the end.
+    static const char* kMark = "\x01auto rig";
+    checkpoint(kMark);
+    std::vector<std::string> names; // bone indices move as bones are added (the bone list stays sorted)
+    for (const AutoRigBone& b : plan.bones) {
+        int parent = b.parent < 0 ? 0 : data.findBone(names[b.parent]);
+        int bi = createBone(parent < 0 ? 0 : parent, b.start, b.end, b.name);
+        names.push_back(bi >= 0 ? data.bones[bi].name : std::string());
+    }
+    for (size_t i = 0; i < parts.size(); i++) {
+        int bi = data.findBone(names[plan.partBone[i]]);
+        if (bi >= 0) reparentSlot(slots[i], bi);
+    }
+    for (const AutoRigIk& k : plan.ik) {
+        Vec2 at = k.target;
+        createIk(k.name, {data.findBone(names[k.upper]), data.findBone(names[k.lower])}, -1, &at);
+    }
+    while (!undoStack.empty() && undoStack.back().label != kMark) undoStack.pop_back();
+    if (!undoStack.empty()) undoStack.back().label = "Auto rig";
+    int top = data.findBone(names[1]);
+    selection = top >= 0 ? std::vector<Sel>{{SelType::Bone, top, ""}} : std::vector<Sel>{};
+    updatePose();
+    return (int)plan.bones.size();
+}
+
 void Document::addRecent(const std::string& path) {
     if (!keepRecent) return;
     std::string p = normalizePath(path);

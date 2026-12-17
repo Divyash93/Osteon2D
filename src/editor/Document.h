@@ -1,6 +1,7 @@
 // Editor document: skeleton data, runtime pose, selection, modes, undo history, project I/O.
 #pragma once
 #include "Animation.h"
+#include "AutoRig.h"
 #include "SkeletonJson.h"
 #include "LottieExport.h"
 #include "WebExport.h"
@@ -259,6 +260,12 @@ struct Document {
     // Returns how many were added, or -1 with an error.
     int importImageFiles(const std::vector<std::string>& files, Vec2 at, std::string& error);
     int importPsd(const std::string& psdPath, std::string& error, int* hidden = nullptr);
+    /** Auto rig: the slots on the root bone whose setup attachment is an image or an unweighted mesh, with their
+     *  world bounds in the setup pose (the parts planAutoRig works from). slots gets the slot of each part. */
+    std::vector<AutoRigPart> autoRigParts(std::vector<int>* slots = nullptr) const;
+    /** Makes bones for those slots (AutoRig.h), moves the slots onto them and adds the IK constraints. One undo step.
+     *  Returns the number of bones made, or -1 with a reason. */
+    int autoRig(const AutoRigOptions& options, std::string& error);
 
     std::string editorState() const;      // JSON for the "osteon" block
     void applyEditorState(const std::string& json);

@@ -194,4 +194,40 @@ void Editor::aboutDialog() {
     ImGui::End();
 }
 
+void Editor::autoRigDialog() {
+    ImGui::SetNextWindowSize(ImVec2(460 * uiScale, 0), ImGuiCond_Always);
+    if (!ImGui::Begin(trWindow("Auto Rig"), &showAutoRig, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    std::vector<AutoRigPart> parts = doc.autoRigParts();
+    if (parts.empty()) {
+        ImGui::TextWrapped("%s", tr("Nothing to rig. Auto rig makes bones for images that sit on the root bone: import a PSD or images first."));
+    } else {
+        AutoRigPlan plan = planAutoRig(parts, autoRigOptions);
+        ImGui::TextWrapped(tr("Makes bones for the %d images on the root bone. The skeleton is guessed from where the parts are and how they touch; layer names help (head, body, hair, eye...)."), (int)parts.size());
+        ImGui::Spacing();
+        ImGui::Checkbox(tr("IK on legs"), &autoRigOptions.legIk);
+        ImGui::SameLine(0, 24 * uiScale);
+        ImGui::Checkbox(tr("IK on arms"), &autoRigOptions.armIk);
+        ImGui::Spacing();
+        ImGui::TextDisabled(tr("Preview in the viewport: %d bones (orange), %d IK targets (blue). Torso: %s"), (int)plan.bones.size(), (int)plan.ik.size(),
+                            plan.torso >= 0 ? parts[plan.torso].name.c_str() : "-");
+    }
+    ImGui::Spacing();
+    ImGui::BeginDisabled(parts.empty());
+    if (ImGui::Button(tr("Rig"), ImVec2(120 * uiScale, 0))) {
+        if (doc.mode != Mode::Setup) doc.setMode(Mode::Setup);
+        std::string err;
+        int n = doc.autoRig(autoRigOptions, err);
+        if (n < 0) setStatus(tr("Auto rig: ") + err);
+        else {
+            previewState = AnimationState(&doc.data);
+            setStatus(std::to_string(n) + tr(" bones made. Ctrl+Z undoes the whole rig."));
+            showAutoRig = false;
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(parts.empty() ? tr("Close") : tr("Not now"), ImVec2(120 * uiScale, 0))) showAutoRig = false;
+    ImGui::End();
+}
+
 } // namespace osteon

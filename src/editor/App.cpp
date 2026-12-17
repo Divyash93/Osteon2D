@@ -368,6 +368,7 @@ void Editor::cmdImportPsd() {
     previewState = AnimationState(&doc.data);
     fitRequested = true;
     setStatus("Imported " + std::to_string(n) + " layers from " + fileName(p) + (hidden ? " (" + std::to_string(hidden) + " hidden skipped)" : ""));
+    if (doc.data.bones.size() == 1) showAutoRig = true; // a fresh character: offer to rig it
 }
 
 void Editor::zoomToFit() {
@@ -592,6 +593,7 @@ void Editor::frame(float dt) {
     if (showWeights) weightsView();
     if (showExport) exportDialog();
     if (showPacker) packerDialog();
+    if (showAutoRig) autoRigDialog();
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
     deleteDialog();
@@ -715,6 +717,8 @@ void Editor::menuBar() {
         if (iconMenuItem(Icon::DotOff, tr("Deselect"), "Esc")) doc.clearSelection();
         ImGui::Separator();
         if (iconMenuItem(Icon::Animations, tr("Setup / Animate Mode"), "Ctrl+Tab")) doc.setMode(doc.mode == Mode::Setup ? Mode::Animate : Mode::Setup);
+        ImGui::Separator();
+        if (iconMenuItem(Icon::Bone, tr("Auto Rig..."))) showAutoRig = true;
         headerMenuEnd();
     }
     if (headerMenu(tr("Window"))) {

@@ -58,6 +58,8 @@ struct Editor {
     bool showColor = false, showEvents = false, showPlayback = true;
     // Dialogs.
     bool showExport = false, showPacker = false, showUnpacker = false, showSettings = false, showAbout = false, showHotkeys = false;
+    bool showAutoRig = false;      // Edit > Auto Rig (also opens after Import PSD)
+    AutoRigOptions autoRigOptions;
     bool resetLayout = true;
 
     // Mesh editing (Mesh Tools view).
@@ -319,6 +321,8 @@ struct Editor {
     void weightsView();
     void exportDialog();
     void packerDialog();
+    void autoRigDialog();
+    void drawAutoRigPreview(ImDrawList* dl); // the planned bones, while the Auto Rig dialog is open
     void unpackerDialog();
     void settingsDialog();
     void aboutDialog();

@@ -624,6 +624,37 @@ void Editor::drawOverlay(ImDrawList* dl) {
         float inner = brushSize * (1 - clampf(brushFeather, 0, 100) / 100);
         if (inner > 2) dl->AddCircle(ImGui::GetMousePos(), inner, IM_COL32(255, 255, 255, 70), 48);
     }
+    if (showAutoRig) drawAutoRigPreview(dl);
+}
+
+void Editor::drawAutoRigPreview(ImDrawList* dl) {
+    std::vector<AutoRigPart> parts = doc.autoRigParts();
+    if (parts.empty()) return;
+    AutoRigPlan plan = planAutoRig(parts, autoRigOptions);
+    const float u = uiScale;
+    const ImU32 col = IM_COL32(255, 150, 40, 255), fill = IM_COL32(255, 150, 40, 110), box = IM_COL32(255, 150, 40, 60);
+    for (auto& p : parts) {
+        ImVec2 a = toScreen({p.x0, p.y0}), b = toScreen({p.x1, p.y1});
+        dl->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), box);
+    }
+    for (auto& b : plan.bones) { // a tapered bone shape from the joint to the tip
+        ImVec2 a = toScreen(b.start), e = toScreen(b.end);
+        float dx = e.x - a.x, dy = e.y - a.y, len = std::sqrt(dx * dx + dy * dy);
+        if (len > 1) {
+            float w = std::min(6 * u, len * 0.15f), nx = -dy / len * w, ny = dx / len * w;
+            float bx = a.x + dx * 0.15f, by = a.y + dy * 0.15f;
+            ImVec2 poly[4] = {a, ImVec2(bx + nx, by + ny), e, ImVec2(bx - nx, by - ny)};
+            dl->AddConvexPolyFilled(poly, 4, fill);
+            dl->AddPolyline(poly, 4, col, ImDrawFlags_Closed, 1.5f);
+        }
+        dl->AddCircleFilled(a, 3.5f * u, col);
+    }
+    for (auto& k : plan.ik) {
+        ImVec2 t = toScreen(k.target);
+        dl->AddCircle(t, 8 * u, IM_COL32(110, 200, 255, 255), 20, 2);
+        dl->AddLine(ImVec2(t.x - 5 * u, t.y), ImVec2(t.x + 5 * u, t.y), IM_COL32(110, 200, 255, 255), 1.5f);
+        dl->AddLine(ImVec2(t.x, t.y - 5 * u), ImVec2(t.x, t.y + 5 * u), IM_COL32(110, 200, 255, 255), 1.5f);
+    }
 }
 
 // Returns the world-space positions of mesh vertices for the selected mesh (for editing).

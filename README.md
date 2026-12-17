@@ -86,6 +86,7 @@ Osteon2D is early software (**version 0.1.0**). It is already usable for real ri
 - Mesh tools: Modify, Create, Delete, New and Trace (Detail, Concavity, Refinement), plus Generate and Apply.
 - Sequences for frame-by-frame images.
 - **Import:** Photoshop **PSD** files (each layer becomes a slot), a single image, several images at once, or a whole images folder.
+- **Auto rig (Edit > Auto Rig...):** makes a skeleton for imported parts in one click. It works out the hierarchy from where the parts are and how they touch (layer names such as head, body, hair or eye help but are not needed), puts the joints where parts meet, adds hips and torso bones and IK on the legs (optionally the arms), and shows the bones in the viewport before you accept. The images stay exactly where they were, and one Ctrl+Z removes the whole rig. It opens by itself after Import PSD.
 
 ### Weights
 - Bind, Auto, Smooth, Prune, Swap and locks; Direct and Brush painting with pies and overlays, and a warning ring on vertices that exceed the influence limit.
@@ -129,7 +130,7 @@ If you want to help build a runtime, open an issue and tell us which engine you 
 ## Quick start
 
 1. Open **File > Import PSD...** to bring in layered artwork, or **File > Import Multiple Images...** for loose PNGs (or **File > Import Data...** for an existing Spine JSON).
-2. Press **N** (Create) and drag in the viewport to create bones. A bone created while another is selected becomes its child.
+2. After a PSD import the **Auto Rig** dialog offers a ready-made skeleton: check the orange preview and click **Rig**. Or press **N** (Create) and drag in the viewport to create bones yourself. A bone created while another is selected becomes its child.
 3. Select an image, press **P** and click a bone to parent it. Rotate (**C**), translate (**V**), scale (**X**) and shear (**Z**) with the toolbar or by dragging.
 4. Press **Ctrl+Tab** for Animate mode. With **Auto Key** on, every change is keyed at the current frame. Scrub the dopesheet ruler and press **D** to play.
 5. Ease keys in the **Graph** view (Linear, Stepped, Bezier presets, draggable handles).
