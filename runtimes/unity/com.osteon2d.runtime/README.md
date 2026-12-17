@@ -8,7 +8,7 @@ Any one of:
 
 - **Package Manager > + > Add package from git URL**:
   `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.0`
-  (leave out `#v0.2.0` for the newest code).
+  (change `v0.2.0` to the release you want).
 - **Package Manager > + > Add package from tarball**: the `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases).
 - Unzip the tarball's `package` folder into your project's `Packages/` folder.
 
@@ -16,7 +16,7 @@ Then **Package Manager > Osteon2D Runtime > Samples > Basic > Import** for a rea
 
 ## Use
 
-1. In Osteon2D: File > Export > JSON, and Tools > Texture Packer (same name), into one folder of your project.
+1. In Osteon2D: File > Export > JSON, and File > Texture Packer (same name), into one folder of your project.
 2. Right-click the skeleton file > **Create > Osteon2D > Skeleton Data From Selection**.
 3. **GameObject > Osteon2D > Skeleton Animation**, assign the data asset and an animation. Press Play.
 

@@ -18,6 +18,8 @@ Osteon2D 是一款原生桌面编辑器：在美术素材上创建骨骼层级�
 
 请在 **[Releases 页面](https://github.com/Divyash93/Osteon2D/releases/latest)** 获取最新版：`OsteonSetup.exe`（安装程序，无需管理员权限）或 `Osteon-0.2.0-win64.zip`（便携版）。系统要求：Windows 10/11（x64）和支持 Direct3D 11 的显卡。目前为早期 alpha 版本（0.2.0）。
 
+Osteon2D 使用指南（英文）：[docs/USER_GUIDE.md](../USER_GUIDE.md)。
+
 ## 功能
 
 - **绑定：** 骨骼、插槽、皮肤、绘制顺序，Pose/Create 工具，以及旋转/平移/缩放/切变操作手柄。
@@ -30,7 +32,7 @@ Osteon2D 是一款原生桌面编辑器：在美术素材上创建骨骼层级�
 
 ## 运行时（已包含）
 
-`runtimes/` 目录中提供 **Godot 4**（GDScript）和 **Unity**（C#）运行时。Unity 版本尚未在真实的 Unity 中运行过。二进制 `.skel` 导出为实验性功能。Web 和 C/C++ 引擎仍在计划中。 使用指南（英文）：[docs/runtimes/USER_GUIDE.md](../runtimes/USER_GUIDE.md)。
+提供 **Unity**（C#）、**Godot 4**（GDScript）、**Web**（WebGL、PixiJS 8、Phaser 3）和 **C / C++**（SDL 3、raylib）运行时。请在 Releases 页面下载：`com.osteon2d.runtime-<版本>.tgz`（Unity：Package Manager > + > Add package from tarball，或在 Add package from git URL 中填入 `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.0`）、`Osteon2D-Godot-<版本>.zip`、`Osteon2D-Web-<版本>.zip` 和 `Osteon2D-C-<版本>.zip`。Unity 版本尚未在真实的 Unity 中运行过。二进制 `.skel` 导出为实验性功能。 使用指南（英文）：[docs/runtimes/USER_GUIDE.md](../runtimes/USER_GUIDE.md)。
 
 ## 语言
 

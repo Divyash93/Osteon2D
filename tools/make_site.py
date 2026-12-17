@@ -1,19 +1,25 @@
-"""Builds docs/runtime-guide.html (the GitHub Pages runtime user guide) from docs/runtimes/USER_GUIDE.md,
-and makes sure every page's navigation links to it.
+"""Builds the GitHub Pages guides from Markdown, and makes sure every page's navigation links to them:
+docs/user-guide.html (how to use the editor) from docs/USER_GUIDE.md, and
+docs/runtime-guide.html (the runtime user guide) from docs/runtimes/USER_GUIDE.md.
 
-Run after editing the guide:  python tools/make_site.py
+Run after editing a guide:  python tools/make_site.py
 The page shell (head, nav, footer) is taken from docs/runtimes.html, so the guide matches the rest of the site.
 A small Markdown converter is included (headings, paragraphs, lists, tables, code blocks, quotes, inline code,
-bold, italic, links), enough for the guide; no extra Python packages are needed.
+bold, italic, links), enough for the guides; no extra Python packages are needed.
 """
 import html, os, re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")
 GH = "https://github.com/Divyash93/Osteon2D"
-GUIDE_MD = os.path.join(DOCS, "runtimes", "USER_GUIDE.md")
-OUT = os.path.join(DOCS, "runtime-guide.html")
-NAV_LINK = '<a href="runtime-guide.html">Runtime guide</a>'
+# (Markdown source, page, page title, description, nav label, the nav link it goes after)
+GUIDES = [
+    ("docs/USER_GUIDE.md", "user-guide.html", "User guide", "How to use Osteon2D: import art, rig, animate, export and play it in your game.",
+     "User guide", "getting-started.html"),
+    ("docs/runtimes/USER_GUIDE.md", "runtime-guide.html", "Runtime guide", "Step-by-step guide to playing Osteon2D animations in Godot, Unity, web pages and C / C++.",
+     "Runtime guide", "runtimes.html"),
+]
+SRC_DIR = "docs/runtimes"   # the folder of the guide being converted; repository-relative links are resolved from it
 
 
 def slug(text):
@@ -24,8 +30,8 @@ def fix_link(url):
     # Repository-relative links in the guide point at GitHub; absolute links stay as they are.
     if re.match(r"^[a-z]+://", url) or url.startswith("#") or url.startswith("mailto:"):
         return url
-    path = os.path.normpath(os.path.join("docs/runtimes", url)).replace("\\", "/")
-    kind = "tree" if not os.path.splitext(path)[1] else "blob"
+    path = os.path.normpath(os.path.join(SRC_DIR, url)).replace("\\", "/")
+    kind = "blob" if os.path.isfile(os.path.join(ROOT, path.split("#")[0])) or os.path.splitext(path)[1] else "tree"
     return f"{GH}/{kind}/main/{path}"
 
 
@@ -133,36 +139,49 @@ def convert(md):
     return "\n".join(out), toc
 
 
-def main():
-    md = open(GUIDE_MD, encoding="utf-8").read()
+def build(src, out_name, title, desc):
+    global SRC_DIR
+    SRC_DIR = os.path.dirname(src)
+    md = open(os.path.join(ROOT, src), encoding="utf-8").read()
     body, toc = convert(md)
     shell = open(os.path.join(DOCS, "runtimes.html"), encoding="utf-8").read()
     # The shell: everything up to the content wrapper after the nav, and the footer onward.
     nav_end = shell.index("</nav>") + len("</nav>")
     start = shell[: nav_end] + '<div class="wrap">'
     foot = shell[shell.index("<footer>"):]
-    start = start.replace("<title>Runtimes - Osteon2D</title>", "<title>Runtime guide - Osteon2D</title>")
-    start = re.sub(r'<meta name="description" content="[^"]*">', '<meta name="description" content="Step-by-step guide to playing Osteon2D animations in Godot and Unity.">', start)
+    start = start.replace("<title>Runtimes - Osteon2D</title>", f"<title>{title} - Osteon2D</title>")
+    start = re.sub(r'<meta name="description" content="[^"]*">', f'<meta name="description" content="{html.escape(desc)}">', start)
     toc_html = '<p class="toc">' + " &middot; ".join(f'<a href="#{s}">{html.escape(t)}</a>' for s, t in toc) + "</p>"
-    edit = f'<p style="color:var(--mute);font-size:14px">This page is built from <a href="{GH}/blob/main/docs/runtimes/USER_GUIDE.md">docs/runtimes/USER_GUIDE.md</a>.</p>'
+    edit = f'<p style="color:var(--mute);font-size:14px">This page is built from <a href="{GH}/blob/main/{src}">{src}</a>.</p>'
     # Put the table of contents right after the title.
     first_h1 = body.index("</h1>") + len("</h1>")
     page = start + body[:first_h1] + toc_html + body[first_h1:] + edit + foot
-    open(OUT, "w", encoding="utf-8").write(page)
+    out = os.path.join(DOCS, out_name)
+    open(out, "w", encoding="utf-8").write(page)
+    print("wrote", out, len(page), "bytes;", len(toc), "sections")
 
-    # Every page links to the guide, right after Runtimes; the guide page marks itself as current.
+
+def fix_nav():
+    # Every page links to each guide, right after the page named in GUIDES; the current page is marked.
     for name in os.listdir(DOCS):
         if not name.endswith(".html"):
             continue
         p = os.path.join(DOCS, name)
         s = open(p, encoding="utf-8").read()
-        s = s.replace(' class="cur"', "") if name == "runtime-guide.html" else s
-        if NAV_LINK not in s and 'href="runtime-guide.html" class="cur"' not in s:
-            s = re.sub(r'(<a href="runtimes.html"( class="cur")?>Runtimes</a>)', r"\1" + NAV_LINK, s, count=1)
-        if name == "runtime-guide.html":
-            s = s.replace(NAV_LINK, '<a href="runtime-guide.html" class="cur">Runtime guide</a>')
+        for _, page, _, _, label, after in GUIDES:
+            link = f'<a href="{page}">{label}</a>'
+            s = s.replace(f'<a href="{page}" class="cur">{label}</a>', link)
+            if link not in s:
+                s = re.sub(rf'(<a href="{re.escape(after)}"( class="cur")?>[^<]*</a>)', lambda m: m.group(1) + link, s, count=1)
+            if name == page:
+                s = s.replace(' class="cur"', "").replace(link, f'<a href="{page}" class="cur">{label}</a>')
         open(p, "w", encoding="utf-8").write(s)
-    print("wrote", OUT, len(page), "bytes;", len(toc), "sections")
+
+
+def main():
+    for src, page, title, desc, _, _ in GUIDES:
+        build(src, page, title, desc)
+    fix_nav()
 
 
 if __name__ == "__main__":

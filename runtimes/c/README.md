@@ -17,7 +17,7 @@ Use them stb style: include them anywhere, and in **one** `.c` or `.cpp` file de
 #include "osteon_sdl.h"
 ```
 
-Export from Osteon2D with File > Export > JSON and Tools > Texture Packer (`name.atlas` + PNG pages), and keep the pages next to the `.atlas`.
+Export from Osteon2D with File > Export > JSON and File > Texture Packer (`name.atlas` + PNG pages), and keep the pages next to the `.atlas`.
 
 ## SDL3
 

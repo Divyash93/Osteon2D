@@ -9,7 +9,7 @@ Plays skeletal animations made in [Osteon2D](https://github.com/Divyash93/Osteon
 Then Project > Project Settings > Plugins > enable **Osteon2D** (optional: the nodes register themselves).
 
 ## Use
-1. In Osteon2D: File > Export > JSON, and Tools > Texture Packer (same name), into your project.
+1. In Osteon2D: File > Export > JSON, and File > Texture Packer (same name), into your project.
 2. Add an **Osteon2DSprite** node and set **Skeleton Path** (the `.json`), **Atlas Path** (the `.atlas`) and **Animation**.
 
 ```gdscript

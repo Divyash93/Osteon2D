@@ -1,13 +1,17 @@
 # Using the Osteon2D runtimes: a step-by-step guide
 
-Osteon2D ships two runtimes that play your animations inside a game engine:
+Osteon2D ships runtimes that play your animations inside a game engine, a web page or a C / C++ program. Download them from the [Releases page](https://github.com/Divyash93/Osteon2D/releases/latest):
 
-| Engine | Folder | Status |
+| Engine | Download | Status |
 |---|---|---|
-| **Godot 4.3+** | [`runtimes/godot/addons/osteon2d`](../../runtimes/godot/addons/osteon2d) | Core checked against the editor's own engine in headless Godot 4.7; the sprite node renders correctly in a real window. |
-| **Unity 2021.3+** | [`runtimes/unity/com.osteon2d.runtime`](../../runtimes/unity/com.osteon2d.runtime) | Core checked against the editor's engine. The Unity components, importers and shaders compile, but **have not yet been run inside a real Unity editor**. Please report anything that goes wrong. |
+| **Godot 4.3+** | `Osteon2D-Godot-<version>.zip` | Core checked against the editor's own engine in headless Godot 4.7; the sprite node renders correctly in a real window. |
+| **Unity 2021.3+** | `com.osteon2d.runtime-<version>.tgz`, or the git URL below | Core checked against the editor's engine. The Unity components, importers and shaders compile, but **have not yet been run inside a real Unity editor**. Please report anything that goes wrong. |
+| **Web** (WebGL, PixiJS 8, Phaser 3) | `Osteon2D-Web-<version>.zip` | Core checked in Node; pictures checked against the editor in Edge. See the [web runtime README](../../runtimes/web/README.md). |
+| **C / C++** (SDL 3, raylib, any engine) | `Osteon2D-C-<version>.zip` | Core checked against the editor's engine; SDL 3 and raylib pictures checked against the editor. See the [C runtime README](../../runtimes/c/README.md). |
 
-Both are covered by the [Osteon 2D Community License](../../LICENSE), like the editor: you may ship them inside games you sell, but not sell the runtimes themselves. They contain no Esoteric Software code.
+This guide walks through Godot and Unity step by step. The web and C zips each contain examples and a sample character to start from.
+
+All of them are covered by the [Osteon 2D Community License](../../LICENSE), like the editor: you may ship them inside games you sell, but not sell the runtimes themselves. They contain no Esoteric Software code.
 
 ---
 
@@ -123,7 +127,7 @@ Godot does not pack unknown file types by default. Under **Project > Export > Re
 Open **Window > Package Manager**, click **+**, then one of:
 
 - **Add package from git URL...** and paste `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.0`
-  (change `v0.2.0` to the release you want, or leave out `#v0.2.0` for the newest code);
+  (change `v0.2.0` to the release you want);
 - **Add package from tarball...** and pick `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases);
 - **Add package from disk...** and pick `runtimes/unity/com.osteon2d.runtime/package.json` in the source code.
 

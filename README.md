@@ -14,9 +14,9 @@ Rig characters with bones, deform them with meshes and weights, and animate them
 ![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4?style=flat-square)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599c?style=flat-square)
 ![Status: early alpha](https://img.shields.io/badge/status-early%20alpha-orange?style=flat-square)
-![Runtimes: Unity and Godot](https://img.shields.io/badge/runtimes-Unity%20%7C%20Godot-8957e5?style=flat-square)
+![Runtimes: Unity, Godot, Web and C](https://img.shields.io/badge/runtimes-Unity%20%7C%20Godot%20%7C%20Web%20%7C%20C-8957e5?style=flat-square)
 
-[Website](https://divyash93.github.io/Osteon2D/) · [Download](#download) · [Showcase](#showcase) · [Features](#features) · [Runtimes](#runtimes) · [Languages](#languages) · [Build](#build-from-source) · [License](#license)
+[Website](https://divyash93.github.io/Osteon2D/) · [User guide](docs/USER_GUIDE.md) · [Download](#download) · [Showcase](#showcase) · [Features](#features) · [Runtimes](#runtimes) · [Languages](#languages) · [Build](#build-from-source) · [License](#license)
 
 **Read this in:** English · [हिन्दी](docs/translations/README.hi.md) · [Español](docs/translations/README.es.md) · [简体中文](docs/translations/README.zh-CN.md) · [日本語](docs/translations/README.ja.md) · [Português (BR)](docs/translations/README.pt-BR.md)
 
@@ -69,6 +69,11 @@ Get the latest installer from the **[Releases page](https://github.com/Divyash93
 |---|---|
 | `OsteonSetup.exe` | Installer. Installs for the current user (no admin rights), adds Start Menu and Desktop shortcuts, a `.ost` file association and an uninstall entry. |
 | `Osteon-0.2.0-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
+| `com.osteon2d.runtime-0.2.0.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
+| `Osteon2D-Godot-0.2.0.zip` | Godot 4 runtime: unzip into your project. |
+| `Osteon2D-Web-0.2.0.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
+| `Osteon2D-C-0.2.0.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
+| `SHA256SUMS.txt` | Checksums of all the files above. |
 
 **Requirements:** Windows 10 or 11 (x64) and a Direct3D 11 GPU. Without a suitable GPU it falls back to the WARP software renderer.
 
@@ -103,21 +108,27 @@ Osteon2D is early software (**version 0.2.0**). It is already usable for real ri
 - Dockable panels, a dark theme and a light theme, typed-value sliders, rulers, a zooming checkerboard.
 - Undo and redo for every edit.
 - Auto-save with crash recovery, and a crash report you can attach to bug reports.
+- **Project history**: every save keeps a copy you can restore. A **Problems** panel lists what would break an export.
+- A **Home** window with recent projects, and an update notice when a new version is out.
 
 ### Output
-- `.ost` projects, Spine JSON (4.2 and 4.3 layouts), experimental binary `.skel`, PNG sequences, animated GIFs, video, and a MaxRects texture atlas packer and unpacker.
+- `.ost` projects, Spine JSON (4.2 and 4.3 layouts) and experimental binary `.skel`.
+- A one-file **HTML** player page; GIF, PNG, APNG, WEBP and JPEG images or animations; sprite sheets; AVI and MOV video; Lottie.
+- A MaxRects texture atlas packer and unpacker.
 
 ## Runtimes
 
-A runtime is the small library a game uses to load and play your animations. **Osteon2D includes runtimes for Godot 4 and Unity** in [`runtimes/`](runtimes).
+A runtime is the small library a game uses to load and play your animations. **Osteon2D includes runtimes for Godot 4, Unity, web pages and C / C++**. Download them from the [Releases page](https://github.com/Divyash93/Osteon2D/releases/latest); the source is in [`runtimes/`](runtimes).
 
 **New to them? Read the [runtime user guide](docs/runtimes/USER_GUIDE.md)** ([also on the website](https://divyash93.github.io/Osteon2D/runtime-guide.html)): exporting from Osteon2D, installing, showing a character, scripting playback, mixing, skins, events, bone followers and troubleshooting. [`runtimes/README.md`](runtimes/README.md) lists exactly what each runtime supports and how it was verified.
 
-| Engine / platform | Status |
-|---|---|
-| Godot 4 (included) | GDScript core (loader, skeleton, IK, transform constraints, timelines, AnimationState) checked against the C++ engine with headless Godot; rendering node `Osteon2DSprite` |
-| Unity (included) | C# core checked against the C++ engine; `SkeletonAnimation` renderer, importers and shaders written but **not yet run inside a real Unity editor** |
-| Web, libGDX, Cocos, SDL and custom C / C++ engines | Planned |
+| Engine / platform | Install | Status |
+|---|---|---|
+| Godot 4.3+ | Unzip `Osteon2D-Godot-<version>.zip` into your project | GDScript core checked against the C++ engine with headless Godot; the `Osteon2DSprite` node is checked picture by picture |
+| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.0` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
+| Web: WebGL, PixiJS 8, Phaser 3 | `Osteon2D-Web-<version>.zip` | JavaScript core checked in Node; pictures checked against the editor in Edge |
+| C / C++: SDL 3, raylib, any engine | `Osteon2D-C-<version>.zip` | C99 single header checked against the C++ engine; SDL 3 and raylib pictures checked against the editor |
+| libGDX, Cocos | Planned | |
 
 They read the Spine JSON that Osteon2D exports. File > Export > Binary also writes a compact `.skel`; that writer is **experimental** and has only been checked by round trip through Osteon2D's own reader, not against Esoteric's loaders. The animation engine in [`src/engine/`](src/engine) has no UI code, which makes it the natural starting point for a C++ runtime and for ports to other languages.
 
@@ -139,6 +150,8 @@ If you want to help build a runtime, open an issue and tell us which engine you 
 7. **Ctrl+S** saves an `.ost` project. **Ctrl+E** exports JSON, PNG sequences or GIFs. **Ctrl+P** packs a texture atlas.
 
 All hotkeys are listed under **Help > Hotkeys (F1)**.
+
+**The full how-to is in the [user guide](docs/USER_GUIDE.md)** ([also on the website](https://divyash93.github.io/Osteon2D/user-guide.html)): the window, importing art, Auto Rig, bones, meshes and weights, constraints, animating, the Motion Library, skins and events, saving and history, every export type, settings, and getting your character into Unity, Godot, a web page or a C / C++ game.
 
 ## Build from source
 
