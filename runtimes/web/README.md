@@ -6,7 +6,7 @@ Plays Osteon2D animations in web pages with WebGL. Two ES modules, no dependenci
 - `osteon-webgl.js`: `Renderer` (draws `MeshBuilder` batches, all four blend modes) and `Player` (loads files, runs the animation loop, fits the skeleton to the canvas, handles resizing and high-DPI screens).
 - `player.html`: a ready-made player page. Drop exported files on it, or open `player.html?skeleton=x.json&atlas=x.atlas&animation=Run`.
 
-Serve the files over http(s); browsers do not load modules from `file://`.
+Serve the files over http(s); browsers do not load modules from `file://`. For a page that works from a double click, use the editor's File > Export > HTML: it writes one self-contained `.html` file.
 
 ```js
 import { Player } from "./osteon-webgl.js";

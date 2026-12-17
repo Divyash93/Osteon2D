@@ -7,6 +7,7 @@
 #include "json.hpp"
 #include <chrono>
 #include <cstring>
+#include <set>
 #include <filesystem>
 
 namespace osteon {
@@ -1487,6 +1488,60 @@ bool Document::exportBinary(const std::string& path, bool nonessential, std::str
     else copy.imagesPath = imagesDir.empty() ? "" : imagesDir + "/";
     std::vector<uint8_t> bytes = writeSkeletonBinary(copy, opt, warnings);
     if (!writeTextFile(path, std::string((const char*)bytes.data(), bytes.size()))) { error = "Cannot write " + path; return false; } // byte-exact despite the name
+    return true;
+}
+
+bool Document::exportWebPage(const std::string& path, const WebPageOptions& options, const std::vector<std::string>& runtimeModules,
+                             std::string& error, std::vector<std::string>* warnings) const {
+    // Every image an attachment can show, sequence frames included.
+    std::set<std::string> used;
+    for (const Skin& skin : data.skins)
+        for (const auto& [si, atts] : skin.attachments)
+            for (const auto& [an, a] : atts) {
+                if (a.type != AttachmentType::Region && a.type != AttachmentType::Mesh && a.type != AttachmentType::LinkedMesh) continue;
+                if (a.seqCount <= 0) { used.insert(a.imagePath()); continue; }
+                for (int i = 0; i < a.seqCount; i++) {
+                    char buf[32];
+                    std::snprintf(buf, sizeof buf, "%0*d", std::max(1, a.seqDigits), a.seqStart + i);
+                    used.insert(a.imagePath() + buf);
+                }
+            }
+    std::vector<std::string> names;
+    std::vector<std::vector<uint8_t>> pixels;
+    std::vector<std::pair<int, int>> sizes;
+    for (const std::string& n : used) {
+        int w = 0, h = 0;
+        std::vector<uint8_t> px;
+        std::string file = imageFileFor(n);
+        if (file.empty() || !loadImageFile(file, w, h, px)) {
+            if (warnings) warnings->push_back("image not found: " + n);
+            continue;
+        }
+        names.push_back(n);
+        pixels.push_back(std::move(px));
+        sizes.push_back({w, h});
+    }
+    if (names.empty()) { error = "No images found for this skeleton; set the images folder first"; return false; }
+    PackedAtlas atlas = packImages(names, pixels, sizes, "skeleton", 4096, 2, false, false);
+    if (warnings)
+        for (const std::string& n : atlas.tooBig) warnings->push_back("image larger than 4096 pixels left out: " + n);
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> pages;
+    for (size_t p = 0; p < atlas.pages.size(); p++) {
+        std::vector<uint8_t> png;
+        if (!encodeImageBytes(ImageFormat::Png, atlas.pageSizes[p].first, atlas.pageSizes[p].second, atlas.pages[p].data(), 100, png)) {
+            error = "Cannot encode the atlas page";
+            return false;
+        }
+        pages.push_back({atlas.pageFiles[p], std::move(png)});
+    }
+    JsonWriteOptions opt;
+    opt.pretty = false;
+    opt.nonessential = false;
+    WebPageOptions o = options;
+    if (!o.animation.empty() && data.findAnimation(o.animation) < 0) o.animation.clear();
+    if (!o.skin.empty() && data.findSkin(o.skin) < 0) o.skin.clear();
+    const std::string page = buildWebPage(modulesToScript(runtimeModules), writeSkeletonJson(data, opt), atlas.atlasText, pages, o);
+    if (!writeTextFile(path, page)) { error = "Cannot write " + path; return false; }
     return true;
 }
 

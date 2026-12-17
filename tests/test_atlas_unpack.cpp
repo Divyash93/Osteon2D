@@ -94,3 +94,27 @@ TEST(atlas_extract_places_trimmed_regions_on_the_original_canvas) {
     CHECK(out[(0 * 10 + 0) * 4 + 3] == 0);
     CHECK(extractAtlasRegion(page.data(), 8, 8, AtlasRegion{"x", 0, 7, 7, 3, 3}, w, h).empty()); // runs off the page
 }
+
+TEST(atlas_pack_images_builds_pages_and_atlas_text) {
+    // Three 40x40 images do not fit one 64x64 page: one page each, named name_1.png, name_2.png ...; a 100x10 image is too big.
+    std::vector<std::string> names = {"a", "b", "c", "huge"};
+    std::vector<std::pair<int, int>> sizes = {{40, 40}, {40, 40}, {40, 40}, {100, 10}};
+    std::vector<std::vector<uint8_t>> px;
+    for (size_t i = 0; i < names.size(); i++) px.push_back(std::vector<uint8_t>((size_t)sizes[i].first * sizes[i].second * 4, (uint8_t)(50 * (i + 1))));
+    PackedAtlas a = packImages(names, px, sizes, "atlas", 64, 2, false, false);
+    CHECK(a.pages.size() == 3 && a.pageFiles.size() == 3);
+    CHECK(a.pageFiles[0] == "atlas_1.png" && a.pageFiles[2] == "atlas_3.png");
+    CHECK(a.tooBig.size() == 1 && a.tooBig[0] == "huge");
+    std::vector<AtlasPage> pages;
+    std::vector<AtlasRegion> regions;
+    CHECK(parseAtlas(a.atlasText, pages, regions));
+    CHECK(pages.size() == 3 && regions.size() == 3);
+    for (const AtlasRegion& r : regions) {
+        int w, h, id = r.name[0] - 'a';
+        std::vector<uint8_t> out = extractAtlasRegion(a.pages[r.page].data(), a.pageSizes[r.page].first, a.pageSizes[r.page].second, r, w, h);
+        CHECK(w == 40 && h == 40 && out == px[id]);
+    }
+    // One page: no number in the file name.
+    PackedAtlas one = packImages({"a"}, {px[0]}, {sizes[0]}, "hero", 256, 2, false, true);
+    CHECK(one.pageFiles.size() == 1 && one.pageFiles[0] == "hero.png" && one.pageSizes[0] == std::make_pair(64, 64));
+}

@@ -157,6 +157,19 @@ std::pair<int, int> packedPageSize(const std::vector<PackRect>& rects, int page,
 std::string writeAtlas(const std::vector<std::string>& pageFiles, const std::vector<std::pair<int, int>>& pageSizes,
                        const std::vector<PackRect>& rects, const std::vector<std::string>& names);
 
+/** RGBA images packed into atlas pages, with the .atlas text that describes them. */
+struct PackedAtlas {
+    std::vector<std::string> pageFiles;           // baseName.png, or baseName_1.png, baseName_2.png ... for several pages
+    std::vector<std::pair<int, int>> pageSizes;
+    std::vector<std::vector<uint8_t>> pages;      // RGBA, pageSizes[i] pixels
+    std::string atlasText;
+    std::vector<std::string> tooBig;              // images larger than a page (left out)
+};
+/** Packs images (names, pixels and sizes are parallel; pixels are RGBA). Region names are the image names. */
+PackedAtlas packImages(const std::vector<std::string>& names, const std::vector<std::vector<uint8_t>>& pixels,
+                       const std::vector<std::pair<int, int>>& sizes, const std::string& baseName, int maxSize, int padding,
+                       bool allowRotate, bool pow2);
+
 // ---- Atlas reading (texture unpacker) -----------------------------------------------------
 
 struct AtlasPage { std::string file; int w = 0, h = 0; };

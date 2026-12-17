@@ -99,6 +99,10 @@ Add an **Osteon2DBoneFollower** node, assign the sprite and a bone name, to atta
 
 ## Web quick start
 
+**No code at all:** File > Export > **HTML** writes one `.html` file with the player, the skeleton and its packed images inside. Double-click it to play the animation in a browser, send it to someone, or upload it to any website; it needs no other files and no server. Options: the starting animation, loop, a controls bar (animation and skin pickers, play / pause) and the background (a colour, or transparent for putting it in an `<iframe>`). Scripts in the page can reach the player as `window.osteonPlayer`.
+
+**In your own site:**
+
 1. Export from Osteon2D: File > Export > JSON, and Tools > Texture Packer (`name.atlas` + PNG pages). Put them next to your page.
 2. Copy `runtimes/web/osteon.js` and `osteon-webgl.js` into your site. They are ES modules with no dependencies and no build step.
 3. Serve the folder over http(s) (browsers do not load modules from `file://`; for a quick test run `python -m http.server` in the folder).

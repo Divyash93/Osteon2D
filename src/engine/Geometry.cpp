@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <cstring>
 #include <cmath>
 #include <map>
 #include <queue>
@@ -1305,6 +1306,46 @@ std::string writeAtlas(const std::vector<std::string>& pageFiles, const std::vec
         }
     }
     return s.str();
+}
+
+PackedAtlas packImages(const std::vector<std::string>& names, const std::vector<std::vector<uint8_t>>& pixels,
+                       const std::vector<std::pair<int, int>>& sizes, const std::string& baseName, int maxSize, int padding,
+                       bool allowRotate, bool pow2) {
+    PackedAtlas out;
+    std::vector<PackRect> rects;
+    for (size_t i = 0; i < names.size() && i < pixels.size() && i < sizes.size(); i++)
+        rects.push_back({(int)i, sizes[i].first, sizes[i].second});
+    const int pageCount = packRects(rects, maxSize, maxSize, padding, allowRotate, pow2);
+    std::vector<PackRect> placed;
+    for (const PackRect& r : rects) {
+        if (r.page < 0) out.tooBig.push_back(names[r.id]);
+        else placed.push_back(r);
+    }
+    for (int p = 0; p < pageCount; p++) {
+        auto [pw, ph] = packedPageSize(placed, p, pow2);
+        std::vector<uint8_t> page((size_t)pw * ph * 4, 0);
+        for (const PackRect& r : placed) {
+            if (r.page != p) continue;
+            const auto& src = pixels[r.id];
+            const int sw = sizes[r.id].first, sh = sizes[r.id].second;
+            if (src.size() < (size_t)sw * sh * 4) continue;
+            for (int y = 0; y < sh; y++)
+                for (int x = 0; x < sw; x++) {
+                    // Rotated regions are stored 90 degrees clockwise.
+                    const int dx = r.rotated ? r.x + (sh - 1 - y) : r.x + x;
+                    const int dy = r.rotated ? r.y + x : r.y + y;
+                    if (dx < 0 || dy < 0 || dx >= pw || dy >= ph) continue;
+                    std::memcpy(&page[((size_t)dy * pw + dx) * 4], &src[((size_t)y * sw + x) * 4], 4);
+                }
+        }
+        out.pageFiles.push_back(baseName + (pageCount > 1 ? "_" + std::to_string(p + 1) : "") + ".png");
+        out.pageSizes.push_back({pw, ph});
+        out.pages.push_back(std::move(page));
+    }
+    std::vector<std::string> ordered;
+    for (const PackRect& r : placed) ordered.push_back(names[r.id]);
+    out.atlasText = writeAtlas(out.pageFiles, out.pageSizes, placed, ordered);
+    return out;
 }
 
 // ---- Atlas reading ----

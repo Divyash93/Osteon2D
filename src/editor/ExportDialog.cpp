@@ -4,6 +4,7 @@
 #include "Util.h"
 #include "VideoWriter.h"
 #include <sstream>
+#include <windows.h>
 
 namespace osteon {
 
@@ -118,6 +119,8 @@ struct Settings {
     float jsonScale = 1;
     bool v43 = false;
     char version43[16] = "4.3.26";
+    // Web page
+    bool webControls = true, webLoop = true, webTransparent = false;
 };
 
 const char* kindName(int k) {
@@ -136,7 +139,6 @@ bool isImage(int k) { return k == kGif || k == kPng || k == kApng || k == kWebp 
 // Why a format cannot be chosen (empty = available).
 std::string unavailable(int k) {
     switch (k) {
-    case kHtml: return "HTML export is not available.";
     case kApng: return "APNG export is not available.";
     case kWebm: return "WebM needs a VP8/VP9 encoder, which Osteon does not include.";
     default: return {};
@@ -150,7 +152,7 @@ std::string serialize(const Settings& s) {
     o << s.kind << ' ' << s.exportType << ' ' << s.warmup << ' ' << s.renderImages << ' ' << s.smoothing << ' ' << s.msaa << ' ' << s.crop << ' '
       << s.sizeMode << ' ' << s.size << ' ' << s.range << ' ' << s.rangeFrom << ' ' << s.rangeTo << ' ' << s.encoding << ' ' << s.transparent << ' '
       << s.bg[0] << ' ' << s.bg[1] << ' ' << s.bg[2] << ' ' << s.compression << ' ' << s.openAfter << ' ' << s.pretty << ' ' << s.nonessential << ' '
-      << s.cleanUp << ' ' << s.jsonScale << ' ' << s.v43;
+      << s.cleanUp << ' ' << s.jsonScale << ' ' << s.v43 << ' ' << s.webControls << ' ' << s.webLoop << ' ' << s.webTransparent;
     return o.str();
 }
 
@@ -162,6 +164,8 @@ bool deserialize(const std::string& text, Settings& s) {
           t.rangeTo >> t.encoding >> t.transparent >> t.bg[0] >> t.bg[1] >> t.bg[2] >> t.compression >> t.openAfter >> t.pretty >> t.nonessential >> t.cleanUp >>
           t.jsonScale >> t.v43))
         return false;
+    bool webControls, webLoop, webTransparent; // added later: older settings files end before them
+    if (in >> webControls >> webLoop >> webTransparent) { t.webControls = webControls; t.webLoop = webLoop; t.webTransparent = webTransparent; }
     if (kind < 0 || kind >= kKindCount || !unavailable(kind).empty()) kind = kJson;
     t.kind = kind;
     t.exportType = std::max(0, std::min(2, t.exportType));
@@ -183,6 +187,13 @@ bool inputPath(const char* label, std::string& s) {
 }
 
 const ImVec4 kTeal(0.53f, 0.82f, 0.86f, 1);
+
+std::string resourceText(int id) {
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+    HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
+    const char* p = g ? (const char*)LockResource(g) : nullptr;
+    return p ? std::string(p, SizeofResource(nullptr, r)) : std::string();
+}
 
 } // namespace
 
@@ -253,7 +264,7 @@ void Editor::exportDialog() {
     };
     const char* title = kind == kMov ? "Export QuickTime MOV" : kind == kAvi ? "Export AVI" : kind == kBinary ? "Export Binary (.skel)" : kind == kJson ? "Export JSON" : kind == kGif ? "Export GIF"
                       : kind == kPng ? "Export PNG sequence" : kind == kJpeg ? "Export JPEG sequence" : kind == kWebp ? "Export WEBP sequence"
-                      : kind == kAwebp ? "Export animated WEBP" : "Export";
+                      : kind == kAwebp ? "Export animated WEBP" : kind == kHtml ? "Export web page" : "Export";
     const float rowStart = ImGui::GetCursorPosX(), rowWidth = ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(kTeal, "%s", title);
@@ -269,7 +280,39 @@ void Editor::exportDialog() {
     ImGui::PushItemWidth(-170 * u); // leaves room for the text after a slider and the buttons after a path
 
     std::string outPath;
-    if (json) {
+    static std::string webAnimation;
+    if (kind == kHtml) {
+        label(tr("Output file:"));
+        if (st.file.empty()) st.file = joinPath(st.folder, base + ".html");
+        else if (extension(st.file) != ".html") st.file = stripExtension(st.file) + ".html";
+        inputPath("##exphtml", st.file);
+        ImGui::SameLine();
+        if (ImGui::Button(tr("...##exphtmlf"))) {
+            std::string f = saveFileDialog(hwnd, L"Web page (*.html)\0*.html\0All files\0*.*\0", L"html", st.file, L"Export file");
+            if (!f.empty()) st.file = f;
+        }
+        label(tr("Animation:"));
+        if (doc.data.findAnimation(webAnimation) < 0)
+            webAnimation = doc.animation >= 0 && doc.animation < (int)doc.data.animations.size() ? doc.data.animations[doc.animation].name
+                         : doc.data.animations.empty() ? std::string() : doc.data.animations[0].name;
+        ImGui::SetNextItemWidth(220 * u);
+        if (ImGui::BeginCombo("##expwebanim", webAnimation.empty() ? tr("Setup pose") : webAnimation.c_str())) {
+            for (auto& a : doc.data.animations) if (ImGui::Selectable(a.name.c_str(), a.name == webAnimation)) webAnimation = a.name;
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The animation the page starts with"));
+        label(tr("Playback:"));
+        ImGui::Checkbox(tr("Loop"), &st.webLoop);
+        label(tr("Page:"));
+        ImGui::Checkbox(tr("Show controls (animation, skin, play / pause)"), &st.webControls);
+        label(tr("Background:"));
+        ImGui::Checkbox(tr("Transparent"), &st.webTransparent);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("For putting the page inside another page (iframe)"));
+        if (!st.webTransparent) { ImGui::SameLine(); ImGui::ColorEdit3("##expwebbg", st.bg, ImGuiColorEditFlags_NoInputs); }
+        ImGui::Dummy(ImVec2(0, 2 * u));
+        ImGui::TextWrapped("%s", tr("One .html file with the player, the skeleton and its images inside. Open it in any browser, send it, "
+                           "or put it on a website: no other files and no server are needed. The skin is the one selected in the editor."));
+    } else if (json) {
         label(tr("Output folder"));
         inputPath("##expfolder", st.folder);
         ImGui::SameLine();
@@ -434,8 +477,28 @@ void Editor::exportDialog() {
     if (!doExport) return;
 
     // ---- run ----
-    std::string outDir = isVideo(kind) || kind == kGif || kind == kAwebp ? parentDir(st.file) : st.folder;
+    std::string outDir = isVideo(kind) || kind == kGif || kind == kAwebp || kind == kHtml ? parentDir(st.file) : st.folder;
     if (outDir.empty() || !makeDirs(outDir)) { setStatus("Choose a valid output location"); return; }
+    if (kind == kHtml) {
+        WebPageOptions o;
+        o.title = base;
+        o.animation = webAnimation;
+        o.skin = doc.skin >= 0 && doc.skin < (int)doc.data.skins.size() ? doc.data.skins[doc.skin].name : std::string();
+        o.loop = st.webLoop;
+        o.controls = st.webControls;
+        o.transparent = st.webTransparent;
+        for (int i = 0; i < 3; i++) o.background[i] = st.bg[i];
+        std::vector<std::string> runtime = {resourceText(303), resourceText(304)};
+        std::string err;
+        std::vector<std::string> warnings;
+        if (runtime[0].empty() || runtime[1].empty()) setStatus("The web runtime is missing from this build of Osteon");
+        else if (!doc.exportWebPage(st.file, o, runtime, err, &warnings)) setStatus(err);
+        else {
+            setStatus("Exported " + st.file + (warnings.empty() ? "" : " (" + std::to_string(warnings.size()) + " warning(s): " + warnings[0] + ")"));
+            if (st.openAfter) openUrl(st.file);
+        }
+        return;
+    }
     if (json) {
         std::string err, path = joinPath(st.folder, base + (binary ? ".skel" : ".json"));
         if (binary) {

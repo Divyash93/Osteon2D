@@ -40,7 +40,6 @@ void Editor::packerDialog() {
     ImGui::TextDisabled("Packs every image in the input folder into %s.atlas + PNG pages (libGDX/Spine atlas format).", name.c_str());
     if (ImGui::Button(tr("Pack"), ImVec2(120 * uiScale, 0))) {
         std::vector<std::string> files = listFiles(input, {".png"});
-        std::vector<PackRect> rects;
         std::vector<std::string> names;
         std::vector<std::vector<uint8_t>> pixels;
         std::vector<std::pair<int, int>> sizes;
@@ -48,46 +47,20 @@ void Editor::packerDialog() {
             int w, h;
             std::vector<uint8_t> px;
             if (!loadImageFile(joinPath(input, f), w, h, px)) continue;
-            rects.push_back({(int)rects.size(), w, h});
             names.push_back(stripExtension(f));
             pixels.push_back(std::move(px));
             sizes.push_back({w, h});
         }
-        if (rects.empty()) setStatus("No PNG images in the input folder");
+        if (names.empty()) setStatus("No PNG images in the input folder");
         else if (!makeDirs(output)) setStatus("Cannot create output folder");
         else {
-            int pages = packRects(rects, maxSize, maxSize, padding, rotate, pow2);
-            bool tooBig = false;
-            for (auto& r : rects) tooBig |= r.page < 0;
-            if (tooBig) setStatus("Some images are larger than the max page size");
+            PackedAtlas packed = packImages(names, pixels, sizes, name, maxSize, padding, rotate, pow2);
+            if (!packed.tooBig.empty()) setStatus("Some images are larger than the max page size");
             else {
-                std::vector<std::string> pageFiles;
-                std::vector<std::pair<int, int>> pageSizes;
-                for (int p = 0; p < pages; p++) {
-                    auto [pw, ph] = packedPageSize(rects, p, pow2);
-                    std::vector<uint8_t> page((size_t)pw * ph * 4, 0);
-                    for (auto& r : rects) {
-                        if (r.page != p) continue;
-                        const auto& src = pixels[r.id];
-                        int sw = sizes[r.id].first, sh = sizes[r.id].second;
-                        for (int y = 0; y < sh; y++)
-                            for (int x = 0; x < sw; x++) {
-                                // Rotated regions are stored 90 degrees clockwise.
-                                int dx = r.rotated ? r.x + (sh - 1 - y) : r.x + x;
-                                int dy = r.rotated ? r.y + x : r.y + y;
-                                if (dx < 0 || dy < 0 || dx >= pw || dy >= ph) continue;
-                                memcpy(&page[((size_t)dy * pw + dx) * 4], &src[((size_t)y * sw + x) * 4], 4);
-                            }
-                    }
-                    std::string pf = name + (pages > 1 ? "_" + std::to_string(p + 1) : "") + ".png";
-                    savePngFile(joinPath(output, pf), pw, ph, page.data());
-                    pageFiles.push_back(pf);
-                    pageSizes.push_back({pw, ph});
-                }
-                std::vector<std::string> orderedNames(rects.size());
-                for (size_t i = 0; i < rects.size(); i++) orderedNames[i] = names[rects[i].id];
-                writeTextFile(joinPath(output, name + ".atlas"), writeAtlas(pageFiles, pageSizes, rects, orderedNames));
-                setStatus("Packed " + std::to_string(rects.size()) + " images into " + std::to_string(pages) + " page(s)");
+                for (size_t p = 0; p < packed.pages.size(); p++)
+                    savePngFile(joinPath(output, packed.pageFiles[p]), packed.pageSizes[p].first, packed.pageSizes[p].second, packed.pages[p].data());
+                writeTextFile(joinPath(output, name + ".atlas"), packed.atlasText);
+                setStatus("Packed " + std::to_string(names.size()) + " images into " + std::to_string(packed.pages.size()) + " page(s)");
                 openInExplorer(output);
             }
         }

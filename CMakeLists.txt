@@ -30,7 +30,8 @@ target_include_directories(imgui PUBLIC ${IMGUI} ${IMGUI}/backends)
 file(GLOB EDITOR_SRC CONFIGURE_DEPENDS src/editor/*.cpp)
 if(EDITOR_SRC)
   add_executable(Osteon WIN32 ${EDITOR_SRC} src/editor/app.rc)
-  set_source_files_properties(src/editor/app.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/splash/splash.pak)
+  set_source_files_properties(src/editor/app.rc PROPERTIES OBJECT_DEPENDS
+    "${CMAKE_SOURCE_DIR}/assets/splash/splash.pak;${CMAKE_SOURCE_DIR}/runtimes/web/osteon.js;${CMAKE_SOURCE_DIR}/runtimes/web/osteon-webgl.js")
   target_link_libraries(Osteon PRIVATE osteon_engine imgui d3d11 d3dcompiler dxgi windowscodecs ole32 shell32 comdlg32 dwmapi dbghelp winmm winhttp)
   target_include_directories(Osteon PRIVATE src/editor)
   if(MSVC)
@@ -40,7 +41,7 @@ if(EDITOR_SRC)
 
   # Editor-layer tests (document model, undo, keying) without the UI.
   file(GLOB EDITOR_TEST_SRC CONFIGURE_DEPENDS tests/editor/*.cpp)
-  add_executable(osteon_editor_tests ${EDITOR_TEST_SRC} tests/main.cpp src/editor/Document.cpp src/editor/DocumentObjects.cpp src/editor/Util.cpp src/editor/Gfx.cpp src/editor/VideoWriter.cpp src/editor/SplashData.cpp src/editor/Layouts.cpp src/editor/Update.cpp src/editor/History.cpp)
+  add_executable(osteon_editor_tests ${EDITOR_TEST_SRC} tests/main.cpp src/editor/Document.cpp src/editor/DocumentObjects.cpp src/editor/Util.cpp src/editor/Gfx.cpp src/editor/VideoWriter.cpp src/editor/SplashData.cpp src/editor/Layouts.cpp src/editor/Update.cpp src/editor/History.cpp src/editor/WebExport.cpp)
   target_link_libraries(osteon_editor_tests PRIVATE osteon_engine d3d11 d3dcompiler windowscodecs ole32 shell32 comdlg32 winhttp)
   target_include_directories(osteon_editor_tests PRIVATE src/editor tests third_party/imgui)
 endif()
