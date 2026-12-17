@@ -23,7 +23,7 @@ jobs:
         run: |
           Invoke-WebRequest https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_win64.exe.zip -OutFile godot.zip
           Expand-Archive godot.zip -DestinationPath "$env:RUNNER_TEMP\godot"
-      - name: Unity (C#) and Godot runtimes match the editor
+      - name: Unity (C#), Godot, web and C runtimes match the editor
         shell: pwsh
         # The picture check needs a graphics card; it runs on a desktop with check_runtimes.ps1 without -NoPictures.
         run: ./runtimes/tests/check_runtimes.ps1 -Godot "$env:RUNNER_TEMP\godot\Godot_v4.3-stable_win64_console.exe" -NoPictures

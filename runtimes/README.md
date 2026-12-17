@@ -2,7 +2,7 @@
 
 **Step-by-step instructions: [runtime user guide](../docs/runtimes/USER_GUIDE.md)** (exporting, installing, scripting, bone followers, troubleshooting).
 
-Runtimes play animations made in Osteon2D inside a game engine or a web page. They read the **Spine 4.2 JSON** that Osteon2D exports (File > Export > JSON), or the `.osteon` project file directly, together with the **libGDX-style `.atlas`** and page PNGs written by Osteon2D's Texture Packer.
+Runtimes play animations made in Osteon2D inside a game engine, a web page or a C / C++ program. They read the **Spine 4.2 JSON** that Osteon2D exports (File > Export > JSON), or the `.osteon` project file directly, together with the **libGDX-style `.atlas`** and page PNGs written by Osteon2D's Texture Packer.
 
 | Engine | Folder | Language | Status |
 |---|---|---|---|
@@ -11,30 +11,33 @@ Runtimes play animations made in Osteon2D inside a game engine or a web page. Th
 | Web browsers | [`web`](web) | JavaScript (ES module, WebGL) | Core verified in Node; renderer checked picture by picture in Edge |
 | PixiJS 8 | [`web/osteon-pixi.js`](web/osteon-pixi.js) | JavaScript (Pixi `Container`, WebGL and WebGPU) | Same core; pictures checked in Edge with both Pixi renderers |
 | Phaser 3.60+ | [`web/osteon-phaser.js`](web/osteon-phaser.js) | JavaScript (loader + game object, WebGL) | Same core and WebGL renderer; pictures checked in Edge |
+| C / C++ (any engine) | [`c/osteon.h`](c) | C99 single header | Core verified against the editor engine (gcc, MSVC, as C and C++) |
+| SDL3 / SDL2 | [`c/osteon_sdl.h`](c/osteon_sdl.h) | C (`SDL_RenderGeometry`) | SDL3 pictures checked on Direct3D 11/12, OpenGL, Vulkan, SDL GPU; SDL2 not compiled yet |
+| raylib 5+ | [`c/osteon_raylib.h`](c/osteon_raylib.h) | C (rlgl) | Pictures checked with raylib 6.2 |
 
-All three runtimes were **written independently for Osteon2D** from the public documentation of the JSON and atlas formats. They contain no Esoteric Software code and do not use the Spine Runtimes.
+All the runtimes were **written independently for Osteon2D** from the public documentation of the JSON and atlas formats. They contain no Esoteric Software code and do not use the Spine Runtimes.
 
 ## What they can do
 
-| Feature | Unity | Godot | Web |
-|---|:-:|:-:|:-:|
-| Spine 4.x JSON / `.osteon` loading, libGDX atlas (incl. rotated regions) | yes | yes | yes |
-| Bones with all five inherit modes, applied pose, constraint ordering | yes | yes | yes |
-| IK (one and two bone, softness, stretch, compress), transform constraints | yes | yes | yes |
-| Region, mesh, linked mesh, weighted meshes, deform (FFD) | yes | yes | yes |
-| Skins (incl. skin-required bones and constraints) | yes | yes | yes |
-| Slot colours and attachment switching, draw order, sequences | yes | yes | yes |
-| Animation tracks, queueing, crossfade mixing (default and per pair) | yes | yes | yes |
-| Events (int, float, string) with callbacks / signals | yes | yes | yes (`onEvent`) |
-| Clipping | yes | yes | yes |
-| Blend modes (normal, additive, multiply, screen) | yes (all four) | yes (screen drawn as additive) | yes (all four) |
-| Tint black (two colour) | yes (shader `Osteon2D/Tint Black`) | not yet | not yet |
-| Bone follower | yes | yes | bone positions via `player.skeleton.bones` |
-| Editor preview (animates in the editor) | yes | yes | the web player page |
-| Flip, time scale, update modes (update, late, fixed, manual) | yes | yes | time scale, manual `update(dt)` |
-| Path constraints, physics constraints, slider constraints, Spine 4.3 transform property links | not yet | not yet | not yet |
-| UI (Canvas) rendering, Timeline / Mecanim integration | not yet | not yet | — |
-| Binary `.skel` loading | not yet (the editor exports `.skel`, see below) | not yet | not yet |
+| Feature | Unity | Godot | Web | C / C++ |
+|---|:-:|:-:|:-:|:-:|
+| Spine 4.x JSON / `.osteon` loading, libGDX atlas (incl. rotated regions) | yes | yes | yes | yes |
+| Bones with all five inherit modes, applied pose, constraint ordering | yes | yes | yes | yes |
+| IK (one and two bone, softness, stretch, compress), transform constraints | yes | yes | yes | yes |
+| Region, mesh, linked mesh, weighted meshes, deform (FFD) | yes | yes | yes | yes |
+| Skins (incl. skin-required bones and constraints) | yes | yes | yes | yes |
+| Slot colours and attachment switching, draw order, sequences | yes | yes | yes | yes |
+| Animation tracks, queueing, crossfade mixing (default and per pair) | yes | yes | yes | yes |
+| Events (int, float, string) with callbacks / signals | yes | yes | yes (`onEvent`) | yes (`on_event`) |
+| Clipping | yes | yes | yes | yes |
+| Blend modes (normal, additive, multiply, screen) | yes (all four) | yes (screen drawn as additive) | yes (all four) | yes (all four) |
+| Tint black (two colour) | yes (shader `Osteon2D/Tint Black`) | not yet | not yet | not yet |
+| Bone follower | yes | yes | bone positions via `player.skeleton.bones` | bone positions via `sk->bones` |
+| Editor preview (animates in the editor) | yes | yes | the web player page | — |
+| Flip, time scale, update modes (update, late, fixed, manual) | yes | yes | time scale, manual `update(dt)` | flip (`scale_x`), time scale, manual update |
+| Path constraints, physics constraints, slider constraints, Spine 4.3 transform property links | not yet | not yet | not yet | not yet |
+| UI (Canvas) rendering, Timeline / Mecanim integration | not yet | not yet | — | — |
+| Binary `.skel` loading | not yet (the editor exports `.skel`, see below) | not yet | not yet | not yet |
 
 ## How they were verified
 
@@ -48,6 +51,8 @@ All three runtimes were **written independently for Osteon2D** from the public d
 | Unity layer | `runtimes\tests\run_unity_compile_check.bat` | compiles against stand-ins for the Unity APIs it uses. This catches type errors only. |
 | Everything at once | `runtimes\tests\check_runtimes.ps1 -Godot <godot console exe>` | rebuilds the reference poses from the current engine for three rigs (the sample rig, `samples/spine_check/rich.json` and the picture test character), runs the C#, JavaScript and GDScript checks on each, then the picture checks below |
 | Pictures: Godot vs editor | part of `check_runtimes.ps1` (needs a graphics card) | `Osteon.exe --render` and the Godot runtime draw the same 6 frames of `runtimes/tests/picture_rig` (regions, a weighted mesh, IK, tint, image swaps, a draw-order change); at most 0.5% of the solid pixels and 1% of the covered area may differ. Measured: 0.11–0.32% and 0.02–0.05% |
+| C core vs C++ engine | part of `check_runtimes.ps1` (compiles `c/tests/test_core.c` with Visual Studio's `cl`) | the same suites, 0 mismatches; also clean with gcc `-std=c99 -pedantic` and as C++ |
+| Pictures: SDL3 and raylib vs editor | part of `check_runtimes.ps1` when the SDL3 / raylib Windows development packages are unpacked (`-SdlDir`, `-RaylibDir`, or `build\deps`) | the same 6 frames and limits. SDL 3.4.22: 0.12–0.41% and 0.20–0.26%, identical on direct3d11, direct3d12, opengl, vulkan and gpu; raylib 6.2: 0.16–0.43% and 0.28–0.41% |
 | Pictures: web vs editor | part of `check_runtimes.ps1` (uses Edge or Chrome without a window; `-Browser` picks one) | the same 6 frames drawn by the WebGL renderer (`web/tests/picture_test.html`), the same limits. Measured: 0.12–0.41% and 0.20–0.26%. The same frames drawn through PixiJS 8.23 (`&engine=pixi`, WebGL; `&gpu=1` for WebGPU, checked by hand) and Phaser 3.90 (`&engine=phaser`) give the same numbers; `-WebEngines` picks which run (default all three; Pixi and Phaser load from the jsDelivr CDN). Open the page in a browser to see the editor picture, the web picture and the difference side by side |
 
 On every push GitHub runs the pose checks for all three runtimes (Godot 4.3, Node) (`.github/workflows/build.yml`); GitHub's servers have no graphics card, so the picture check runs on a desktop. The test character is made by `tools/make_picture_rig.py`.
@@ -128,6 +133,10 @@ Add an **Osteon2DBoneFollower** node, assign the sprite and a bone name, to atta
 **PixiJS and Phaser:** `osteon-pixi.js` (a Pixi 8 `Container`) and `osteon-phaser.js` (`this.load.osteon` / `this.add.osteon` for Phaser 3) are described in [`web/README.md`](web/README.md); `web/examples/pixi.html` and `web/examples/phaser.html` are working scenes.
 
 Without WebGL (or in Node), use `osteon.js` alone: `SkeletonData.fromJson`, `Skeleton`, `AnimationState`, and `MeshBuilder.build(skeleton)` gives triangles, UVs and colours for any renderer.
+
+## C / C++ quick start
+
+Copy `runtimes/c/osteon.h` (plus `osteon_sdl.h` or `osteon_raylib.h`) into your project, define `OSTEON_IMPLEMENTATION` (and `OSTEON_SDL_IMPLEMENTATION` / `OSTEON_RAYLIB_IMPLEMENTATION`) in one file, and follow [`c/README.md`](c/README.md). `c/examples` has a complete SDL3 and raylib program. With another renderer, `osteon.h` alone gives triangles, UVs and colours per atlas page and blend mode.
 
 ## Licence
 

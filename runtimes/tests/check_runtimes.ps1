@@ -1,6 +1,7 @@
-# Checks that the Unity (C#), Godot (GDScript) and web (JavaScript) runtimes show what the Osteon editor shows.
+# Checks that the Unity (C#), Godot (GDScript), web (JavaScript) and C runtimes show what the Osteon editor shows.
 #
 #   powershell -ExecutionPolicy Bypass -File runtimes\tests\check_runtimes.ps1 [-Godot <Godot_console.exe>] [-Browser <msedge/chrome.exe>] [-NoPictures] [-WebEngines web,pixi,phaser]
+#                                                                         [-SdlDir <SDL3-x.y.z>] [-RaylibDir <raylib-x.y_win64_msvc16>]
 #
 # 1. Pose check: the C++ engine (build\osteon_golden.exe) writes reference poses for several rigs and moments
 #    (bone matrices, draw order, slot colours, every mesh/region vertex). The C#, GDScript and JavaScript cores must
@@ -9,9 +10,13 @@
 #    picture_test.gd) and the web runtime in headless Edge/Chrome (web/tests/picture_test.html) draw the same frames,
 #    and the pictures must match. -WebEngines picks what draws the web pictures: web (osteon-webgl.js), pixi (PixiJS 8)
 #    and phaser (Phaser 3); the default is all three. pixi and phaser load the libraries from the jsDelivr CDN.
+#    The C runtime's SDL3 and raylib renderers draw them too, when their Windows development packages (SDL3-devel-*-VC.zip,
+#    raylib-*_win64_msvc16.zip) are unpacked: -SdlDir / -RaylibDir, the OSTEON_SDL / OSTEON_RAYLIB environment
+#    variables, or build\deps\SDL3-* and build\deps\raylib-*. The C programs are compiled with Visual Studio's cl.
 # Build first with "build.bat". Godot is found from -Godot, then the OSTEON_GODOT environment variable.
 # Exit code 0 when everything matches.
-param([string]$Godot = $env:OSTEON_GODOT, [string]$Browser = $env:OSTEON_BROWSER, [switch]$NoPictures, [string[]]$WebEngines = @('web', 'pixi', 'phaser'))
+param([string]$Godot = $env:OSTEON_GODOT, [string]$Browser = $env:OSTEON_BROWSER, [switch]$NoPictures, [string[]]$WebEngines = @('web', 'pixi', 'phaser'),
+      [string]$SdlDir = $env:OSTEON_SDL, [string]$RaylibDir = $env:OSTEON_RAYLIB)
 $ErrorActionPreference = 'Stop'
 $WebEngines = @($WebEngines | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })  # -File passes "a,b" as one string
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -69,6 +74,29 @@ else {
     foreach ($r in $rigs) { Step "Web runtime: $($r.name)" { & $node.Source $test (Join-Path $root $r.file) $r.golden | Select-String 'checks,|MISMATCH|warning' | Select-Object -Last 6 | ForEach-Object { "   $_" } } }
 }
 
+# 3b. C core (runtimes/c/osteon.h), compiled as C with Visual Studio's cl.
+$vcvars = $null
+if (Test-Path $vswhere) { $vsdir = & $vswhere -latest -property installationPath; if ($vsdir) { $vcvars = Join-Path $vsdir 'VC\Auxiliary\Build\vcvars64.bat' } }
+if (-not $vcvars -or -not (Test-Path $vcvars)) {
+    $vcvars = @('Community', 'Professional', 'Enterprise', 'BuildTools') | ForEach-Object { "$env:ProgramFiles\Microsoft Visual Studio\2022\$_\VC\Auxiliary\Build\vcvars64.bat" } |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+# Runs cl in $out with the Visual Studio environment; returns $true when it compiled.
+function Invoke-Cl([string]$arguments) {
+    $ErrorActionPreference = 'Continue'  # vcvars may print to stderr
+    $bat = Join-Path $out 'cl_build.bat'
+    Set-Content -Encoding ascii $bat "@call `"$vcvars`" >nul`r`ncd /d `"$out`"`r`ncl /nologo /W4 /O2 /TC $arguments"
+    $log = & cmd /c "`"$bat`"" 2>&1
+    if ($LASTEXITCODE -ne 0) { $log | Select-Object -Last 15 | ForEach-Object { "   $_" } | Write-Host; return $false }
+    return $true
+}
+$cdir = Join-Path $root 'runtimes\c'
+if (-not $vcvars) { Write-Host "== C runtime: Visual Studio C++ tools not found, skipped" -ForegroundColor Yellow; $failed += 'C compiler missing' }
+elseif (-not (Invoke-Cl "/Fe:c_test_core.exe `"$cdir\tests\test_core.c`"")) { $failed += 'C runtime does not compile' }
+else {
+    foreach ($r in $rigs) { Step "C runtime: $($r.name)" { & (Join-Path $out 'c_test_core.exe') (Join-Path $root $r.file) $r.golden | Select-String 'checks,|MISMATCH|warning|ERROR' | Select-Object -Last 6 | ForEach-Object { "   $_" } } }
+}
+
 # 4. GDScript core.
 $proj = Join-Path $root 'runtimes\godot'
 $haveGodot = $Godot -and (Test-Path $Godot)
@@ -116,6 +144,31 @@ if (-not $NoPictures) {
                 $global:LASTEXITCODE = if ($title.StartsWith('PICTURE ok')) { 0 } else { 1 }
             }
         } }
+    }
+    # The C runtime's renderers (SDL3 through SDL_RenderGeometry, raylib through rlgl), when their packages are there.
+    $deps = Join-Path $build 'deps'
+    if (-not $SdlDir) { $SdlDir = Get-ChildItem $deps -Directory -Filter 'SDL3-*' -ErrorAction SilentlyContinue | Select-Object -Last 1 -ExpandProperty FullName }
+    if (-not $RaylibDir) { $RaylibDir = Get-ChildItem $deps -Directory -Filter 'raylib-*' -ErrorAction SilentlyContinue | Select-Object -Last 1 -ExpandProperty FullName }
+    $cRenderers = @()
+    if (-not $vcvars) { }
+    elseif (-not $SdlDir -or -not (Test-Path $SdlDir)) { Write-Host "== SDL pictures: no SDL3 package (-SdlDir, OSTEON_SDL or build\deps\SDL3-*), skipped" -ForegroundColor Yellow }
+    elseif (Invoke-Cl "/I`"$SdlDir\include`" /Fe:picture_sdl.exe `"$cdir\tests\picture_sdl.c`" /link /LIBPATH:`"$SdlDir\lib\x64`" SDL3.lib") {
+        Copy-Item (Join-Path $SdlDir 'lib\x64\SDL3.dll') $out -Force
+        $cRenderers += , @('sdl', 'SDL', (Join-Path $out 'picture_sdl.exe'))
+    } else { $failed += 'SDL renderer does not compile' }
+    if (-not $vcvars) { }
+    elseif (-not $RaylibDir -or -not (Test-Path $RaylibDir)) { Write-Host "== raylib pictures: no raylib package (-RaylibDir, OSTEON_RAYLIB or build\deps\raylib-*), skipped" -ForegroundColor Yellow }
+    elseif (Invoke-Cl "/I`"$RaylibDir\include`" /Fe:picture_raylib.exe `"$cdir\tests\picture_raylib.c`" /link /LIBPATH:`"$RaylibDir\lib`" raylibdll.lib") {
+        Copy-Item (Join-Path $RaylibDir 'lib\raylib.dll') $out -Force
+        $cRenderers += , @('raylib', 'raylib', (Join-Path $out 'picture_raylib.exe'))
+    } else { $failed += 'raylib renderer does not compile' }
+    foreach ($c in $cRenderers) {
+        foreach ($f in $frames) {
+            $tag = "$($f[0])_$($f[1])" -replace '[^A-Za-z0-9_]', '_'
+            $png = Join-Path $pics "editor_$tag.png"
+            if (-not (Test-Path $png)) { continue }
+            Step "C picture ($($c[1])) $($f[0]) at $($f[1])s" { & $c[2] $rig $atlas $f[0] $f[1] $png (Join-Path $pics "$($c[0])_$tag.png") 400 400 | ForEach-Object { "   $_" } }
+        }
     }
     Write-Host "   pictures and difference images: $pics"
 }
