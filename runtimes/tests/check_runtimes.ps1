@@ -1,15 +1,16 @@
-# Checks that the Unity (C#) and Godot (GDScript) runtimes show what the Osteon editor shows.
+# Checks that the Unity (C#), Godot (GDScript) and web (JavaScript) runtimes show what the Osteon editor shows.
 #
-#   powershell -ExecutionPolicy Bypass -File runtimes\tests\check_runtimes.ps1 [-Godot <Godot_console.exe>] [-NoPictures]
+#   powershell -ExecutionPolicy Bypass -File runtimes\tests\check_runtimes.ps1 [-Godot <Godot_console.exe>] [-Browser <msedge/chrome.exe>] [-NoPictures]
 #
 # 1. Pose check: the C++ engine (build\osteon_golden.exe) writes reference poses for several rigs and moments
-#    (bone matrices, draw order, slot colours, every mesh/region vertex). The C# core and the GDScript core must
+#    (bone matrices, draw order, slot colours, every mesh/region vertex). The C#, GDScript and JavaScript cores must
 #    reproduce them to within 0.002 units.
-# 2. Picture check (Godot, needs a window): the editor renders frames of the test character
-#    (Osteon.exe --render) and Godot draws the same frames; the pictures must match (picture_test.gd).
+# 2. Picture check: the editor renders frames of the test character (Osteon.exe --render); Godot (needs a window,
+#    picture_test.gd) and the web runtime in headless Edge/Chrome (web/tests/picture_test.html) draw the same frames,
+#    and the pictures must match.
 # Build first with "build.bat". Godot is found from -Godot, then the OSTEON_GODOT environment variable.
 # Exit code 0 when everything matches.
-param([string]$Godot = $env:OSTEON_GODOT, [switch]$NoPictures)
+param([string]$Godot = $env:OSTEON_GODOT, [string]$Browser = $env:OSTEON_BROWSER, [switch]$NoPictures)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $build = Join-Path $root 'build'
@@ -58,30 +59,63 @@ else {
     foreach ($r in $rigs) { Step "C# runtime: $($r.name)" { & $exe (Join-Path $root $r.file) $r.golden | Select-Object -Last 1 } }
 }
 
-# 3. GDScript core and pictures.
-if (-not $Godot -or -not (Test-Path $Godot)) {
+# 3. JavaScript core (the web runtime), run with Node.
+$node = Get-Command node -ErrorAction SilentlyContinue
+if (-not $node) { Write-Host "== Web runtime: node not found, skipped" -ForegroundColor Yellow }
+else {
+    $test = Join-Path $root 'runtimes\web\tests\test_core.mjs'
+    foreach ($r in $rigs) { Step "Web runtime: $($r.name)" { & $node.Source $test (Join-Path $root $r.file) $r.golden | Select-String 'checks,|MISMATCH|warning' | Select-Object -Last 6 | ForEach-Object { "   $_" } } }
+}
+
+# 4. GDScript core.
+$proj = Join-Path $root 'runtimes\godot'
+$haveGodot = $Godot -and (Test-Path $Godot)
+if (-not $haveGodot) {
     Write-Host "== Godot runtime: no Godot given (-Godot or OSTEON_GODOT), skipped" -ForegroundColor Yellow
 } else {
-    $proj = Join-Path $root 'runtimes\godot'
     & $Godot --headless --path $proj --import 2>&1 | Out-Null
     foreach ($r in $rigs) {
         Step "Godot runtime: $($r.name)" { & $Godot --headless --path $proj --script res://tests/test_core.gd -- (Join-Path $root $r.file) $r.golden 2>&1 | Select-String 'checks,|MISMATCH|ERROR' | Select-Object -Last 6 | ForEach-Object { "   $_" } }
     }
-    if (-not $NoPictures) {
-        $editor = Join-Path $build 'Osteon.exe'
-        $rig = Join-Path $root 'runtimes\tests\picture_rig\rig.json'
-        $atlas = Join-Path $root 'runtimes\tests\picture_rig\rig.atlas'
-        $pics = Join-Path $out 'pictures'
-        New-Item -ItemType Directory -Force $pics | Out-Null
-        foreach ($f in $frames) {
-            $tag = "$($f[0])_$($f[1])" -replace '[^A-Za-z0-9_]', '_'
-            $png = Join-Path $pics "editor_$tag.png"
-            $p = Start-Process $editor -ArgumentList '--render', "`"$rig`"", $f[0], $f[1], "`"$png`"", '400', '400' -Wait -PassThru
-            if ($p.ExitCode -ne 0) { Write-Host "== Editor render $tag FAILED: $(Get-Content "$png.log" -ErrorAction SilentlyContinue)" -ForegroundColor Red; $failed += "editor render $tag"; continue }
-            Step "Picture $($f[0]) at $($f[1])s" { & $Godot --path $proj --script res://tests/picture_test.gd -- $rig $atlas $f[0] $f[1] $png (Join-Path $pics $tag) 400 400 2>&1 | Select-String 'PICTURE|ERROR' | ForEach-Object { "   $_" } }
+}
+
+# 5. Pictures: the editor renders frames of the test character (Osteon.exe --render); Godot (needs a window) and the
+#    web runtime in headless Edge or Chrome draw the same frames, and the pictures must match.
+if (-not $Browser) {
+    $Browser = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+                 "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $NoPictures) {
+    $editor = Join-Path $build 'Osteon.exe'
+    $rig = Join-Path $root 'runtimes\tests\picture_rig\rig.json'
+    $atlas = Join-Path $root 'runtimes\tests\picture_rig\rig.atlas'
+    $pics = Join-Path $out 'pictures'
+    New-Item -ItemType Directory -Force $pics | Out-Null
+    if (-not $Browser) { Write-Host "== Web pictures: no Edge or Chrome found (-Browser), skipped" -ForegroundColor Yellow }
+    $fileUrl = { param($path) [Uri]::EscapeDataString(([Uri]$path).AbsoluteUri) }
+    $page = ([Uri](Join-Path $root 'runtimes\web\tests\picture_test.html')).AbsoluteUri
+    foreach ($f in $frames) {
+        $tag = "$($f[0])_$($f[1])" -replace '[^A-Za-z0-9_]', '_'
+        $png = Join-Path $pics "editor_$tag.png"
+        $p = Start-Process $editor -ArgumentList '--render', "`"$rig`"", $f[0], $f[1], "`"$png`"", '400', '400' -Wait -PassThru
+        if ($p.ExitCode -ne 0) { Write-Host "== Editor render $tag FAILED: $(Get-Content "$png.log" -ErrorAction SilentlyContinue)" -ForegroundColor Red; $failed += "editor render $tag"; continue }
+        if ($haveGodot) {
+            Step "Godot picture $($f[0]) at $($f[1])s" { & $Godot --path $proj --script res://tests/picture_test.gd -- $rig $atlas $f[0] $f[1] $png (Join-Path $pics $tag) 400 400 2>&1 | Select-String 'PICTURE|ERROR' | ForEach-Object { "   $_" } }
         }
-        Write-Host "   pictures and difference images: $pics"
+        if ($Browser) {
+            Step "Web picture $($f[0]) at $($f[1])s" {
+                $url = "$page`?rig=$(& $fileUrl $rig)&atlas=$(& $fileUrl $atlas)&anim=$($f[0])&t=$($f[1])&editor=$(& $fileUrl $png)"
+                $dom = Join-Path $pics "web_$tag.html"
+                $bp = Start-Process $Browser -ArgumentList '--headless=new', "--user-data-dir=`"$(Join-Path $out 'browser_profile')`"", '--allow-file-access-from-files',
+                      '--virtual-time-budget=20000', '--dump-dom', "`"$url`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $dom -RedirectStandardError "$dom.log"
+                $title = Select-String -Path $dom -Pattern '<title>([^<]*)' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1
+                if (-not $title) { $title = "PICTURE FAIL no result (browser exit $($bp.ExitCode))" }
+                Write-Host "   $title"
+                $global:LASTEXITCODE = if ($title.StartsWith('PICTURE ok')) { 0 } else { 1 }
+            }
+        }
     }
+    Write-Host "   pictures and difference images: $pics"
 }
 
 Write-Host ''

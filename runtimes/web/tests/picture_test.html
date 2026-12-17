@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PICTURE running</title>
+<style>
+  body { background: #1c1d21; color: #e6e6e6; font: 13px system-ui, sans-serif; margin: 16px; }
+  .row { display: flex; gap: 16px; align-items: flex-start; }
+  figure { margin: 0; } figcaption { color: #9a9ca3; margin-bottom: 4px; }
+  canvas, img { background: repeating-conic-gradient(#2c2e34 0 25%, #24262b 0 50%) 0 0 / 16px 16px; display: block; }
+  #result { font: 14px ui-monospace, Consolas, monospace; margin: 12px 0; white-space: pre; }
+</style>
+</head>
+<body>
+<!--
+  Draws one frame with the web runtime framed exactly like the editor's "Osteon.exe --render" and compares the pictures.
+  picture_test.html?rig=<skeleton.json>&atlas=<atlas>&anim=<animation or ->&t=<seconds>&editor=<editor.png>[&w=400&h=400]
+  The verdict is written to the page title and to #result: "PICTURE ok ..." or "PICTURE FAIL ...".
+  The rules are the ones of runtimes/godot/tests/picture_test.gd:
+  - Both pictures are turned into premultiplied colour (the editor writes straight alpha; WebGL draws premultiplied).
+  - Partly transparent pixels are edges; the editor samples each image file on its own and the runtime a packed atlas,
+    so edge antialiasing differs. Edges are covered by the area check instead.
+  - A solid pixel only counts as different when no pixel within 1 pixel of it in the other picture matches.
+-->
+<div id="result">running…</div>
+<div class="row">
+  <figure><figcaption>Editor</figcaption><img id="editor"></figure>
+  <figure><figcaption>Web runtime</figcaption><canvas id="web"></canvas></figure>
+  <figure><figcaption>Difference (red: differs, blue: edge coverage)</figcaption><canvas id="diff"></canvas></figure>
+</div>
+<script type="module">
+import { SkeletonData, Skeleton, AnimationState, Atlas, MeshBuilder } from "../osteon.js";
+import { Renderer, batchBounds } from "../osteon-webgl.js";
+
+const PAD = 4, CHANNEL_TOL = 48 / 255, MAX_BAD = 0.005, MAX_COVERAGE = 0.01;
+const q = new URLSearchParams(location.search);
+const done = (text, ok) => { document.title = text; const r = document.getElementById("result"); r.textContent = text; r.style.color = ok ? "#7ddc7d" : "#ff6b6b"; };
+const loadImage = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("cannot load " + src)); i.src = src; });
+
+async function run() {
+  const anim = q.get("anim") || "-", t = parseFloat(q.get("t") || "0");
+  const boxW = parseFloat(q.get("w") || "400"), boxH = parseFloat(q.get("h") || "400");
+  const [json, atlasText] = await Promise.all([fetch(q.get("rig")).then((r) => r.text()), fetch(q.get("atlas")).then((r) => r.text())]);
+  const data = SkeletonData.fromJson(json), atlas = Atlas.parse(atlasText);
+  const base = new URL(q.get("atlas"), location.href);
+  await Promise.all(atlas.pages.map(async (p) => { p.image = await loadImage(new URL(p.file, base).href); }));
+  const editorImg = await loadImage(q.get("editor"));
+  document.getElementById("editor").src = editorImg.src;
+
+  // Pose like the Godot picture test: play the animation, advance 0, then advance t.
+  const sk = new Skeleton(data), state = new AnimationState(data);
+  if (anim !== "-") state.setAnimation(0, data.findAnimation(anim), true);
+  for (const dt of [0, t]) { state.update(dt); sk.setToSetupPose(); state.apply(sk); sk.updateWorldTransform(); }
+  const batches = new MeshBuilder(atlas).build(sk);
+
+  // The same framing as the editor's export: fit the drawn points into the box, padded.
+  const b = batchBounds(batches);
+  const sx = Math.max(1e-3, b.width), sy = Math.max(1e-3, b.height);
+  const k = Math.min((boxW - PAD * 2) / sx, (boxH - PAD * 2) / sy);
+  const w = Math.ceil(sx * k) + PAD * 2, h = Math.ceil(sy * k) + PAD * 2;
+  const canvas = document.getElementById("web");
+  canvas.width = w; canvas.height = h;
+  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+  const renderer = new Renderer(gl);
+  renderer.setPages(atlas);
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  const cx = b.x + sx / 2, cy = b.y + sy / 2;
+  renderer.draw(batches, [(2 * k) / w, (2 * k) / h, (-2 * k * cx) / w, (-2 * k * cy) / h]);
+  const raw = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+
+  if (editorImg.naturalWidth !== w || editorImg.naturalHeight !== h)
+    return done(`PICTURE FAIL ${anim}:${t} size: editor ${editorImg.naturalWidth}x${editorImg.naturalHeight}, web ${w}x${h}`, false);
+  const c2 = document.createElement("canvas");
+  c2.width = w; c2.height = h;
+  const g2 = c2.getContext("2d");
+  g2.drawImage(editorImg, 0, 0);
+  const ed = g2.getImageData(0, 0, w, h).data;
+
+  // Premultiplied 0..1 pixels, rows top-down. WebGL rows come bottom-up.
+  const E = new Float32Array(w * h * 4), W = new Float32Array(w * h * 4);
+  let coverE = 0, coverW = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4, j = ((h - 1 - y) * w + x) * 4;
+      const ea = ed[i + 3] / 255;
+      E[i] = (ed[i] / 255) * ea; E[i + 1] = (ed[i + 1] / 255) * ea; E[i + 2] = (ed[i + 2] / 255) * ea; E[i + 3] = ea;
+      for (let c = 0; c < 4; c++) W[i + c] = raw[j + c] / 255;
+      coverE += ea; coverW += W[i + 3];
+    }
+  const diffOf = (A, i, B, j) => Math.max(Math.abs(A[i] - B[j]), Math.abs(A[i + 1] - B[j + 1]), Math.abs(A[i + 2] - B[j + 2]), Math.abs(A[i + 3] - B[j + 3]));
+  const nearMatch = (A, i, B, x, y) => {
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < w && ny < h && diffOf(A, i, B, (ny * w + nx) * 4) <= CHANNEL_TOL) return true;
+      }
+    return false;
+  };
+  const dc = document.getElementById("diff");
+  dc.width = w; dc.height = h;
+  const dg = dc.getContext("2d"), dimg = dg.createImageData(w, h), dd = dimg.data;
+  let solid = 0, bad = 0, total = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      dd[i + 3] = 255;
+      if (E[i + 3] < 0.98 || W[i + 3] < 0.98) { dd[i + 2] = Math.abs(E[i + 3] - W[i + 3]) * 255; continue; }
+      solid++;
+      const d = diffOf(E, i, W, i);
+      total += d;
+      if (d > CHANNEL_TOL && !(nearMatch(E, i, W, x, y) && nearMatch(W, i, E, x, y))) { bad++; dd[i] = 255; dd[i + 1] = 25; dd[i + 2] = 25; }
+      else dd[i] = dd[i + 1] = dd[i + 2] = Math.min(255, d * 4 * 255);
+    }
+  dg.putImageData(dimg, 0, 0);
+  const badFrac = bad / Math.max(1, solid), cover = Math.abs(coverE - coverW) / Math.max(1, coverE);
+  const ok = solid > 0 && badFrac <= MAX_BAD && cover <= MAX_COVERAGE;
+  done(`PICTURE ${ok ? "ok  " : "FAIL"} ${anim}:${t}  ${w}x${h}  differing solid pixels ${(badFrac * 100).toFixed(2)}%  area difference ${(cover * 100).toFixed(2)}%  mean difference ${(total / Math.max(1, solid) * 255).toFixed(2)}/255`, ok);
+}
+run().catch((e) => done("PICTURE FAIL " + e.message, false));
+</script>
+</body>
+</html>
