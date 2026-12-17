@@ -340,7 +340,61 @@ static void installCrashHandler() {
     signal(SIGABRT, onSignalAbort);
 }
 
+// osteon --render <skeleton> <animation|-> <time> <out.png> [boxW boxH]
+// Renders one frame the way the editor's export does, with no window, and writes a PNG with a transparent background.
+// The runtime picture check (runtimes/tests/check_runtimes.ps1) compares it with what the runtimes draw.
+// Exit code 0 on success; otherwise the reason is written to <out.png>.log (Osteon is a window program, so it has no console).
+static int renderCommand(int argc, LPWSTR* argv) {
+    if (argc < 6) return 2;
+    std::string path = narrow(argv[2]), anim = narrow(argv[3]), out = narrow(argv[5]);
+    std::string why;
+    float time = (float)_wtof(argv[4]);
+    int boxW = argc > 7 ? _wtoi(argv[6]) : 400, boxH = argc > 7 ? _wtoi(argv[7]) : 400;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &g_device, nullptr, &g_ctx)) &&
+        FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &g_device, nullptr, &g_ctx))) {
+        writeTextFile(out + ".log", "no Direct3D 11 device\n");
+        return 1;
+    }
+    int code = 1;
+    {
+        Editor editor;
+        editor.doc.keepRecent = false;
+        std::string err;
+        if (!editor.gfx.init(g_device, g_ctx)) why = "renderer init failed";
+        else if (!editor.doc.openFile(path, err)) why = "cannot open " + path + ": " + err;
+        else {
+            Editor::ExportRender r;
+            r.anim = anim == "-" ? -1 : editor.doc.data.findAnimation(anim);
+            if (anim != "-" && r.anim < 0) why = "no animation " + anim;
+            else {
+                r.currentPose = true;
+                r.poseTime = time;
+                r.fitW = boxW; r.fitH = boxH;
+                r.pad = 4;
+                r.warmup = 0;
+                std::vector<std::vector<uint8_t>> frames;
+                int w = 0, h = 0;
+                editor.renderFrames(r, frames, w, h);
+                if (frames.empty() || !savePngFile(out, w, h, frames[0].data())) why = "cannot write " + out;
+                else code = 0;
+            }
+        }
+    }
+    if (code) writeTextFile(out + ".log", why + "\n");
+    g_ctx->Release(); g_device->Release();
+    g_ctx = nullptr; g_device = nullptr;
+    return code;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    {
+        int ac = 0;
+        LPWSTR* av = CommandLineToArgvW(GetCommandLineW(), &ac);
+        if (ac > 1 && wcscmp(av[1], L"--render") == 0) { int code = renderCommand(ac, av); LocalFree(av); return code; }
+        LocalFree(av);
+    }
     // After a crash Osteon starts itself again: wait for the old process to end, so the single-instance check passes.
     {
         int ac = 0;

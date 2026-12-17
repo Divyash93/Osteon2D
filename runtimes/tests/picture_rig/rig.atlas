@@ -1,0 +1,17 @@
+rig.png
+size:256,512
+filter:Linear,Linear
+cape
+bounds:0,0,100,160
+torso
+bounds:102,0,100,140
+head
+bounds:0,162,80,80
+eye_open
+bounds:82,162,24,14
+eye_closed
+bounds:108,162,24,14
+upper_arm
+bounds:134,162,90,30
+lower_arm
+bounds:0,244,80,26

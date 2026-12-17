@@ -256,6 +256,7 @@ struct Document {
     void applyEditorState(const std::string& json);
     std::vector<std::string> recentFiles;
     void addRecent(const std::string& path);
+    bool keepRecent = true; // false: opening a file does not add it to the recent list (osteon --render)
     void loadRecent();
     void saveRecent();
 };

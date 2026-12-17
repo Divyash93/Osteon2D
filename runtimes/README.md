@@ -42,6 +42,12 @@ Both runtimes were **written independently for Osteon2D** from the public docume
 | C# core vs C++ engine | `runtimes\tests\run_core_test.bat` | 1696 checks, 0 mismatches on the sample rig; also 19 242 and 15 022 checks, 0 mismatches, on the CyberCoat project (meshes, weights, deform, IK, events, clipping, 4 skins, crossfades) |
 | GDScript core vs C++ engine | `runtimes\tests\run_godot_test.bat <godot console exe>` | the same suites, 0 mismatches (Godot 4.7.2 headless) |
 | Unity layer | `runtimes\tests\run_unity_compile_check.bat` | compiles against stand-ins for the Unity APIs it uses. This catches type errors only. |
+| Everything at once | `runtimes\tests\check_runtimes.ps1 -Godot <godot console exe>` | rebuilds the reference poses from the current engine for three rigs (the sample rig, `samples/spine_check/rich.json` and the picture test character), runs the C# and GDScript checks on each, then the picture check below |
+| Pictures: Godot vs editor | part of `check_runtimes.ps1` (needs a graphics card) | `Osteon.exe --render` and the Godot runtime draw the same 6 frames of `runtimes/tests/picture_rig` (regions, a weighted mesh, IK, tint, image swaps, a draw-order change); at most 0.5% of the solid pixels and 1% of the covered area may differ. Measured: 0.11–0.32% and 0.02–0.05% |
+
+On every push GitHub runs the pose checks for both runtimes with Godot 4.3 (`.github/workflows/build.yml`); GitHub's servers have no graphics card, so the picture check runs on a desktop. The test character is made by `tools/make_picture_rig.py`.
+
+`Osteon.exe --render <skeleton> <animation|-> <time> <out.png> [boxW boxH]` renders one frame exactly like the editor's export, without opening a window, and exits with 0 (on failure the reason is in `<out.png>.log`).
 
 What is **not** verified: the Unity package has not been opened in Unity yet (no Unity install was available), so the shader, importer and MeshRenderer wiring are untested in the real editor. Please report problems.
 

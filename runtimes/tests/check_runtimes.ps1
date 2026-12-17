@@ -1,0 +1,90 @@
+# Checks that the Unity (C#) and Godot (GDScript) runtimes show what the Osteon editor shows.
+#
+#   powershell -ExecutionPolicy Bypass -File runtimes\tests\check_runtimes.ps1 [-Godot <Godot_console.exe>] [-NoPictures]
+#
+# 1. Pose check: the C++ engine (build\osteon_golden.exe) writes reference poses for several rigs and moments
+#    (bone matrices, draw order, slot colours, every mesh/region vertex). The C# core and the GDScript core must
+#    reproduce them to within 0.002 units.
+# 2. Picture check (Godot, needs a window): the editor renders frames of the test character
+#    (Osteon.exe --render) and Godot draws the same frames; the pictures must match (picture_test.gd).
+# Build first with "build.bat". Godot is found from -Godot, then the OSTEON_GODOT environment variable.
+# Exit code 0 when everything matches.
+param([string]$Godot = $env:OSTEON_GODOT, [switch]$NoPictures)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$build = Join-Path $root 'build'
+$out = Join-Path $build 'rt'
+New-Item -ItemType Directory -Force $out | Out-Null
+$golden = Join-Path $build 'osteon_golden.exe'
+if (-not (Test-Path $golden)) { throw "build\osteon_golden.exe not found: run build.bat first" }
+
+$rigs = @(
+    @{ name = 'character_rig'; file = 'samples\character_rig.osteon'
+       scenarios = 'apply:animation:0', 'apply:animation:0.25', 'apply:animation:0.4', 'apply:animation:0.9', 'apply:animation:1.7' },
+    @{ name = 'rich'; file = 'samples\spine_check\rich.json'
+       scenarios = 'apply:idle:0', 'apply:idle:0.3', 'apply:idle:0.75', 'apply:idle:1.2', 'state:idle:idle:0.4:0.6' },
+    @{ name = 'picture_rig'; file = 'runtimes\tests\picture_rig\rig.json'
+       scenarios = 'apply:test:0', 'apply:test:0.3', 'apply:test:0.55', 'apply:test:0.65', 'apply:test:0.9', 'apply:wave:0.2',
+                   'state:test:wave:0.3:0.1', 'state:wave:test:0.5:0.25' }
+)
+# Frames of the test character for the picture check: animation, time.
+$frames = @(@('-', '0'), @('test', '0.3'), @('test', '0.55'), @('test', '0.65'), @('test', '0.9'), @('wave', '0.4'))
+
+$failed = @()
+function Step([string]$what, [scriptblock]$run) {
+    Write-Host "== $what"
+    & $run
+    if ($LASTEXITCODE -ne 0) { $script:failed += $what; Write-Host "   FAILED" -ForegroundColor Red }
+}
+
+# 1. Reference poses from the C++ engine.
+foreach ($r in $rigs) {
+    $dst = Join-Path $out "golden_$($r.name).json"
+    & $golden (Join-Path $root $r.file) @($r.scenarios) | Set-Content -Encoding ascii $dst
+    if ($LASTEXITCODE -ne 0) { throw "osteon_golden failed for $($r.file)" }
+    $r.golden = $dst
+}
+
+# 2. C# core (the Unity runtime without Unity), compiled with the Roslyn compiler that ships with Visual Studio.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$csc = $null
+if (Test-Path $vswhere) { $csc = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\Roslyn\csc.exe' | Select-Object -First 1 }
+if (-not $csc) { Write-Host "== C# runtime: csc.exe not found (Visual Studio), skipped" -ForegroundColor Yellow; $failed += 'C# compiler missing' }
+else {
+    $exe = Join-Path $out 'CoreTest.exe'
+    $src = @((Join-Path $PSScriptRoot 'CoreTest.cs')) + (Get-ChildItem (Join-Path $root 'runtimes\unity\com.osteon2d.runtime\Runtime\Core') -Filter *.cs).FullName
+    & $csc -nologo "-out:$exe" @src
+    if ($LASTEXITCODE -ne 0) { throw "C# runtime does not compile" }
+    foreach ($r in $rigs) { Step "C# runtime: $($r.name)" { & $exe (Join-Path $root $r.file) $r.golden | Select-Object -Last 1 } }
+}
+
+# 3. GDScript core and pictures.
+if (-not $Godot -or -not (Test-Path $Godot)) {
+    Write-Host "== Godot runtime: no Godot given (-Godot or OSTEON_GODOT), skipped" -ForegroundColor Yellow
+} else {
+    $proj = Join-Path $root 'runtimes\godot'
+    & $Godot --headless --path $proj --import 2>&1 | Out-Null
+    foreach ($r in $rigs) {
+        Step "Godot runtime: $($r.name)" { & $Godot --headless --path $proj --script res://tests/test_core.gd -- (Join-Path $root $r.file) $r.golden 2>&1 | Select-String 'checks,|MISMATCH|ERROR' | Select-Object -Last 6 | ForEach-Object { "   $_" } }
+    }
+    if (-not $NoPictures) {
+        $editor = Join-Path $build 'Osteon.exe'
+        $rig = Join-Path $root 'runtimes\tests\picture_rig\rig.json'
+        $atlas = Join-Path $root 'runtimes\tests\picture_rig\rig.atlas'
+        $pics = Join-Path $out 'pictures'
+        New-Item -ItemType Directory -Force $pics | Out-Null
+        foreach ($f in $frames) {
+            $tag = "$($f[0])_$($f[1])" -replace '[^A-Za-z0-9_]', '_'
+            $png = Join-Path $pics "editor_$tag.png"
+            $p = Start-Process $editor -ArgumentList '--render', "`"$rig`"", $f[0], $f[1], "`"$png`"", '400', '400' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Write-Host "== Editor render $tag FAILED: $(Get-Content "$png.log" -ErrorAction SilentlyContinue)" -ForegroundColor Red; $failed += "editor render $tag"; continue }
+            Step "Picture $($f[0]) at $($f[1])s" { & $Godot --path $proj --script res://tests/picture_test.gd -- $rig $atlas $f[0] $f[1] $png (Join-Path $pics $tag) 400 400 2>&1 | Select-String 'PICTURE|ERROR' | ForEach-Object { "   $_" } }
+        }
+        Write-Host "   pictures and difference images: $pics"
+    }
+}
+
+Write-Host ''
+if ($failed.Count) { Write-Host "FAILED: $($failed -join ', ')" -ForegroundColor Red; exit 1 }
+Write-Host 'All runtime checks passed.' -ForegroundColor Green
+exit 0

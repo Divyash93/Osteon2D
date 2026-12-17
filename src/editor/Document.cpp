@@ -1610,6 +1610,7 @@ int Document::importPsd(const std::string& psdPath, std::string& error, int* hid
 }
 
 void Document::addRecent(const std::string& path) {
+    if (!keepRecent) return;
     std::string p = normalizePath(path);
     recentFiles.erase(std::remove(recentFiles.begin(), recentFiles.end(), p), recentFiles.end());
     recentFiles.insert(recentFiles.begin(), p);
