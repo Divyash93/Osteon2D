@@ -230,6 +230,15 @@ enum class TimelineType {
     SliderTime, SliderMix
 };
 
+struct SkeletonData;
+/** Checks every index the runtime follows without checking (bone parents, constraint bones and targets, slot bones,
+ *  skin slots, weighted vertex data, mesh triangles, draw order keys). Every reader runs it before returning, so a
+ *  damaged file is a load error, never a crash. False with the first problem found. */
+bool validateSkeletonData(const SkeletonData& d, std::string& why);
+/** Roughly how much memory a copy of `d` takes (the big arrays: vertices, keys, deform keys, names). Used to keep the
+ *  undo history within a memory budget. */
+size_t approxMemoryBytes(const SkeletonData& d);
+
 /** Number of curve-interpolated values a timeline type carries per key. */
 int timelineValueCount(TimelineType t);
 const char* timelineName(TimelineType t);

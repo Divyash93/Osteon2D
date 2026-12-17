@@ -27,8 +27,8 @@ static Editor* g_editor = nullptr;
 
 static void createRenderTarget() {
     ID3D11Texture2D* back = nullptr;
-    g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
-    g_device->CreateRenderTargetView(back, nullptr, &g_rtv);
+    if (FAILED(g_swap->GetBuffer(0, IID_PPV_ARGS(&back))) || !back) return; // a lost device: the frame loop recovers it
+    if (FAILED(g_device->CreateRenderTargetView(back, nullptr, &g_rtv))) g_rtv = nullptr;
     back->Release();
 }
 
@@ -62,9 +62,36 @@ static bool createDevice(HWND hwnd) {
 
 static void cleanupDevice() {
     cleanupRenderTarget();
-    if (g_swap) g_swap->Release();
-    if (g_ctx) g_ctx->Release();
-    if (g_device) g_device->Release();
+    if (g_ctx) { g_ctx->ClearState(); g_ctx->Flush(); }
+    if (g_swap) { g_swap->Release(); g_swap = nullptr; }
+    if (g_ctx) { g_ctx->Release(); g_ctx = nullptr; }
+    if (g_device) { g_device->Release(); g_device = nullptr; }
+}
+
+static bool deviceLost(HRESULT hr) { return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG; }
+
+// The graphics card was reset or removed (driver update or crash, sleep, unplugging an external GPU). Every GPU object
+// dies with the device; the editor drops its own, a new device is made, and everything is uploaded again from memory.
+// Returns false only when no device can be made at all (tried for a few seconds while a driver restarts).
+static bool recoverDevice(HWND hwnd, Editor& editor) {
+    // Both ImGui backends restart: the renderer's shutdown also destroys the platform backend's window data.
+    editor.releaseGpu();
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    cleanupDevice();
+    for (int attempt = 0; attempt < 20; attempt++) {
+        if (createDevice(hwnd)) {
+            ImGui_ImplWin32_Init(hwnd);
+            ImGui_ImplDX11_Init(g_device, g_ctx);
+            if (editor.restoreGpu(g_device, g_ctx)) return true;
+            ImGui_ImplDX11_Shutdown();
+            ImGui_ImplWin32_Shutdown();
+            editor.releaseGpu();
+            cleanupDevice();
+        }
+        Sleep(250);
+    }
+    return false;
 }
 
 // Pen taps and synthetic clicks deliver the move and the button press together. ImGui widgets
@@ -73,6 +100,7 @@ struct DeferredMsg { HWND hwnd; UINT msg; WPARAM wParam; LPARAM lParam; };
 static std::vector<DeferredMsg> g_deferred;
 static bool g_replaying = false;
 static bool g_splashMode = false; // the window is card-sized while the splash shows
+static float g_fontScale = 1;      // the display scale the font atlas was built at (fonts are scaled from it after a DPI change)
 static std::function<void()> g_step; // one frame: also run while Windows owns the loop (moving / sizing the window)
 static bool g_inStep = false, g_sizeMove = false;
 
@@ -93,6 +121,16 @@ static LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     }
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) return true;
     switch (msg) {
+    case WM_DPICHANGED: // moved to a monitor with a different display scale, or the scale was changed in Windows settings
+        if (g_editor) {
+            const float scale = HIWORD(wParam) / 96.0f;
+            g_editor->uiScale = scale;
+            osteon::applyUiTheme(scale, osteon::gLightUi); // spacing and font size follow the new scale
+            const RECT* r = (const RECT*)lParam;
+            SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
+        break;
     case WM_SIZE:
         if (wParam == SIZE_MINIMIZED) return 0;
         g_resizeW = LOWORD(lParam);
@@ -248,6 +286,7 @@ void osteon::applyUiTheme(float scale, bool light) {
     s.TreeLinesFlags = ImGuiTreeNodeFlags_DrawLinesToNodes; // Spine-style hierarchy lines in the tree
     s.TreeLinesSize = 1.0f;
     s.ScaleAllSizes(scale);
+    s.FontScaleDpi = scale / g_fontScale; // fonts were built at g_fontScale; ImGui renders new sizes on demand
 }
 
 
@@ -256,9 +295,12 @@ void osteon::applyUiTheme(float scale, bool light) {
 // open project, and starts itself again; the new instance offers to restore the copy. The log lists where the crash
 // happened as offsets into Osteon.exe, which together with the build's .pdb name the function.
 static char g_logPath[1024], g_dmpPath[1024], g_exePath[1024];
-static DWORD g_startTick = 0;
+static ULONGLONG g_startTick = 0;
+static bool g_lostDevice = false; // Present or ResizeBuffers reported a reset graphics card
 static bool g_afterCrash = false;
 
+// Inside the crash handler: a second fault while saving must not stop the crash report, so any exception is swallowed.
+#pragma warning(suppress : 6320 6322)
 static void tryEmergencySave() { __try { if (g_editor) g_editor->autosaveNow(); } __except (EXCEPTION_EXECUTE_HANDLER) {} }
 
 static void writeCrashReport(EXCEPTION_POINTERS* ep) {
@@ -290,7 +332,9 @@ static void writeCrashReport(EXCEPTION_POINTERS* ep) {
                     DWORD64 v = sp[i];
                     if (v >= base && v < base + size) { n += snprintf(buf + n, sizeof buf - n, "  +0x%llx\r\n", (unsigned long long)(v - base)); shown++; }
                 }
-            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            }
+#pragma warning(suppress : 6320 6322) // a fault while walking the stack only shortens the report
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
     }
     HANDLE f = CreateFileA(g_logPath, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -314,7 +358,7 @@ static LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
     writeCrashReport(ep);
     tryEmergencySave();
     // Start again so the recovery copy is offered straight away; not when this already was a restart that died at once.
-    if (!(g_afterCrash && GetTickCount() - g_startTick < 15000)) {
+    if (!(g_afterCrash && GetTickCount64() - g_startTick < 15000)) {
         wchar_t cmd[1200];
         wchar_t exe[1024];
         MultiByteToWideChar(CP_UTF8, 0, g_exePath, -1, exe, 1024);
@@ -334,7 +378,7 @@ static void installCrashHandler() {
     snprintf(g_logPath, sizeof g_logPath, "%s", joinPath(dir, "crash.log").c_str());
     snprintf(g_dmpPath, sizeof g_dmpPath, "%s", joinPath(dir, "crash.dmp").c_str());
     snprintf(g_exePath, sizeof g_exePath, "%s", narrow([]{ wchar_t p[1024]; GetModuleFileNameW(nullptr, p, 1024); return std::wstring(p); }()).c_str());
-    g_startTick = GetTickCount();
+    g_startTick = GetTickCount64();
     SetUnhandledExceptionFilter(crashFilter);
     std::set_terminate(raiseCrash);
     signal(SIGABRT, onSignalAbort);
@@ -350,7 +394,7 @@ static int renderCommand(int argc, LPWSTR* argv) {
     std::string why;
     float time = (float)_wtof(argv[4]);
     int boxW = argc > 7 ? _wtoi(argv[6]) : 400, boxH = argc > 7 ? _wtoi(argv[7]) : 400;
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &g_device, nullptr, &g_ctx)) &&
         FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &g_device, nullptr, &g_ctx))) {
@@ -388,7 +432,7 @@ static int renderCommand(int argc, LPWSTR* argv) {
     return code;
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     {
         int ac = 0;
         LPWSTR* av = CommandLineToArgvW(GetCommandLineW(), &ac);
@@ -426,7 +470,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 0;
     }
     installCrashHandler();
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     ImGui_ImplWin32_EnableDpiAwareness();
     float dpi = ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
 
@@ -454,6 +498,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     io.ConfigWindowsMoveFromTitleBarOnly = true;
 
     float fontSize = 15.0f * dpi;
+    g_fontScale = dpi;
     ImFontConfig fc;
     fc.OversampleH = 2;
     if (fileExists("C:/Windows/Fonts/segoeui.ttf")) io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", fontSize, &fc);
@@ -521,9 +566,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (g_splashMode && !editor.splash.active()) { g_splashMode = false; ShowWindow(hwnd, SW_SHOWMAXIMIZED); } // splash over: the full window for Home / the editor
     if (g_resizeW && g_resizeH) {
         cleanupRenderTarget();
-        g_swap->ResizeBuffers(0, g_resizeW, g_resizeH, DXGI_FORMAT_UNKNOWN, 0);
+        HRESULT hr = g_swap->ResizeBuffers(0, g_resizeW, g_resizeH, DXGI_FORMAT_UNKNOWN, 0);
         g_resizeW = g_resizeH = 0;
-        createRenderTarget();
+        if (deviceLost(hr)) g_lostDevice = true;
+        else createRenderTarget();
+    }
+    {   // --device-lost-test: act as if the graphics card was reset 10 s in, to try the recovery path (developer use)
+        static bool tested = false;
+        static const bool lostTest = wcsstr(GetCommandLineW(), L"--device-lost-test") != nullptr;
+        if (lostTest && !tested && GetTickCount64() - g_startTick > 10000) { tested = true; g_lostDevice = true; }
+    }
+    if (g_lostDevice) {
+        g_lostDevice = false;
+        if (!recoverDevice(hwnd, editor)) {
+            // No graphics device came back: save what can be saved and say so, rather than drawing into nothing.
+            // The auto-saved copy stays, so the next start offers to restore it.
+            if (editor.doc.dirty) editor.autosaveNow();
+            MessageBoxW(hwnd, L"The graphics card stopped responding and could not be restarted. Your work was saved for recovery; Osteon will close now and offer to restore it when you start it again.",
+                        L"Osteon", MB_ICONERROR);
+            ExitProcess(1);
+        }
     }
     QueryPerformanceCounter(&now);
     float dt = (float)(now.QuadPart - last.QuadPart) / freq.QuadPart;
@@ -536,14 +598,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     editor.frame(std::min(dt, 0.1f));
     {   // --crash-test: a deliberate crash 25 s in, to try the recovery path (developer use)
         static const bool crashTest = wcsstr(GetCommandLineW(), L"--crash-test") != nullptr;
-        if (crashTest && GetTickCount() - g_startTick > 25000) *(volatile int*)nullptr = 1;
+        if (crashTest && GetTickCount64() - g_startTick > 25000) *(volatile int*)nullptr = 1;
     }
     ImGui::Render();
     const float clear[4] = {0.12f, 0.12f, 0.12f, 1};
     g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_ctx->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    g_swap->Present(1, 0);
+    if (deviceLost(g_swap->Present(1, 0))) g_lostDevice = true; // recovered at the start of the next frame
     std::wstring title = L"Osteon - " + widen(editor.doc.projectPath.empty() ? "Untitled" : fileName(editor.doc.projectPath)) +
                          (editor.doc.dirty ? L" *" : L"");
     static std::wstring lastTitle;

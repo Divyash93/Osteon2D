@@ -80,7 +80,7 @@ TEST(lottie_layers_follow_draw_order_and_hide_what_is_not_drawn) {
 }
 
 TEST(lottie_export_places_every_image_where_the_skeleton_draws_it) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Document doc;
     std::string err;
     CHECK(doc.openFile(repoPath("runtimes/tests/picture_rig/rig.json"), err));
@@ -159,7 +159,7 @@ TEST(lottie_export_places_every_image_where_the_skeleton_draws_it) {
 }
 
 TEST(lottie_export_bakes_tints_that_stay_put) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Document doc;
     std::string err;
     CHECK(doc.openFile(repoPath("runtimes/tests/picture_rig/rig.json"), err));

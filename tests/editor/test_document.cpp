@@ -277,6 +277,7 @@ TEST(doc_linked_mesh_shares_geometry) {
     doc.createLinkedMesh(0, "img");
     const Attachment* l = doc.data.skins[sk].get(0, "img linked");
     CHECK(l && l->type == AttachmentType::LinkedMesh && l->parentMesh == "img" && l->parentSkin.empty());
+    if (!l) return;
     doc.data.slots[0].attachment = "img linked";
     doc.updatePose();
     std::vector<float> lv, mv;
@@ -423,6 +424,7 @@ TEST(json_malformed_vertex_data_is_rejected_not_crashed) {
     sk.updateWorldTransform(Physics::None);
     const Attachment* a = d.skins[0].get(0, "m");
     CHECK(a != nullptr && a->triangles.empty() && a->vertices.size() == 6);
+    if (!a) return;
     std::vector<float> out(6);
     sk.worldVertices(sk.slots[0], *a, out);
     for (float f : out) CHECK(std::isfinite(f));
@@ -561,4 +563,90 @@ TEST(doc_slider_create_rename_delete_and_bone_removal) {
     CHECK(doc.data.sliders.empty());
     doc.undo();
     CHECK(doc.data.sliders.size() == 1);
+}
+
+TEST(doc_undo_stays_within_its_memory_budget) {
+    Document doc;
+    doc.newProject();
+    // A heavy mesh: each undo step copies it.
+    int si = doc.createSlot(0, "mesh");
+    Attachment a;
+    a.type = AttachmentType::Mesh;
+    a.name = "mesh";
+    a.worldVerticesLength = 20000;
+    a.vertices.assign(20000, 1.0f);
+    a.uvs.assign(20000, 0.5f);
+    doc.data.defaultSkin().set(si, a);
+    const size_t step = approxMemoryBytes(doc.data);
+    CHECK(step > 160000);
+    doc.undoBudgetBytes = step * 25;
+    for (int i = 0; i < 60; i++) {
+        doc.checkpoint("move");
+        doc.data.bones[0].x += 1;
+    }
+    CHECK(doc.undoMemoryBytes() <= doc.undoBudgetBytes);
+    CHECK(doc.undoStack.size() >= 10 && doc.undoStack.size() <= 25);
+    // Undo still walks back through what is kept.
+    const size_t kept = doc.undoStack.size();
+    for (size_t i = 0; i < kept; i++) doc.undo();
+    CHECK_NEAR(doc.data.bones[0].x, 60.0f - (float)kept, 1e-3f);
+    // A tiny budget still keeps the last 10 steps.
+    doc.undoBudgetBytes = 1;
+    for (int i = 0; i < 20; i++) doc.checkpoint("move");
+    CHECK(doc.undoStack.size() == 10);
+}
+
+#include "big_rig.h"
+#include <chrono>
+
+// One drag on a very big rig (12 MB of data): the undo step it makes and the "did anything change" check must stay
+// quick, or every mouse release stalls.
+TEST(doc_gesture_on_big_rig_is_quick) {
+    Document doc;
+    doc.newProject();
+    doc.data = stress::bigRig();
+    doc.updatePose();
+    auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 5; i++) {
+        doc.beginEdit("Rotate");
+        doc.data.bones[3].rotation += 5;
+        doc.commitEdit();
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 5;
+    std::printf("      drag on a 500-bone rig: %.1f ms\n", ms);
+#ifndef OSTEON_ASAN
+    CHECK(ms < 150);
+#endif
+    CHECK(doc.undoStack.size() == 5);
+    doc.undo();
+    CHECK_NEAR(doc.data.bones[3].rotation, 3.0f + 20.0f, 1e-3f);
+}
+
+TEST(doc_problems_find_what_breaks_exports) {
+    Document doc;
+    doc.newProject();
+    CHECK(doc.findProblems().empty());
+    int b = doc.createBone(0, {0, 0}, {50, 0}, "arm");
+    doc.createBone(0, {0, 0}, {0, 50}, "arm2");
+    doc.data.bones.back().name = "arm"; // a duplicate name
+    doc.data.bones[b].scaleX = 0;
+    int si = doc.createSlot(b, "s");
+    Attachment m; m.type = AttachmentType::Mesh; m.name = "m"; m.path = "nowhere/missing";
+    m.uvs = {0, 0, 1, 0, 1, 1}; m.triangles = {0, 1, 2}; m.hullLength = 3; m.worldVerticesLength = 6;
+    m.bones = {1, b, 1, b, 2, b, 0}; // vertex 3 has two influences on the same bone below
+    m.vertices = {0, 0, 1, 5, 0, 0.6f, 0, 5, 0.2f, 0, 0, 0.2f};
+    doc.data.defaultSkin().set(si, m);
+    Animation empty; empty.name = "walk";
+    doc.data.animations.push_back(empty);
+    auto problems = doc.findProblems();
+    auto has = [&](bool error, const char* text) {
+        for (auto& p : problems) if (p.error == error && p.text.find(text) != std::string::npos) return true;
+        return false;
+    };
+    CHECK(has(true, "Two bones are named 'arm'"));
+    CHECK(has(true, "Missing image 'nowhere/missing'"));
+    CHECK(has(false, "scaled to 0"));
+    CHECK(has(false, "do not add up to 100%"));
+    CHECK(has(false, "'walk' has no keys"));
+    for (auto& p : problems) std::printf("      %s %s\n", p.error ? "error:" : "warn: ", p.text.c_str());
 }

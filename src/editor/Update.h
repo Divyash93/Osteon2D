@@ -9,6 +9,7 @@ namespace osteon {
 /** The version of this build. The About box, the splash and the update check all read it from here. */
 inline constexpr const char* kOsteonVersion = "0.1.0";
 /** The page with the newest installer. */
+inline constexpr const char* kRepoUrl = "https://github.com/Divyash93/Osteon2D";
 inline constexpr const char* kReleasesPage = "https://github.com/Divyash93/Osteon2D/releases/latest";
 
 /** Compares two versions like "0.1.0", "v0.2" or "1.0.0-beta" by their numbers. Returns <0, 0 or >0. */

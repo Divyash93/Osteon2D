@@ -2038,18 +2038,17 @@ void Editor::outlineView() {
 
 void Editor::problemsView() {
     ImGui::Begin(trWindow("Problems"), &showProblems);
-    std::vector<std::string> problems = doc.warnings;
-    for (size_t si = 0; si < doc.data.slots.size(); si++)
-        for (auto& s : doc.data.skins)
-            if (auto it = s.attachments.find((int)si); it != s.attachments.end())
-                for (auto& [n, a] : it->second)
-                    if ((a.type == AttachmentType::Region || a.type == AttachmentType::Mesh) && doc.imagePathFor(a).empty())
-                        problems.push_back("Missing image '" + a.imagePath() + "' for " + doc.data.slots[si].name + "/" + n + " (skin " + s.name + ")");
-    for (auto& s : doc.data.slots)
-        if (!s.attachment.empty() && doc.data.findAttachment(doc.skin, doc.data.findSlot(s.name), s.attachment) == nullptr)
-            problems.push_back("Slot '" + s.name + "' setup attachment '" + s.attachment + "' does not exist in the active skin");
-    if (problems.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.5f, 1), "No problems found.");
-    for (auto& p : problems) ImGui::BulletText("%s", p.c_str());
+    // The checks walk the whole project: run them a few times a second, not every frame.
+    static double lastCheck = -1;
+    static std::vector<Document::Problem> found;
+    if (ImGui::GetTime() - lastCheck > 0.5) { found = doc.findProblems(); lastCheck = ImGui::GetTime(); }
+    if (found.empty() && doc.warnings.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.5f, 1), "%s", tr("No problems found."));
+    for (const auto& p : found) {
+        ImGui::TextColored(p.error ? ImVec4(1.0f, 0.45f, 0.4f, 1) : ImVec4(1.0f, 0.8f, 0.35f, 1), "%s", p.error ? tr("Error") : tr("Warning"));
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", p.text.c_str());
+    }
+    for (auto& p : doc.warnings) ImGui::BulletText("%s", p.c_str());
     if (!doc.warnings.empty() && ImGui::Button(tr("Clear import warnings"))) doc.warnings.clear();
     ImGui::End();
 }

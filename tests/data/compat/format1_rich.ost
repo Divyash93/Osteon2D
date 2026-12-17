@@ -1,0 +1,263 @@
+{
+	"skeleton": {
+		"spine": "4.2.00",
+		"x": 0.0,
+		"y": 0.0,
+		"width": 0.0,
+		"height": 0.0,
+		"fps": 30.0
+	},
+	"bones": [
+		{
+			"name": "root"
+		},
+		{
+			"name": "b1",
+			"parent": "root",
+			"length": 20.0,
+			"x": 20.0
+		},
+		{
+			"name": "b2",
+			"parent": "b1",
+			"length": 20.0,
+			"x": 20.0
+		},
+		{
+			"name": "b3",
+			"parent": "b2",
+			"length": 20.0,
+			"x": 20.0
+		},
+		{
+			"name": "b4",
+			"parent": "b3",
+			"length": 20.0,
+			"x": 20.0
+		}
+	],
+	"slots": [
+		{
+			"name": "s0",
+			"bone": "b1",
+			"attachment": "a"
+		},
+		{
+			"name": "s1",
+			"bone": "b2",
+			"attachment": "a"
+		},
+		{
+			"name": "s2",
+			"bone": "b3",
+			"attachment": "a"
+		}
+	],
+	"ik": [
+		{
+			"name": "ik",
+			"bones": [
+				"b2",
+				"b3"
+			],
+			"target": "b4"
+		}
+	],
+	"transform": [
+		{
+			"name": "tc",
+			"order": 1,
+			"bones": [
+				"b1"
+			],
+			"target": "b4"
+		}
+	],
+	"path": [
+		{
+			"name": "pc",
+			"order": 2,
+			"bones": [
+				"b3"
+			],
+			"target": "s2"
+		}
+	],
+	"physics": [
+		{
+			"name": "ph",
+			"order": 3,
+			"bone": "b4",
+			"rotate": 1.0
+		}
+	],
+	"slider": [
+		{
+			"name": "sl",
+			"order": 4,
+			"animation": "drive",
+			"time": 10.0
+		}
+	],
+	"skins": [
+		{
+			"name": "default",
+			"attachments": {
+				"s0": {
+					"a": {
+						"width": 30.0,
+						"height": 30.0
+					}
+				},
+				"s1": {
+					"a": {
+						"type": "mesh",
+						"uvs": [
+							0.0,
+							0.0,
+							1.0,
+							0.0,
+							1.0,
+							1.0,
+							0.0,
+							1.0
+						],
+						"triangles": [
+							0,
+							1,
+							2,
+							0,
+							2,
+							3
+						],
+						"vertices": [
+							2,
+							1,
+							0.0,
+							0.0,
+							0.5,
+							2,
+							0.0,
+							3.0,
+							0.5,
+							2,
+							1,
+							5.0,
+							0.0,
+							0.5,
+							2,
+							5.0,
+							3.0,
+							0.5,
+							2,
+							1,
+							10.0,
+							0.0,
+							0.5,
+							2,
+							10.0,
+							3.0,
+							0.5,
+							2,
+							1,
+							15.0,
+							0.0,
+							0.5,
+							2,
+							15.0,
+							3.0,
+							0.5
+						],
+						"hull": 4,
+						"width": 40.0,
+						"height": 40.0
+					}
+				},
+				"s2": {
+					"a": {
+						"type": "path",
+						"lengths": [
+							50.0
+						],
+						"vertexCount": 6,
+						"vertices": [
+							0.0,
+							0.0,
+							10.0,
+							0.0,
+							20.0,
+							0.0,
+							30.0,
+							0.0,
+							40.0,
+							0.0,
+							50.0,
+							0.0
+						],
+						"color": "ffffffff"
+					}
+				}
+			}
+		}
+	],
+	"animations": {
+		"idle": {
+			"bones": {
+				"b2": {
+					"rotate": [
+						{},
+						{
+							"time": 1.0,
+							"value": 40.0
+						},
+						{
+							"time": 2.0
+						}
+					]
+				},
+				"b1": {
+					"translate": [
+						{
+							"curve": [
+								0.30000001192092896,
+								0.0,
+								0.6000000238418579,
+								5.0,
+								0.30000001192092896,
+								0.0,
+								0.6000000238418579,
+								5.0
+							]
+						},
+						{
+							"time": 1.0,
+							"x": 5.0,
+							"y": 5.0
+						}
+					]
+				}
+			}
+		},
+		"drive": {
+			"bones": {
+				"b3": {
+					"rotate": [
+						{},
+						{
+							"time": 1.0,
+							"value": 90.0
+						}
+					]
+				}
+			}
+		}
+	},
+	"osteon": {
+		"format": 1,
+		"app": "0.1.0",
+		"skin": 0,
+		"animation": 1,
+		"autoKey": true,
+		"loop": true
+	}
+}

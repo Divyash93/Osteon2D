@@ -77,7 +77,7 @@ TEST(spineboy_run_cycle_moves_the_feet) {
 TEST(spineboy_head_mesh_unbind_keeps_shape_then_trace_and_rebind) {
     Document doc;
     if (!openSpineboy(doc)) return;
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     int si = doc.data.findSlot("head");
     CHECK(si >= 0);
     if (si < 0) return;

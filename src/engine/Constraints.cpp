@@ -321,7 +321,7 @@ float evalTransformLink(const TransformLink& l, float source, bool clamp) {
 static void transformMapped(Skeleton& sk, const TransformConstraintData& d, const TransformConstraint& c) {
     const Bone& src = sk.bones[d.target];
     const float mix[6] = {c.mixRotate, c.mixX, c.mixY, c.mixScaleX, c.mixScaleY, c.mixShearY};
-    float val[6]; bool has[6] = {};
+    float val[6] = {}; bool has[6] = {};
     for (const TransformLink& l : d.links) {
         if (l.to < 0 || l.to > 5 || l.from < 0 || l.from > 5) continue;
         val[l.to] = evalTransformLink(l, transformBoneProp(src, l.from, d.localSource) + d.offsetOf(l.from), d.clamp); // the offset belongs to the source property

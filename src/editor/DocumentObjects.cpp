@@ -218,8 +218,8 @@ void Document::setVisibility(bool others, bool visible) {
     for (int s : selectedSlots()) slots.insert(s);
     if (bones.empty() && slots.empty()) return;
     checkpoint(others ? (visible ? "Show others" : "Hide others") : (visible ? "Show" : "Hide"));
-    for (size_t i = 0; i < data.bones.size(); i++) if (bones.count((int)i) != others) data.bones[i].visible = visible;
-    for (size_t i = 0; i < data.slots.size(); i++) if (slots.count((int)i) != others) data.slots[i].visible = visible;
+    for (size_t i = 0; i < data.bones.size(); i++) if ((bones.count((int)i) != 0) != others) data.bones[i].visible = visible;
+    for (size_t i = 0; i < data.slots.size(); i++) if ((slots.count((int)i) != 0) != others) data.slots[i].visible = visible;
     // Hiding others must not hide the selection itself.
     if (others && !visible) { for (int b : bones) data.bones[b].visible = true; for (int s : slots) data.slots[s].visible = true; }
 }
@@ -230,8 +230,8 @@ void Document::setLocked(bool others, bool locked) {
     for (int s : selectedSlots()) slots.insert(s);
     if (bones.empty() && slots.empty()) return;
     checkpoint(others ? (locked ? "Lock others" : "Unlock others") : (locked ? "Lock" : "Unlock"));
-    for (size_t i = 0; i < data.bones.size(); i++) if (bones.count((int)i) != others) data.bones[i].selectable = !locked;
-    for (size_t i = 0; i < data.slots.size(); i++) if (slots.count((int)i) != others) data.slots[i].locked = locked;
+    for (size_t i = 0; i < data.bones.size(); i++) if ((bones.count((int)i) != 0) != others) data.bones[i].selectable = !locked;
+    for (size_t i = 0; i < data.slots.size(); i++) if ((slots.count((int)i) != 0) != others) data.slots[i].locked = locked;
     if (others && locked) { for (int b : bones) data.bones[b].selectable = true; for (int s : slots) data.slots[s].locked = false; }
 }
 

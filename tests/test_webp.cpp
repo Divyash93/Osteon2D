@@ -11,7 +11,7 @@ static bool is(const std::vector<uint8_t>& d, size_t at, const char* cc) { retur
 TEST(webp_still_has_riff_vp8l_structure_and_size_fields) {
     const int w = 37, h = 21;
     std::vector<uint8_t> px((size_t)w * h * 4);
-    for (int i = 0; i < w * h; i++) { px[i * 4] = (uint8_t)i; px[i * 4 + 1] = (uint8_t)(i * 3); px[i * 4 + 2] = 90; px[i * 4 + 3] = i % 5 ? 255 : 128; }
+    for (int i = 0; i < w * h; i++) { px[i * 4] = (uint8_t)i; px[i * 4 + 1] = (uint8_t)(i * 3); px[i * 4 + 2] = 90; px[i * 4 + 3] = (i % 5) ? 255 : 128; }
     auto out = encodeWebpLossless(w, h, px.data());
     CHECK(out.size() > 30);
     CHECK(is(out, 0, "RIFF") && is(out, 8, "WEBP") && is(out, 12, "VP8L"));

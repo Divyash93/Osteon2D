@@ -1,4 +1,5 @@
 #include "Psd.h"
+#include "SizeLimits.h"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -118,6 +119,8 @@ bool readPsdMemory(const std::vector<uint8_t>& data, PsdDocument& out, std::stri
             std::string m = mode >= 0 && mode <= 9 && *names[mode] ? names[mode] : "Unknown";
             throw std::runtime_error(m + " colour mode is not supported; convert to RGB (Image > Mode > RGB Color)");
         }
+        if (width == 0 || height == 0 || width > (uint32_t)limits::kMaxPsdSide || height > (uint32_t)limits::kMaxPsdSide)
+            throw std::runtime_error("the canvas size " + std::to_string(width) + " x " + std::to_string(height) + " is not supported");
         out.width = (int)width;
         out.height = (int)height;
         r.skip(r.u32()); // colour mode data
@@ -129,6 +132,7 @@ bool readPsdMemory(const std::vector<uint8_t>& data, PsdDocument& out, std::stri
         r.need(infoLen);
         int count = r.i16();
         if (count < 0) count = -count;
+        if (count > limits::kMaxPsdLayers) throw std::runtime_error("too many layers (" + std::to_string(count) + "; the limit is 8000)");
 
         std::vector<Record> recs(count);
         for (auto& rec : recs) {
@@ -179,10 +183,16 @@ bool readPsdMemory(const std::vector<uint8_t>& data, PsdDocument& out, std::stri
         }
 
         // Channel image data, in record order.
+        int64_t totalPixels = 0;
         for (auto& rec : recs) {
-            int w = rec.right - rec.left, h = rec.bottom - rec.top;
-            bool pixels = rec.divider == 0 && w > 0 && h > 0;
-            if (pixels && (int64_t)w * h > ((int64_t)1 << 28)) throw std::runtime_error("layer is too large");
+            const int64_t w64 = (int64_t)rec.right - rec.left, h64 = (int64_t)rec.bottom - rec.top;
+            bool pixels = rec.divider == 0 && w64 > 0 && h64 > 0;
+            if (pixels && (w64 > limits::kMaxImageSide || h64 > limits::kMaxImageSide || w64 * h64 > limits::kMaxImagePixels))
+                throw std::runtime_error("layer '" + rec.name + "' is " + std::to_string(w64) + " x " + std::to_string(h64) +
+                                         " pixels; the largest layer Osteon can use is 16384 x 16384");
+            if (pixels && (totalPixels += w64 * h64) > limits::kMaxPsdTotalPixels)
+                throw std::runtime_error("the layers hold more than 2 GB of pixels; split the file or make the layers smaller");
+            const int w = (int)w64, h = (int)h64;
             std::vector<uint8_t> planes[4]; // R, G, B, A
             bool have[4] = {false, false, false, false};
             for (auto& ch : rec.channels) {
@@ -230,8 +240,10 @@ bool readPsdMemory(const std::vector<uint8_t>& data, PsdDocument& out, std::stri
     }
 }
 
+static std::filesystem::path u8(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); } // UTF-8 text to a path
+
 bool readPsd(const std::string& path, PsdDocument& out, std::string& err) {
-    std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream f(u8(path), std::ios::binary);
     if (!f) { err = "Cannot read " + path; return false; }
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     return readPsdMemory(data, out, err);

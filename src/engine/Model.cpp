@@ -1,4 +1,5 @@
 #include "Model.h"
+#include <cmath>
 #include <functional>
 #include <set>
 
@@ -453,6 +454,113 @@ void SkeletonData::moveSlot(int from, int to) {
     for (int i = 0; i < n; i++) { map[order[i]] = i; out.push_back(slots[order[i]]); }
     slots = out;
     remapSlots(*this, map);
+}
+
+bool validateSkeletonData(const SkeletonData& d, std::string& why) {
+    const int nb = (int)d.bones.size(), ns = (int)d.slots.size();
+    auto bone = [&](int b) { return b >= 0 && b < nb; };
+    auto bad = [&](const std::string& w) { why = w; return false; };
+    for (int i = 0; i < nb; i++) {
+        const int p = d.bones[i].parent;
+        if (i == 0 ? p != -1 : (p < 0 || p >= i)) return bad("bone '" + d.bones[i].name + "' has a bad parent");
+    }
+    for (const SlotData& s : d.slots)
+        if (!bone(s.bone)) return bad("slot '" + s.name + "' is on a missing bone");
+    for (const IkConstraintData& c : d.ik) {
+        if (c.bones.empty() || c.bones.size() > 2) return bad("IK constraint '" + c.name + "' needs one or two bones");
+        if (!bone(c.target)) return bad("IK constraint '" + c.name + "' has a missing target");
+        for (int b : c.bones)
+            if (!bone(b) || b == c.target) return bad("IK constraint '" + c.name + "' has a bad bone");
+    }
+    for (const TransformConstraintData& c : d.transforms) {
+        if (!bone(c.target)) return bad("transform constraint '" + c.name + "' has a missing source bone");
+        for (int b : c.bones)
+            if (!bone(b)) return bad("transform constraint '" + c.name + "' has a missing bone");
+        for (const TransformLink& l : c.links)
+            if (l.from < 0 || l.from >= (int)TcProp::Count || l.to < 0 || l.to >= (int)TcProp::Count)
+                return bad("transform constraint '" + c.name + "' has a bad property");
+    }
+    for (const PathConstraintData& c : d.paths) {
+        if (c.target < 0 || c.target >= ns) return bad("path constraint '" + c.name + "' has a missing target slot");
+        for (int b : c.bones)
+            if (!bone(b)) return bad("path constraint '" + c.name + "' has a missing bone");
+    }
+    for (const PhysicsConstraintData& c : d.physics)
+        if (!bone(c.bone)) return bad("physics constraint '" + c.name + "' has a missing bone");
+    for (const SliderConstraintData& c : d.sliders)
+        if (c.bone != -1 && !bone(c.bone)) return bad("slider '" + c.name + "' has a missing bone");
+    for (const Skin& skin : d.skins) {
+        for (int b : skin.bones)
+            if (!bone(b)) return bad("skin '" + skin.name + "' lists a missing bone");
+        for (const auto& [slot, atts] : skin.attachments) {
+            if (slot < 0 || slot >= ns) return bad("skin '" + skin.name + "' has attachments for a missing slot");
+            for (const auto& [name, a] : atts) {
+                if (!a.isVertex() || a.type == AttachmentType::LinkedMesh) continue;
+                const std::string where = "attachment '" + name + "'";
+                if (a.worldVerticesLength < 0 || a.worldVerticesLength % 2) return bad(where + " has a bad vertex count");
+                const int nv = a.vertexCount();
+                if (a.isWeighted()) {
+                    size_t i = 0, influences = 0;
+                    int verts = 0;
+                    while (i < a.bones.size()) {
+                        const int count = a.bones[i++];
+                        if (count < 0 || i + (size_t)count > a.bones.size()) return bad(where + " has bad weights");
+                        for (int k = 0; k < count; k++)
+                            if (!bone(a.bones[i + k])) return bad(where + " is weighted to a missing bone");
+                        i += count;
+                        influences += count;
+                        verts++;
+                    }
+                    if (verts != nv || a.vertices.size() != influences * 3) return bad(where + " has bad weights");
+                } else if ((int)a.vertices.size() != a.worldVerticesLength) {
+                    return bad(where + " has a bad vertex count");
+                }
+                if (a.type == AttachmentType::Mesh) {
+                    if ((int)a.uvs.size() != a.worldVerticesLength) return bad(where + " has bad texture coordinates");
+                    if (a.triangles.size() % 3 || a.hullLength < 0 || a.hullLength > nv) return bad(where + " has bad triangles");
+                    for (int t : a.triangles)
+                        if (t < 0 || t >= nv) return bad(where + " has bad triangles");
+                    for (int e : a.edges)
+                        if (e < 0 || e >= nv) return bad(where + " has bad edges");
+                }
+                if (a.type == AttachmentType::Path && (int)a.lengths.size() > nv) return bad(where + " has bad lengths");
+            }
+        }
+    }
+    for (const Animation& an : d.animations)
+        for (const Timeline& tl : an.timelines) {
+            if (tl.type == TimelineType::DrawOrder) {
+                for (const Key& k : tl.keys) {
+                    if (k.drawOrder.empty()) continue;
+                    if ((int)k.drawOrder.size() != ns) return bad("animation '" + an.name + "' has a bad draw order key");
+                    std::vector<char> seen(ns, 0);
+                    for (int s : k.drawOrder) {
+                        if (s < 0 || s >= ns || seen[s]) return bad("animation '" + an.name + "' has a bad draw order key");
+                        seen[s] = 1;
+                    }
+                }
+            }
+            for (const Key& k : tl.keys)
+                if (!std::isfinite(k.time)) return bad("animation '" + an.name + "' has a key at a bad time");
+        }
+    return true;
+}
+
+size_t approxMemoryBytes(const SkeletonData& d) {
+    size_t n = sizeof(SkeletonData);
+    n += d.bones.size() * sizeof(BoneData) + d.slots.size() * sizeof(SlotData);
+    for (const Skin& s : d.skins)
+        for (const auto& [slot, atts] : s.attachments)
+            for (const auto& [name, a] : atts)
+                n += sizeof(Attachment) + name.size() + (a.vertices.size() + a.uvs.size() + a.lengths.size()) * sizeof(float) +
+                     (a.bones.size() + a.triangles.size() + a.edges.size()) * sizeof(int);
+    for (const Animation& an : d.animations)
+        for (const Timeline& tl : an.timelines) {
+            n += sizeof(Timeline) + tl.keys.size() * sizeof(Key);
+            for (const Key& k : tl.keys)
+                n += (k.bezier.size() + k.deform.size()) * sizeof(float) + k.drawOrder.size() * sizeof(int) + k.str.size() + k.str2.size();
+        }
+    return n;
 }
 
 } // namespace osteon

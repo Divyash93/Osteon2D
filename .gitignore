@@ -4,3 +4,4 @@ dist/
 *.log
 samples/spineboy_test/
 build_asan/
+build_check/

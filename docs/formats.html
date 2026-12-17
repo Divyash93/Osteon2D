@@ -10,4 +10,27 @@
 <h2>About the binary export</h2>
 <p>File &gt; Export &gt; Binary writes big-endian numbers, variable-length integers, a shared string table and flag bytes. The sample rig is 7.8 KB as JSON and 2.0 KB as binary.</p>
 <p class="warn">Experimental: written from the public format description and checked only by round trip through Osteon2D's own reader (every attachment type, weighted meshes, deform, all timeline kinds). It has <b>not</b> been verified against Esoteric's loaders. Slider constraints and 4.3 transform property links are left out with a warning. Prefer JSON for production.</p>
+<h2>The project file (<code>.ost</code>)</h2>
+<p>A project is a skeleton JSON file (the same layout as the JSON export, so any tool that reads the JSON can read a project) plus one extra block, <code>"osteon"</code>, which holds what only the editor needs:</p>
+<table><tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><code>format</code></td><td>Project format number. 1 since Osteon 0.1.0; files without it are format 0 and open the same way.</td></tr>
+<tr><td><code>app</code></td><td>The Osteon version that saved the file.</td></tr>
+<tr><td><code>imagesDir</code></td><td>The images folder, relative to the project where possible.</td></tr>
+<tr><td><code>skin</code>, <code>animation</code></td><td>The skin and animation that were open.</td></tr>
+<tr><td><code>autoKey</code>, <code>loop</code></td><td>Editor toggles.</td></tr></table>
+<h3>Versions and old files</h3>
+<ul>
+<li>Every Osteon opens every older project. Older formats are upgraded when they are opened, one step at a time, and saved in the current format.</li>
+<li>A project saved by a <b>newer</b> Osteon (a higher <code>format</code>) is refused with a message asking you to update, instead of being opened and read wrongly.</li>
+<li>Spine JSON newer than 4.3 opens with a warning to check it.</li>
+<li>Files saved by earlier versions are kept in the source (<code>tests/data/compat</code>) and opened by the tests on every build, so a change that breaks old projects cannot be released.</li>
+</ul>
+<h3>Damaged files</h3>
+<p>Every file is checked after reading: bone parents, slot and constraint references, mesh triangles and weights, key times. A damaged file is refused with the reason instead of crashing the editor. The readers are tested against millions of randomly damaged files. Limits keep a damaged or hostile file from using all memory: projects up to 1 GB, images up to 16384 px per side, PSDs up to 300000 px per side and 8000 layers.</p>
+<h2>Checks before exporting</h2>
+<p>The Problems view (Window &gt; Problems) and the Export dialog list what would make an export wrong:</p>
+<ul>
+<li><b>Errors:</b> missing images, two bones, slots, skins, animations, events or constraints with the same name (game code finds them by name), damaged data.</li>
+<li><b>Warnings:</b> bones scaled to 0 in setup, mesh vertices whose weights do not add up to 100%, images larger than 4096 px, animations with no keys or lasting 0 seconds, setup attachments missing from the active skin.</li>
+</ul>
 <footer>Osteon2D is free under the <a href="https://github.com/Divyash93/Osteon2D/blob/main/LICENSE">Osteon 2D Community License</a> and independent: not affiliated with Esoteric Software. "Spine" is a trademark of Esoteric Software LLC. &middot; <a href="https://github.com/Divyash93/Osteon2D">Source</a></footer></div></body></html>

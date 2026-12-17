@@ -1,5 +1,6 @@
 #include "Gfx.h"
 #include "WebP.h"
+#include "SizeLimits.h"
 #include "Geometry.h"
 #include "Util.h"
 #include <d3dcompiler.h>
@@ -14,11 +15,35 @@ template <class T> static void safeRelease(T*& p) { if (p) { p->Release(); p = n
 
 static IWICImagingFactory* wic() {
     static IWICImagingFactory* f = nullptr;
-    if (!f) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f));
+    if (!f && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) f = nullptr;
     return f;
 }
 
+static thread_local std::string g_imageError;
+const std::string& lastImageError() { return g_imageError; }
+
+// Pixels of a decoded frame, within the size limits (limits::kMaxImageSide).
+static bool copyPixels(IWICFormatConverter* conv, int& w, int& h, std::vector<uint8_t>& rgba) {
+    UINT uw = 0, uh = 0;
+    conv->GetSize(&uw, &uh);
+    if (uw == 0 || uh == 0) { g_imageError = "the image is empty"; return false; }
+    if (uw > (UINT)limits::kMaxImageSide || uh > (UINT)limits::kMaxImageSide) {
+        g_imageError = "the image is " + std::to_string(uw) + " x " + std::to_string(uh) + " pixels; the largest Osteon can use is 16384 x 16384";
+        return false;
+    }
+    w = (int)uw; h = (int)uh;
+    try {
+        rgba.resize((size_t)w * h * 4);
+    } catch (const std::bad_alloc&) {
+        g_imageError = "not enough memory for a " + std::to_string(w) + " x " + std::to_string(h) + " image";
+        return false;
+    }
+    if (FAILED(conv->CopyPixels(nullptr, w * 4, (UINT)rgba.size(), rgba.data()))) { g_imageError = "the image data is damaged"; return false; }
+    return true;
+}
+
 bool loadImageFile(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgba) {
+    g_imageError.clear();
     IWICImagingFactory* f = wic();
     if (!f) return false;
     IWICBitmapDecoder* dec = nullptr;
@@ -28,17 +53,14 @@ bool loadImageFile(const std::string& path, int& w, int& h, std::vector<uint8_t>
     bool ok = false;
     if (SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(f->CreateFormatConverter(&conv)) &&
         SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
-        UINT uw, uh;
-        conv->GetSize(&uw, &uh);
-        w = (int)uw; h = (int)uh;
-        rgba.resize((size_t)w * h * 4);
-        ok = SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)rgba.size(), rgba.data()));
+        ok = copyPixels(conv, w, h, rgba);
     }
     safeRelease(conv); safeRelease(frame); safeRelease(dec);
     return ok;
 }
 
 bool decodeImageMemory(const uint8_t* data, size_t size, int& w, int& h, std::vector<uint8_t>& rgba) {
+    g_imageError.clear();
     IWICImagingFactory* f = wic();
     if (!f || !data || !size) return false;
     IWICStream* stream = nullptr;
@@ -50,11 +72,7 @@ bool decodeImageMemory(const uint8_t* data, size_t size, int& w, int& h, std::ve
         SUCCEEDED(f->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) && SUCCEEDED(dec->GetFrame(0, &frame)) &&
         SUCCEEDED(f->CreateFormatConverter(&conv)) &&
         SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
-        UINT uw, uh;
-        conv->GetSize(&uw, &uh);
-        w = (int)uw; h = (int)uh;
-        rgba.resize((size_t)w * h * 4);
-        ok = SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)rgba.size(), rgba.data()));
+        ok = copyPixels(conv, w, h, rgba);
     }
     safeRelease(conv); safeRelease(frame); safeRelease(dec); safeRelease(stream);
     return ok;
@@ -344,16 +362,20 @@ bool Gfx::init(ID3D11Device* dev, ID3D11DeviceContext* c) {
     td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     D3D11_SUBRESOURCE_DATA init = {&white, 4, 0};
     ID3D11Texture2D* t = nullptr;
-    device->CreateTexture2D(&td, &init, &t);
-    device->CreateShaderResourceView(t, nullptr, &whiteSrv);
+    if (FAILED(device->CreateTexture2D(&td, &init, &t)) || !t) return false;
+    const bool ok = SUCCEEDED(device->CreateShaderResourceView(t, nullptr, &whiteSrv));
     t->Release();
-    return true;
+    return ok;
 }
 
 void Gfx::shutdown() {
     images.clear();
     safeRelease(vs); safeRelease(ps); safeRelease(psChecker); safeRelease(psStencil); safeRelease(layout);
     safeRelease(vb); safeRelease(ib); safeRelease(cb);
+    vbCap = ibCap = 0; // remade on the next flush (after a graphics card reset, on the new device)
+    verts.clear();
+    indices.clear();
+    batchTex = nullptr;
     for (auto& b : blends) safeRelease(b);
     safeRelease(noColorWrite); safeRelease(raster); safeRelease(sampler); safeRelease(samplerPoint);
     safeRelease(dsOff); safeRelease(dsWrite); safeRelease(dsTest); safeRelease(whiteSrv);
@@ -404,28 +426,33 @@ Image* Gfx::image(const std::string& path) {
     return raw;
 }
 
-void Gfx::ensureTarget(RenderTarget& rt, int w, int h) {
+bool Gfx::ensureTarget(RenderTarget& rt, int w, int h) {
     w = std::max(1, w); h = std::max(1, h);
-    if (rt.w == w && rt.h == h && rt.tex) return;
+    if (rt.w == w && rt.h == h && rt.tex) return true;
     rt.release();
+    rt.w = rt.h = 0;
+    if (!device || w > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || h > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) return false;
     D3D11_TEXTURE2D_DESC td = {};
     td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1;
     td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    device->CreateTexture2D(&td, nullptr, &rt.tex);
-    device->CreateRenderTargetView(rt.tex, nullptr, &rt.rtv);
-    device->CreateShaderResourceView(rt.tex, nullptr, &rt.srv);
+    bool ok = SUCCEEDED(device->CreateTexture2D(&td, nullptr, &rt.tex)) && rt.tex &&
+              SUCCEEDED(device->CreateRenderTargetView(rt.tex, nullptr, &rt.rtv)) &&
+              SUCCEEDED(device->CreateShaderResourceView(rt.tex, nullptr, &rt.srv));
     td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
     td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-    device->CreateTexture2D(&td, nullptr, &rt.ds);
-    device->CreateDepthStencilView(rt.ds, nullptr, &rt.dsv);
+    ok = ok && SUCCEEDED(device->CreateTexture2D(&td, nullptr, &rt.ds)) && rt.ds &&
+         SUCCEEDED(device->CreateDepthStencilView(rt.ds, nullptr, &rt.dsv));
+    if (!ok) { rt.release(); return false; }
     rt.w = w; rt.h = h;
+    return true;
 }
 
 void Gfx::begin(RenderTarget& rt, float camX, float camY, float zoom, const RenderOptions& opt) {
     current = &rt;
     float clear[4] = {0, 0, 0, 0};
+    if (!rt.rtv || !rt.dsv) { current = nullptr; return; } // the target could not be made: draw nothing
     ctx->ClearRenderTargetView(rt.rtv, clear);
     ctx->ClearDepthStencilView(rt.dsv, D3D11_CLEAR_STENCIL | D3D11_CLEAR_DEPTH, 1, 0);
     ctx->OMSetRenderTargets(1, &rt.rtv, rt.dsv);
@@ -489,10 +516,17 @@ void Gfx::flush() {
         device->CreateBuffer(&bd, nullptr, &ib);
     }
     D3D11_MAPPED_SUBRESOURCE m;
-    ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+    // A buffer that could not be made or mapped (out of video memory, a lost device): skip this batch, never write
+    // through a null pointer. A lost device is noticed at Present and everything is remade.
+    if (!vb || !ib || FAILED(ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        if (!vb || !ib) { safeRelease(vb); safeRelease(ib); vbCap = ibCap = 0; }
+        verts.clear();
+        indices.clear();
+        return;
+    }
     memcpy(m.pData, verts.data(), verts.size() * sizeof(Vertex));
     ctx->Unmap(vb, 0);
-    ctx->Map(ib, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+    if (FAILED(ctx->Map(ib, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { verts.clear(); indices.clear(); return; }
     memcpy(m.pData, indices.data(), indices.size() * 4);
     ctx->Unmap(ib, 0);
     UINT stride = sizeof(Vertex), offset = 0;
@@ -506,6 +540,7 @@ void Gfx::flush() {
 }
 
 void Gfx::drawSkeleton(const Skeleton& sk, const std::function<std::string(const Attachment&, int)>& imagePath, const RenderOptions& opt) {
+    if (!current) return; // begin() found no usable target
     std::vector<float> world;
     int clipEnd = -1; // slot index ending the active clip
     bool clipping = false;
@@ -585,6 +620,7 @@ void Gfx::end() {
 
 std::vector<uint8_t> Gfx::readback(RenderTarget& rt) {
     std::vector<uint8_t> out((size_t)rt.w * rt.h * 4);
+    if (!rt.tex) return out;
     D3D11_TEXTURE2D_DESC td = {};
     rt.tex->GetDesc(&td);
     td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;

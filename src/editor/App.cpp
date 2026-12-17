@@ -3,6 +3,8 @@
 #include "Geometry.h"
 #include "Icons.h"
 #include <sstream>
+#include <chrono>
+#include <filesystem>
 #include "imgui_internal.h"
 
 namespace osteon {
@@ -83,6 +85,7 @@ void Editor::init() {
         if (readTextFile(joinPath(appDataDir(), "autosave_settings.txt"), st)) { std::istringstream in(st); int e = 1, sec = 30; if (in >> e >> sec) { autosaveEnabled = e != 0; autosaveSeconds = std::max(5, std::min(600, sec)); } }
     }
     checkRecovery();
+    checkCrashReport();
     if (gLightUi) { bgA = Color(0.74f, 0.74f, 0.74f, 1); bgB = Color(0.79f, 0.79f, 0.79f, 1); } // the canvas checkerboard follows the theme
     loadSettingsFile();
     doc.autoKey = autoKeyDefault;
@@ -160,9 +163,32 @@ void Editor::shutdown() {
 
 static std::string recoveryDir() { std::string d = joinPath(appDataDir(), "recovery"); makeDirs(d); return d; }
 
+// The recovery folder keeps the newest auto-saved copy plus two older ones: autosave.osteon, autosave.1.osteon (about
+// ten minutes older) and autosave.2.osteon. If the newest cannot be restored, the older ones are tried.
+static std::string autosaveName(int generation, const char* ext) {
+    return generation == 0 ? std::string("autosave.") + ext : "autosave." + std::to_string(generation) + "." + ext;
+}
+
+static void rotateAutosaves(const std::string& dir) {
+    const std::string newest = joinPath(dir, autosaveName(0, "osteon")), older = joinPath(dir, autosaveName(1, "osteon"));
+    if (!fileExists(newest)) return;
+    std::error_code ec;
+    if (fileExists(older)) {
+        const auto age = std::filesystem::file_time_type::clock::now() - std::filesystem::last_write_time(std::filesystem::path(widen(older)), ec);
+        if (ec || age < std::chrono::minutes(10)) return; // the older copy is still recent enough
+    }
+    for (int g = 2; g >= 1; g--)
+        for (const char* ext : {"osteon", "txt"}) {
+            const std::wstring from = widen(joinPath(dir, autosaveName(g - 1, ext))), to = widen(joinPath(dir, autosaveName(g, ext)));
+            if (g - 1 == 0) CopyFileW(from.c_str(), to.c_str(), FALSE); // the newest stays until it is overwritten
+            else MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+}
+
 bool Editor::autosaveNow() {
     if (!doc.dirty) return false;
     std::string dir = recoveryDir(), err;
+    rotateAutosaves(dir);
     if (!doc.writeBackup(joinPath(dir, "autosave.osteon"), err)) return false;
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -174,7 +200,8 @@ bool Editor::autosaveNow() {
 
 void Editor::clearAutosave() {
     std::string dir = recoveryDir();
-    for (const char* f : {"autosave.osteon", "autosave.txt"}) DeleteFileW(widen(joinPath(dir, f)).c_str());
+    for (int g = 0; g <= 2; g++)
+        for (const char* ext : {"osteon", "txt"}) DeleteFileW(widen(joinPath(dir, autosaveName(g, ext))).c_str());
 }
 
 void Editor::autosaveTick() {
@@ -210,11 +237,21 @@ void Editor::recoveryDialog() {
         ImGui::Spacing();
         if (ImGui::Button(tr("Restore it"), ImVec2(130 * uiScale, 0))) {
             std::string err;
-            if (doc.restoreBackup(joinPath(recoveryDir(), "autosave.osteon"), recovery.original, err)) {
+            // The newest copy first; if it is damaged, the older ones.
+            bool restored = false;
+            for (int g = 0; g <= 2 && !restored; g++) {
+                const std::string copy = joinPath(recoveryDir(), autosaveName(g, "osteon"));
+                std::string why;
+                if (fileExists(copy) && doc.restoreBackup(copy, recovery.original, why)) restored = true;
+                else if (err.empty()) err = why;
+                if (restored && g > 0) err = "the newest copy was damaged; restored one from about " + std::to_string(g * 10) + " minutes earlier";
+            }
+            if (restored) {
                 gfx.reloadImages();
                 previewState = AnimationState(&doc.data);
                 fitRequested = true;
-                setStatus("Restored the auto-saved copy. Save it (Ctrl+S) to keep it.");
+                setStatus(err.empty() || err.find("newest") == std::string::npos ? "Restored the auto-saved copy. Save it (Ctrl+S) to keep it."
+                                                                                  : "Restored an auto-saved copy (" + err + "). Save it (Ctrl+S) to keep it.");
             } else setStatus("Could not restore the auto-saved copy: " + err);
             recovery.pending = false;
             lastAutosave = ImGui::GetTime();
@@ -599,6 +636,7 @@ void Editor::frame(float dt) {
     if (showLayouts) layoutsDialog();
     deleteDialog();
     recoveryDialog();
+    crashReportDialog();
     autosaveTick();
     if (showSettings) settingsDialog();
     if (showAbout) aboutDialog();

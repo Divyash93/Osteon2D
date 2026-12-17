@@ -35,3 +35,20 @@ jobs:
             build/Osteon.exe
             LICENSE
           retention-days: 14
+
+  # The same tests built with AddressSanitizer: memory errors that happen to pass in the normal build fail here.
+  memory-check:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the tests with AddressSanitizer
+        shell: cmd
+        run: call build.bat asan
+
+  code-analysis:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Warnings as errors and the code analyzer, then the tests
+        shell: cmd
+        run: call build.bat check

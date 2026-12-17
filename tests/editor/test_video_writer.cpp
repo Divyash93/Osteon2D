@@ -63,7 +63,7 @@ TEST(avi_uncompressed_has_valid_structure_and_bottom_up_bgr_rows) {
 }
 
 TEST(avi_mjpeg_and_mov_png_wrap_real_encoded_frames) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const int w = 24, h = 16;
     auto frames = testFrames(w, h, 3);
     FrameEncoder jpeg = [](const uint8_t* px, int fw, int fh, std::vector<uint8_t>& out) { return encodeImageBytes(ImageFormat::Jpeg, fw, fh, px, 80, out); };
@@ -89,7 +89,7 @@ TEST(avi_mjpeg_and_mov_png_wrap_real_encoded_frames) {
     // Walk moov > trak > mdia > minf > stbl.
     size_t from = moov + 8, to = mov.size();
     for (const char* type : {"trak", "mdia", "minf", "stbl"}) { CHECK(findAtom(mov, from, to, type, p, e)); from = p; to = e; }
-    size_t stsz, stszEnd, stco, stcoEnd, stsd, stsdEnd, stts, sttsEnd;
+    size_t stsz = 0, stszEnd = 0, stco = 0, stcoEnd = 0, stsd = 0, stsdEnd = 0, stts = 0, sttsEnd = 0;
     CHECK(findAtom(mov, from, to, "stsz", stsz, stszEnd) && findAtom(mov, from, to, "stco", stco, stcoEnd));
     CHECK(findAtom(mov, from, to, "stsd", stsd, stsdEnd) && findAtom(mov, from, to, "stts", stts, sttsEnd));
     CHECK(be32(mov, stsz + 8) == 3);                      // three samples
@@ -104,7 +104,7 @@ TEST(avi_mjpeg_and_mov_png_wrap_real_encoded_frames) {
 }
 
 TEST(video_writers_reject_unusable_input_and_the_encoders_round_trip) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     std::vector<uint8_t> out;
     std::vector<std::vector<uint8_t>> none;
     CHECK(!buildAvi(10, 10, 12, none, nullptr, out));
@@ -121,7 +121,7 @@ TEST(video_writers_reject_unusable_input_and_the_encoders_round_trip) {
 }
 
 TEST(jpeg_file_export_writes_a_readable_image_of_the_right_size) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     auto frames = testFrames(37, 21, 1);
     std::string path = "osteon_jpeg_test.jpg";
     CHECK(saveJpegFile(path, 37, 21, frames[0].data(), 85));

@@ -1,5 +1,6 @@
 #include "SkeletonJson.h"
 #include "json.hpp"
+#include <cstdio>
 
 using nlohmann::json;
 using nlohmann::ordered_json;
@@ -264,16 +265,16 @@ struct Reader {
                 for (auto& [tn, arr] : tls.items()) {
                     Timeline tl;
                     tl.target = bone;
-                    if (tn == "rotate") { tl.type = TimelineType::Rotate; readCurveTimeline(arr, tl, {{v3 ? "angle" : "value", 0}}); if (!v3) {} }
-                    else if (tn == "translate") { tl.type = TimelineType::Translate; readCurveTimeline(arr, tl, {{"x", 0}, {"y", 0}}); }
-                    else if (tn == "translatex") { tl.type = TimelineType::TranslateX; readCurveTimeline(arr, tl, {{"value", 0}}); }
-                    else if (tn == "translatey") { tl.type = TimelineType::TranslateY; readCurveTimeline(arr, tl, {{"value", 0}}); }
-                    else if (tn == "scale") { tl.type = TimelineType::Scale; readCurveTimeline(arr, tl, {{"x", 1}, {"y", 1}}); }
-                    else if (tn == "scalex") { tl.type = TimelineType::ScaleX; readCurveTimeline(arr, tl, {{"value", 1}}); }
-                    else if (tn == "scaley") { tl.type = TimelineType::ScaleY; readCurveTimeline(arr, tl, {{"value", 1}}); }
-                    else if (tn == "shear") { tl.type = TimelineType::Shear; readCurveTimeline(arr, tl, {{"x", 0}, {"y", 0}}); }
-                    else if (tn == "shearx") { tl.type = TimelineType::ShearX; readCurveTimeline(arr, tl, {{"value", 0}}); }
-                    else if (tn == "sheary") { tl.type = TimelineType::ShearY; readCurveTimeline(arr, tl, {{"value", 0}}); }
+                    if (tn == "rotate") { tl.type = TimelineType::Rotate; readCurveTimeline(arr, tl, {{v3 ? "angle" : "value", 0.0f}}); if (!v3) {} }
+                    else if (tn == "translate") { tl.type = TimelineType::Translate; readCurveTimeline(arr, tl, {{"x", 0.0f}, {"y", 0.0f}}); }
+                    else if (tn == "translatex") { tl.type = TimelineType::TranslateX; readCurveTimeline(arr, tl, {{"value", 0.0f}}); }
+                    else if (tn == "translatey") { tl.type = TimelineType::TranslateY; readCurveTimeline(arr, tl, {{"value", 0.0f}}); }
+                    else if (tn == "scale") { tl.type = TimelineType::Scale; readCurveTimeline(arr, tl, {{"x", 1.0f}, {"y", 1.0f}}); }
+                    else if (tn == "scalex") { tl.type = TimelineType::ScaleX; readCurveTimeline(arr, tl, {{"value", 1.0f}}); }
+                    else if (tn == "scaley") { tl.type = TimelineType::ScaleY; readCurveTimeline(arr, tl, {{"value", 1.0f}}); }
+                    else if (tn == "shear") { tl.type = TimelineType::Shear; readCurveTimeline(arr, tl, {{"x", 0.0f}, {"y", 0.0f}}); }
+                    else if (tn == "shearx") { tl.type = TimelineType::ShearX; readCurveTimeline(arr, tl, {{"value", 0.0f}}); }
+                    else if (tn == "sheary") { tl.type = TimelineType::ShearY; readCurveTimeline(arr, tl, {{"value", 0.0f}}); }
                     else if (tn == "inherit") {
                         tl.type = TimelineType::Inherit;
                         for (auto& kj : arr) { Key k; k.time = num(kj, "time", 0); k.intValue = (int)inheritFromName(str(kj, "inherit", "normal")); tl.keys.push_back(k); }
@@ -298,7 +299,7 @@ struct Reader {
                         }
                     } else if (tn == "rgba" || (v3 && tn == "color")) { tl.type = TimelineType::RGBA; readColorTimeline(arr, tl, true, false, false); }
                     else if (tn == "rgb") { tl.type = TimelineType::RGB; readColorTimeline(arr, tl, false, false, false); }
-                    else if (tn == "alpha") { tl.type = TimelineType::Alpha; readCurveTimeline(arr, tl, {{"value", 1}}); }
+                    else if (tn == "alpha") { tl.type = TimelineType::Alpha; readCurveTimeline(arr, tl, {{"value", 1.0f}}); }
                     else if (tn == "rgba2" || (v3 && tn == "twoColor")) { tl.type = TimelineType::RGBA2; readColorTimeline(arr, tl, true, true, true); }
                     else if (tn == "rgb2") { tl.type = TimelineType::RGB2; readColorTimeline(arr, tl, false, true, false); }
                     else if (tn == "sequence") {
@@ -317,7 +318,7 @@ struct Reader {
             for (size_t i = 0; i < d.ik.size(); i++) if (d.ik[i].name == cn) idx = (int)i;
             if (idx < 0) return;
             Timeline tl; tl.type = TimelineType::Ik; tl.target = idx;
-            readCurveTimeline(arr, tl, {{"mix", 1}, {"softness", 0}});
+            readCurveTimeline(arr, tl, {{"mix", 1.0f}, {"softness", 0.0f}});
             for (size_t i = 0; i < arr.size(); i++) {
                 tl.keys[i].flag1 = boolean(arr[i], "bendPositive", true);
                 tl.keys[i].flag2 = boolean(arr[i], "compress", false);
@@ -330,9 +331,9 @@ struct Reader {
             for (size_t i = 0; i < d.transforms.size(); i++) if (d.transforms[i].name == cn) idx = (int)i;
             if (idx < 0) return;
             Timeline tl; tl.type = TimelineType::Transform; tl.target = idx;
-            if (v3) readCurveTimeline(arr, tl, {{"rotateMix", 1}, {"translateMix", 1}, {"translateMix", 1}, {"scaleMix", 1}, {"scaleMix", 1}, {"shearMix", 1}});
+            if (v3) readCurveTimeline(arr, tl, {{"rotateMix", 1.0f}, {"translateMix", 1.0f}, {"translateMix", 1.0f}, {"scaleMix", 1.0f}, {"scaleMix", 1.0f}, {"shearMix", 1.0f}});
             else {
-                readCurveTimeline(arr, tl, {{"mixRotate", 1}, {"mixX", 1}, {"mixY", 1}, {"mixScaleX", 1}, {"mixScaleY", 1}, {"mixShearY", 1}});
+                readCurveTimeline(arr, tl, {{"mixRotate", 1.0f}, {"mixX", 1.0f}, {"mixY", 1.0f}, {"mixScaleX", 1.0f}, {"mixScaleY", 1.0f}, {"mixShearY", 1.0f}});
                 for (size_t i = 0; i < arr.size(); i++) {
                     if (!arr[i].contains("mixY")) tl.keys[i].v[2] = tl.keys[i].v[1];
                     if (!arr[i].contains("mixScaleY")) tl.keys[i].v[4] = tl.keys[i].v[3];
@@ -346,8 +347,8 @@ struct Reader {
             if (idx < 0) return;
             for (auto& [tn, arr] : tls.items()) {
                 Timeline tl; tl.target = idx;
-                if (tn == "position") { tl.type = TimelineType::Path; readCurveTimeline(arr, tl, {{"value", 0}}); }
-                else if (tn == "mix") { tl.type = TimelineType::PathMix; readCurveTimeline(arr, tl, {{"mixRotate", 1}, {"mixX", 1}, {"mixY", 1}}); }
+                if (tn == "position") { tl.type = TimelineType::Path; readCurveTimeline(arr, tl, {{"value", 0.0f}}); }
+                else if (tn == "mix") { tl.type = TimelineType::PathMix; readCurveTimeline(arr, tl, {{"mixRotate", 1.0f}, {"mixX", 1.0f}, {"mixY", 1.0f}}); }
                 else { res.warnings.push_back("Unsupported path timeline " + tn); continue; }
                 anim.timelines.push_back(std::move(tl));
             }
@@ -358,8 +359,8 @@ struct Reader {
             if (idx < 0) return;
             for (auto& [tn, arr] : tls.items()) {
                 Timeline tl; tl.target = idx;
-                if (tn == "time") { tl.type = TimelineType::SliderTime; readCurveTimeline(arr, tl, {{"value", 0}}); }
-                else if (tn == "mix") { tl.type = TimelineType::SliderMix; readCurveTimeline(arr, tl, {{"value", 1}}); }
+                if (tn == "time") { tl.type = TimelineType::SliderTime; readCurveTimeline(arr, tl, {{"value", 0.0f}}); }
+                else if (tn == "mix") { tl.type = TimelineType::SliderMix; readCurveTimeline(arr, tl, {{"value", 1.0f}}); }
                 else { res.warnings.push_back("Unsupported slider timeline " + tn); continue; }
                 anim.timelines.push_back(std::move(tl));
             }
@@ -381,7 +382,7 @@ struct Reader {
                     known = true;
                     Timeline tl; tl.type = type; tl.target = idx;
                     if (type == TimelineType::PhysicsReset) { for (auto& kj : arr) { Key k; k.time = num(kj, "time", 0); tl.keys.push_back(k); } }
-                    else readCurveTimeline(arr, tl, {{"value", type == TimelineType::PhysicsMix || type == TimelineType::PhysicsInertia || type == TimelineType::PhysicsDamping || type == TimelineType::PhysicsMass ? 1 : 0}});
+                    else readCurveTimeline(arr, tl, {{"value", type == TimelineType::PhysicsMix || type == TimelineType::PhysicsInertia || type == TimelineType::PhysicsDamping || type == TimelineType::PhysicsMass ? 1.0f : 0.0f}});
                     anim.timelines.push_back(std::move(tl));
                 }
                 if (!known) res.warnings.push_back("Unsupported physics timeline " + tn);
@@ -483,6 +484,9 @@ struct Reader {
             if (!ver.empty()) {
                 d.version = ver;
                 v3 = ver[0] == '3';
+                int major = 0, minor = 0;
+                if (sscanf(ver.c_str(), "%d.%d", &major, &minor) >= 1 && (major > 4 || (major == 4 && minor > 3)))
+                    res.warnings.push_back("This data is from Spine " + ver + ", newer than Osteon reads (up to 4.3): check it carefully");
             }
             d.x = num(*sk, "x", 0); d.y = num(*sk, "y", 0);
             d.width = num(*sk, "width", 0); d.height = num(*sk, "height", 0);
@@ -869,7 +873,14 @@ static JsonResult readSkeletonJsonImpl(const std::string& text, SkeletonData& ou
 JsonResult readSkeletonJson(const std::string& text, SkeletonData& out) {
     JsonResult res;
     try {
-        return readSkeletonJsonImpl(text, out);
+        res = readSkeletonJsonImpl(text, out);
+        std::string why;
+        if (res.ok && !validateSkeletonData(out, why)) {
+            out = SkeletonData();
+            res.ok = false;
+            res.error = "Damaged data: " + why;
+        }
+        return res;
     } catch (const std::exception& e) { // malformed data of an unexpected shape must be a load error, never a crash
         out = SkeletonData();
         res.error = std::string("Unexpected data: ") + e.what();
@@ -1247,16 +1258,16 @@ std::string writeSkeletonJson(const SkeletonData& d, const JsonWriteOptions& opt
         for (auto& tl : a.timelines) {
             if (tl.keys.empty()) continue;
             switch (tl.type) {
-            case TimelineType::Rotate: bonesJ[d.bones[tl.target].name]["rotate"] = writeCurveKeys(tl, {{"value", 0}}); break;
-            case TimelineType::Translate: bonesJ[d.bones[tl.target].name]["translate"] = writeCurveKeys(tl, {{"x", 0}, {"y", 0}}); break;
-            case TimelineType::TranslateX: bonesJ[d.bones[tl.target].name]["translatex"] = writeCurveKeys(tl, {{"value", 0}}); break;
-            case TimelineType::TranslateY: bonesJ[d.bones[tl.target].name]["translatey"] = writeCurveKeys(tl, {{"value", 0}}); break;
-            case TimelineType::Scale: bonesJ[d.bones[tl.target].name]["scale"] = writeCurveKeys(tl, {{"x", 1}, {"y", 1}}); break;
-            case TimelineType::ScaleX: bonesJ[d.bones[tl.target].name]["scalex"] = writeCurveKeys(tl, {{"value", 1}}); break;
-            case TimelineType::ScaleY: bonesJ[d.bones[tl.target].name]["scaley"] = writeCurveKeys(tl, {{"value", 1}}); break;
-            case TimelineType::Shear: bonesJ[d.bones[tl.target].name]["shear"] = writeCurveKeys(tl, {{"x", 0}, {"y", 0}}); break;
-            case TimelineType::ShearX: bonesJ[d.bones[tl.target].name]["shearx"] = writeCurveKeys(tl, {{"value", 0}}); break;
-            case TimelineType::ShearY: bonesJ[d.bones[tl.target].name]["sheary"] = writeCurveKeys(tl, {{"value", 0}}); break;
+            case TimelineType::Rotate: bonesJ[d.bones[tl.target].name]["rotate"] = writeCurveKeys(tl, {{"value", 0.0f}}); break;
+            case TimelineType::Translate: bonesJ[d.bones[tl.target].name]["translate"] = writeCurveKeys(tl, {{"x", 0.0f}, {"y", 0.0f}}); break;
+            case TimelineType::TranslateX: bonesJ[d.bones[tl.target].name]["translatex"] = writeCurveKeys(tl, {{"value", 0.0f}}); break;
+            case TimelineType::TranslateY: bonesJ[d.bones[tl.target].name]["translatey"] = writeCurveKeys(tl, {{"value", 0.0f}}); break;
+            case TimelineType::Scale: bonesJ[d.bones[tl.target].name]["scale"] = writeCurveKeys(tl, {{"x", 1.0f}, {"y", 1.0f}}); break;
+            case TimelineType::ScaleX: bonesJ[d.bones[tl.target].name]["scalex"] = writeCurveKeys(tl, {{"value", 1.0f}}); break;
+            case TimelineType::ScaleY: bonesJ[d.bones[tl.target].name]["scaley"] = writeCurveKeys(tl, {{"value", 1.0f}}); break;
+            case TimelineType::Shear: bonesJ[d.bones[tl.target].name]["shear"] = writeCurveKeys(tl, {{"x", 0.0f}, {"y", 0.0f}}); break;
+            case TimelineType::ShearX: bonesJ[d.bones[tl.target].name]["shearx"] = writeCurveKeys(tl, {{"value", 0.0f}}); break;
+            case TimelineType::ShearY: bonesJ[d.bones[tl.target].name]["sheary"] = writeCurveKeys(tl, {{"value", 0.0f}}); break;
             case TimelineType::Inherit: {
                 ordered_json arr = ordered_json::array();
                 for (auto& k : tl.keys) { ordered_json kj; if (k.time) kj["time"] = k.time; kj["inherit"] = inheritName((Inherit)k.intValue); arr.push_back(kj); }
@@ -1277,7 +1288,7 @@ std::string writeSkeletonJson(const SkeletonData& d, const JsonWriteOptions& opt
             case TimelineType::RGBA: case TimelineType::RGB: case TimelineType::RGBA2: case TimelineType::RGB2:
                 slotsJ[d.slots[tl.target].name][timelineName(tl.type)] = writeColorKeys(tl);
                 break;
-            case TimelineType::Alpha: slotsJ[d.slots[tl.target].name]["alpha"] = writeCurveKeys(tl, {{"value", 1}}); break;
+            case TimelineType::Alpha: slotsJ[d.slots[tl.target].name]["alpha"] = writeCurveKeys(tl, {{"value", 1.0f}}); break;
             case TimelineType::Sequence: {
                 ordered_json arr = ordered_json::array();
                 for (auto& k : tl.keys) {
@@ -1367,7 +1378,7 @@ std::string writeSkeletonJson(const SkeletonData& d, const JsonWriteOptions& opt
                 }
                 break;
             case TimelineType::Ik: {
-                ordered_json arr = writeCurveKeys(tl, {{"mix", 1}, {"softness", 0}});
+                ordered_json arr = writeCurveKeys(tl, {{"mix", 1.0f}, {"softness", 0.0f}});
                 for (size_t i = 0; i < tl.keys.size(); i++) {
                     if (!tl.keys[i].flag1) arr[i]["bendPositive"] = false;
                     if (tl.keys[i].flag2) arr[i]["compress"] = true;
@@ -1377,15 +1388,15 @@ std::string writeSkeletonJson(const SkeletonData& d, const JsonWriteOptions& opt
                 break;
             }
             case TimelineType::Transform:
-                tcJ[d.transforms[tl.target].name] = writeCurveKeys(tl, {{"mixRotate", 1}, {"mixX", 1}, {"mixY", 1}, {"mixScaleX", 1}, {"mixScaleY", 1}, {"mixShearY", 1}});
+                tcJ[d.transforms[tl.target].name] = writeCurveKeys(tl, {{"mixRotate", 1.0f}, {"mixX", 1.0f}, {"mixY", 1.0f}, {"mixScaleX", 1.0f}, {"mixScaleY", 1.0f}, {"mixShearY", 1.0f}});
                 break;
-            case TimelineType::Path: pathJ[d.paths[tl.target].name]["position"] = writeCurveKeys(tl, {{"value", 0}}); break;
-            case TimelineType::PathMix: pathJ[d.paths[tl.target].name]["mix"] = writeCurveKeys(tl, {{"mixRotate", 1}, {"mixX", 1}, {"mixY", 1}}); break;
+            case TimelineType::Path: pathJ[d.paths[tl.target].name]["position"] = writeCurveKeys(tl, {{"value", 0.0f}}); break;
+            case TimelineType::PathMix: pathJ[d.paths[tl.target].name]["mix"] = writeCurveKeys(tl, {{"mixRotate", 1.0f}, {"mixX", 1.0f}, {"mixY", 1.0f}}); break;
             case TimelineType::SliderTime:
-                if (tl.target < (int)d.sliders.size()) sliderJ[d.sliders[tl.target].name]["time"] = writeCurveKeys(tl, {{"value", 0}});
+                if (tl.target < (int)d.sliders.size()) sliderJ[d.sliders[tl.target].name]["time"] = writeCurveKeys(tl, {{"value", 0.0f}});
                 break;
             case TimelineType::SliderMix:
-                if (tl.target < (int)d.sliders.size()) sliderJ[d.sliders[tl.target].name]["mix"] = writeCurveKeys(tl, {{"value", 1}});
+                if (tl.target < (int)d.sliders.size()) sliderJ[d.sliders[tl.target].name]["mix"] = writeCurveKeys(tl, {{"value", 1.0f}});
                 break;
             default:
                 if (isPhysicsTimeline(tl.type)) {
@@ -1396,7 +1407,7 @@ std::string writeSkeletonJson(const SkeletonData& d, const JsonWriteOptions& opt
                         for (auto& k : tl.keys) { ordered_json kj = ordered_json::object(); if (k.time) kj["time"] = k.time; arr.push_back(kj); }
                         physJ[cname]["reset"] = arr;
                     } else {
-                        float def = tl.type == TimelineType::PhysicsMix || tl.type == TimelineType::PhysicsInertia || tl.type == TimelineType::PhysicsDamping || tl.type == TimelineType::PhysicsMass ? 1 : 0;
+                        float def = tl.type == TimelineType::PhysicsMix || tl.type == TimelineType::PhysicsInertia || tl.type == TimelineType::PhysicsDamping || tl.type == TimelineType::PhysicsMass ? 1.0f : 0.0f;
                         physJ[cname][timelineName(tl.type) == std::string("physics mix") ? "mix" : timelineName(tl.type)] = writeCurveKeys(tl, {{"value", def}});
                     }
                 }

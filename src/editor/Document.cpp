@@ -1,8 +1,10 @@
 #include "Document.h"
 #include "Geometry.h"
 #include "Gfx.h"
+#include "SizeLimits.h"
 #include "Psd.h"
 #include "SkeletonBinary.h"
+#include "Update.h"
 #include "Util.h"
 #include "json.hpp"
 #include <chrono>
@@ -16,13 +18,33 @@ namespace osteon {
 
 static constexpr size_t kMaxUndo = 200;
 
+static std::u8string utf8Text(const std::string& s) { return std::u8string(s.begin(), s.end()); }
+
 // ---- history ----
+
+static constexpr size_t kMinUndo = 10;
+
+size_t Document::undoMemoryBytes() const {
+    size_t n = 0;
+    for (const Snapshot& s : undoStack) n += s.bytes;
+    for (const Snapshot& s : redoStack) n += s.bytes;
+    return n;
+}
+
+void Document::trimUndo() {
+    while (undoStack.size() > kMaxUndo) undoStack.pop_front();
+    size_t total = undoMemoryBytes();
+    while (total > undoBudgetBytes && undoStack.size() > kMinUndo) {
+        total -= undoStack.front().bytes;
+        undoStack.pop_front();
+    }
+}
 
 void Document::checkpoint(const std::string& label) {
     commitEdit(); // an edit still open keeps its pre-edit state as its own step
-    undoStack.push_back({data, selection, label});
-    if (undoStack.size() > kMaxUndo) undoStack.pop_front();
+    undoStack.push_back({data, selection, label, approxMemoryBytes(data)});
     redoStack.clear();
+    trimUndo();
     dirty = true;
 }
 
@@ -38,11 +60,17 @@ static std::string fingerprint(const SkeletonData& d) {
 void Document::commitEdit() {
     if (!openEdit) return;
     // A gesture that changed nothing (a click on a slider) must not become an undo step.
-    if (fingerprint(openEdit->data) == fingerprint(data)) { openEdit.reset(); return; }
+    // The binary form is about 20x faster to write; it does not hold every editor field, so only when it is the same
+    // is the full JSON compared.
+    if (writeSkeletonBinary(openEdit->data) == writeSkeletonBinary(data) && fingerprint(openEdit->data) == fingerprint(data)) {
+        openEdit.reset();
+        return;
+    }
+    openEdit->bytes = approxMemoryBytes(openEdit->data);
     undoStack.push_back(std::move(*openEdit));
     openEdit.reset();
-    if (undoStack.size() > kMaxUndo) undoStack.pop_front();
     redoStack.clear();
+    trimUndo();
     dirty = true;
 }
 
@@ -51,7 +79,7 @@ void Document::cancelEdit() { openEdit.reset(); }
 void Document::undo() {
     commitEdit();
     if (undoStack.empty()) return;
-    redoStack.push_back({data, selection, undoStack.back().label});
+    redoStack.push_back({data, selection, undoStack.back().label, undoStack.back().bytes});
     data = std::move(undoStack.back().data);
     selection = undoStack.back().selection;
     undoStack.pop_back();
@@ -62,7 +90,7 @@ void Document::undo() {
 
 void Document::redo() {
     if (redoStack.empty()) return;
-    undoStack.push_back({data, selection, redoStack.back().label});
+    undoStack.push_back({data, selection, redoStack.back().label, redoStack.back().bytes});
     data = std::move(redoStack.back().data);
     selection = redoStack.back().selection;
     redoStack.pop_back();
@@ -1236,6 +1264,7 @@ void Document::convertToRegion(int si, const std::string& name) {
     if (!a || a->type != AttachmentType::Mesh) return;
     checkpoint("Convert to region");
     for (auto& s : data.skins) if ((a = s.get(si, name))) break;
+    if (!a) return; // the checkpoint copied the data; find the attachment again in the live data
     if (a->isWeighted()) unbindWeights(*a, sk, data.slots[si].bone);
     // The image's corners in bone space (BL, TL, TR, BR), from where the UVs put it; the attachment's own placement if the fit fails.
     float c[8];
@@ -1377,9 +1406,38 @@ void Document::newProject() {
     updatePose();
 }
 
+int Document::projectFormatOf(const std::string& projectText) {
+    try {
+        const std::string block = readEditorBlock(projectText);
+        if (block.empty()) return 0;
+        auto j = nlohmann::json::parse(block);
+        if (j.contains("format") && j["format"].is_number_integer()) return std::max(0, j["format"].get<int>());
+    } catch (...) {}
+    return 0;
+}
+
+// Brings an older project's "osteon" block up to kProjectFormat, one format at a time. Format 0 (before versioning)
+// and format 1 store the same fields, so there is nothing to change yet: a future format adds its step here, e.g.
+//   if (from < 2) { rename or convert the fields that changed in format 2 }
+static void upgradeProjectBlock(nlohmann::json& block, int from) {
+    (void)from;
+    block["format"] = Document::kProjectFormat;
+}
+
 bool Document::openFile(const std::string& path, std::string& error) {
+    std::error_code ec;
+    const auto bytes = std::filesystem::file_size(std::filesystem::path(widen(path)), ec);
+    if (!ec && (int64_t)bytes > limits::kMaxProjectBytes) { error = path + " is larger than 1 GB; this is not a skeleton file Osteon can open"; return false; }
     std::string text;
     if (!readTextFile(path, text)) { error = "Cannot read " + path; return false; }
+    const int format = projectFormatOf(text);
+    if (format > kProjectFormat) {
+        std::string app;
+        try { auto j = nlohmann::json::parse(readEditorBlock(text)); if (j.contains("app") && j["app"].is_string()) app = j["app"]; } catch (...) {}
+        error = "This project was saved by a newer Osteon" + (app.empty() ? std::string() : " (" + app + ")") +
+                ". Update Osteon to open it; this version (" + kOsteonVersion + ") could read it wrongly.";
+        return false;
+    }
     SkeletonData d;
     JsonResult r = readSkeletonJson(text, d);
     if (!r.ok) { error = r.error; return false; }
@@ -1390,7 +1448,17 @@ bool Document::openFile(const std::string& path, std::string& error) {
     std::string dir = parentDir(projectPath);
     imagesDir = data.imagesPath.empty() ? joinPath(dir, "images") : joinPath(dir, data.imagesPath);
     if (!dirExists(imagesDir)) imagesDir = dir; // Photoshop exports often sit next to their images
-    applyEditorState(readEditorBlock(text));
+    {
+        std::string block = readEditorBlock(text);
+        if (!block.empty() && format < kProjectFormat) {
+            try {
+                auto j = nlohmann::json::parse(block);
+                upgradeProjectBlock(j, format);
+                block = j.dump();
+            } catch (...) {}
+        }
+        applyEditorState(block);
+    }
     if (extension(path) != ".ost" && extension(path) != ".osteon") projectPath.clear(); // imported data: Save asks for a project file
     scanImages();
     if (!data.animations.empty()) animation = 0;
@@ -1403,6 +1471,8 @@ bool Document::openFile(const std::string& path, std::string& error) {
 
 std::string Document::editorState() const {
     nlohmann::json j;
+    j["format"] = kProjectFormat;
+    j["app"] = kOsteonVersion;
     j["imagesDir"] = imagesDir;
     j["skin"] = skin;
     j["animation"] = animation;
@@ -1416,10 +1486,17 @@ void Document::applyEditorState(const std::string& text) {
     try {
         auto j = nlohmann::json::parse(text);
         if (j.contains("imagesDir") && j["imagesDir"].is_string() && dirExists(j["imagesDir"].get<std::string>())) imagesDir = j["imagesDir"];
-        if (j.contains("skin")) skin = j["skin"];
-        if (j.contains("animation")) animation = j["animation"];
-        if (j.contains("autoKey")) autoKey = j["autoKey"];
-        if (j.contains("loop")) loop = j["loop"];
+        // The numbers are checked: a damaged or hand-edited project must not point past the lists.
+        if (j.contains("skin") && j["skin"].is_number_integer()) {
+            const int v = j["skin"];
+            if (v >= 0 && v < (int)data.skins.size()) skin = v;
+        }
+        if (j.contains("animation") && j["animation"].is_number_integer()) {
+            const int v = j["animation"];
+            if (v >= -1 && v < (int)data.animations.size()) animation = v;
+        }
+        if (j.contains("autoKey") && j["autoKey"].is_boolean()) autoKey = j["autoKey"];
+        if (j.contains("loop") && j["loop"].is_boolean()) loop = j["loop"];
     } catch (...) {}
 }
 
@@ -1516,7 +1593,7 @@ bool Document::exportWebPage(const std::string& path, const WebPageOptions& opti
         std::vector<uint8_t> px;
         std::string file = imageFileFor(n);
         if (file.empty() || !loadImageFile(file, w, h, px)) {
-            if (warnings) warnings->push_back("image not found: " + n);
+            if (warnings) warnings->push_back(file.empty() || lastImageError().empty() ? "image not found: " + n : n + ": " + lastImageError());
             continue;
         }
         names.push_back(n);
@@ -1883,9 +1960,9 @@ int Document::importImageFiles(const std::vector<std::string>& files, Vec2 at, s
             continue;
         }
         std::string stem = safeFileStem(stripExtension(fileName(f))), ext = extension(f), n = stem;
-        for (int i = 2; fs::exists(fs::u8path(joinPath(imagesDir, n + ext))); i++) n = stem + "_" + std::to_string(i);
+        for (int i = 2; fs::exists(fs::path(utf8Text(joinPath(imagesDir, n + ext)))); i++) n = stem + "_" + std::to_string(i);
         std::error_code ec;
-        fs::copy_file(fs::u8path(f), fs::u8path(joinPath(imagesDir, n + ext)), ec);
+        fs::copy_file(fs::path(utf8Text(f)), fs::path(utf8Text(joinPath(imagesDir, n + ext))), ec);
         if (ec) { error = "Cannot copy " + f + " into the images folder"; return -1; }
         names.push_back(n);
     }
@@ -2076,6 +2153,73 @@ void Document::saveRecent() {
     std::string text;
     for (auto& r : recentFiles) text += r + "\n";
     writeTextFile(joinPath(appDataDir(), "recent.txt"), text);
+}
+
+// ---- pre-export checks ----
+
+std::vector<Document::Problem> Document::findProblems() const {
+    std::vector<Problem> out;
+    auto error = [&](std::string t) { out.push_back({true, std::move(t)}); };
+    auto warn = [&](std::string t) { out.push_back({false, std::move(t)}); };
+    std::string why;
+    if (!validateSkeletonData(data, why)) error("The data is damaged: " + why + " (undo the last change, or reopen the file)");
+    // Names: exports and game code find things by name, so two with the same name are ambiguous.
+    auto duplicates = [&](const char* what, auto& list) {
+        std::set<std::string> seen, reported;
+        for (auto& item : list)
+            if (!seen.insert(item.name).second && reported.insert(item.name).second)
+                error(std::string("Two ") + what + " are named '" + item.name + "': rename one");
+    };
+    duplicates("bones", data.bones);
+    duplicates("slots", data.slots);
+    duplicates("skins", data.skins);
+    duplicates("animations", data.animations);
+    duplicates("events", data.events);
+    {
+        std::set<std::string> seen, reported;
+        auto constraint = [&](const std::string& n) {
+            if (!seen.insert(n).second && reported.insert(n).second) error("Two constraints are named '" + n + "': rename one");
+        };
+        for (auto& c : data.ik) constraint(c.name);
+        for (auto& c : data.transforms) constraint(c.name);
+        for (auto& c : data.paths) constraint(c.name);
+        for (auto& c : data.physics) constraint(c.name);
+        for (auto& c : data.sliders) constraint(c.name);
+    }
+    for (const BoneData& b : data.bones)
+        if (b.scaleX == 0 || b.scaleY == 0)
+            warn("Bone '" + b.name + "' is scaled to 0 in setup: its children and images vanish and it cannot be rotated back by hand");
+    for (size_t si = 0; si < data.slots.size(); si++)
+        for (const Skin& s : data.skins)
+            if (auto it = s.attachments.find((int)si); it != s.attachments.end())
+                for (const auto& [n, a] : it->second) {
+                    const std::string where = data.slots[si].name + "/" + n + (data.skins.size() > 1 ? " (skin " + s.name + ")" : "");
+                    if ((a.type == AttachmentType::Region || a.type == AttachmentType::Mesh) && imagePathFor(a).empty())
+                        error("Missing image '" + a.imagePath() + "' for " + where);
+                    if ((a.type == AttachmentType::Region || a.type == AttachmentType::Mesh) && (a.width > 4096 || a.height > 4096))
+                        warn(where + " is " + std::to_string((int)a.width) + " x " + std::to_string((int)a.height) +
+                             " px; many phones and some engines load at most 4096 px per image");
+                    if (a.isWeighted() && a.isVertex()) {
+                        // bones = [count, bone, ...] per vertex; vertices = (x, y, weight) per influence
+                        int bad = 0;
+                        size_t bi = 0, vi = 0;
+                        while (bi < a.bones.size()) {
+                            const int count = a.bones[bi++];
+                            float sum = 0;
+                            for (int k = 0; k < count && vi + 2 < a.vertices.size(); k++, bi++, vi += 3) sum += a.vertices[vi + 2];
+                            if (std::fabs(sum - 1) > 0.02f) bad++;
+                        }
+                        if (bad) warn(where + ": " + std::to_string(bad) + " vertices have weights that do not add up to 100% (use Weights > Normalize)");
+                    }
+                }
+    for (const SlotData& s : data.slots)
+        if (!s.attachment.empty() && data.findAttachment(skin, data.findSlot(s.name), s.attachment) == nullptr)
+            warn("Slot '" + s.name + "' shows '" + s.attachment + "' in setup, but the active skin has no attachment by that name");
+    for (const Animation& an : data.animations) {
+        if (an.timelines.empty()) warn("Animation '" + an.name + "' has no keys");
+        else if (an.duration() <= 0) warn("Animation '" + an.name + "' lasts 0 seconds (all keys are on frame 0): it will not play");
+    }
+    return out;
 }
 
 } // namespace osteon

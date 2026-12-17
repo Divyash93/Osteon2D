@@ -48,7 +48,8 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
     w = std::max(1, (int)std::ceil(bw * scale) + r.pad * 2);
     h = std::max(1, (int)std::ceil(bh * scale) + r.pad * 2);
     const int k = std::max(1, std::min(4, r.supersample));
-    gfx.ensureTarget(exportRT, w * k, h * k);
+    frames.clear();
+    if (!gfx.ensureTarget(exportRT, w * k, h * k)) { w = h = 0; return; } // too big for the graphics card: no frames
     RenderOptions opt;
     opt.background = false;
     opt.smoothing = r.smoothing;
@@ -483,6 +484,24 @@ void Editor::exportDialog() {
     ImGui::PopItemWidth();
     ImGui::EndChild();
 
+    // ---- problems that would make the export wrong ----
+    {
+        static double lastCheck = -1;
+        static std::vector<Document::Problem> errors;
+        if (ImGui::GetTime() - lastCheck > 1.0) {
+            errors.clear();
+            for (auto& p : doc.findProblems()) if (p.error) errors.push_back(p);
+            lastCheck = ImGui::GetTime();
+        }
+        if (!errors.empty()) {
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "%s", (std::to_string(errors.size()) + " " + tr("problem(s) to fix before exporting:")).c_str());
+            for (size_t i = 0; i < errors.size() && i < 3; i++) ImGui::BulletText("%s", errors[i].text.c_str());
+            if (errors.size() > 3) ImGui::BulletText("...");
+            if (ImGui::SmallButton(tr("Show all in the Problems view"))) showProblems = true;
+        }
+    }
+
     // ---- bottom bar ----
     ImGui::Separator();
     if (iconButton("##expsave", Icon::Save, tr("Save"), false, ImVec2(86 * u, 26 * u))) writeTextFile(settingsPath(), serialize(st));
@@ -590,6 +609,10 @@ void Editor::exportDialog() {
         std::vector<std::vector<uint8_t>> frames;
         int w = 0, h = 0;
         renderFrames(r, frames, w, h);
+        if (frames.empty()) {
+            problem = "the graphics card could not render an image this big; lower the size or the supersampling";
+            continue;
+        }
         std::string name = ai >= 0 ? doc.data.animations[ai].name : "setup";
         auto fileFor = [&](const std::string& suffix) {
             if (st.exportType == 2 && (isVideo(kind) || isAnimFile(kind))) return joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + kindExt(kind));

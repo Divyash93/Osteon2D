@@ -123,6 +123,7 @@ TEST(attachment_editor_options_are_saved_in_projects_and_export_skips_unchecked)
     const Attachment* ra = r.skins[0].get(0, "keep");
     const Attachment* rb = r.skins[0].get(0, "hidden");
     CHECK(ra && rb);
+    if (!ra || !rb) return;
     CHECK(ra->showName && !ra->selectable && ra->exportable);
     CHECK(!rb->exportable);
     // An export leaves the unchecked attachment out.

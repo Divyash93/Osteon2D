@@ -1,5 +1,7 @@
 // Texture Packer and Unpacker, Settings, Hotkeys and About dialogs (the Export dialog is in ExportDialog.cpp).
 #include "App.h"
+#include "CrashReport.h"
+#include "Update.h"
 #include "Geometry.h"
 #include "Icons.h"
 
@@ -292,6 +294,55 @@ void Editor::motionLibraryDialog() {
     ImGui::SameLine();
     if (ImGui::Button(tr("Close"), ImVec2(120 * uiScale, 0))) showMotionLibrary = false;
     ImGui::End();
+}
+
+// ---- crash report ----
+
+void Editor::checkCrashReport() {
+    std::string log;
+    if (readTextFile(joinPath(appDataDir(), "crash.log"), log) && !log.empty()) {
+        crashReport.pending = true;
+        crashReport.log = log;
+    }
+}
+
+// The crash files are kept as crash.prev.* once the question was answered, so they do not come up again but can still
+// be attached to a report later.
+static void retireCrashFiles() {
+    const std::string dir = appDataDir();
+    for (const char* ext : {"log", "dmp"})
+        MoveFileExW(widen(joinPath(dir, std::string("crash.") + ext)).c_str(), widen(joinPath(dir, std::string("crash.prev.") + ext)).c_str(),
+                    MOVEFILE_REPLACE_EXISTING);
+}
+
+void Editor::crashReportDialog() {
+    if (!crashReport.pending || recovery.pending || splash.active()) return; // after the restore question
+    const std::string title = std::string(tr("Osteon closed unexpectedly")) + "###crashreport";
+    ImGui::OpenPopup(title.c_str());
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(470 * uiScale, 0), ImGuiCond_Always);
+    if (ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
+        ImGui::TextWrapped("%s", tr("Sorry, Osteon crashed last time. A short report helps get it fixed: it opens a GitHub issue in your browser, filled in with the Osteon and Windows versions and where the crash happened. Nothing is sent until you submit it there."));
+        ImGui::Spacing();
+        bool close = false;
+        if (ImGui::Button(tr("Report it"), ImVec2(140 * uiScale, 0))) {
+            char home[MAX_PATH] = {};
+            GetEnvironmentVariableA("USERPROFILE", home, MAX_PATH);
+            openUrl(crashIssueUrl(kRepoUrl, crashIssueBody(crashReport.log, kOsteonVersion, windowsVersionText(), home)));
+            openInExplorer(appDataDir()); // crash.dmp, to attach
+            close = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Show crash files"), ImVec2(140 * uiScale, 0))) openInExplorer(appDataDir());
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Not now"), ImVec2(120 * uiScale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
+        if (close) {
+            crashReport.pending = false;
+            retireCrashFiles();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
 }
 
 } // namespace osteon

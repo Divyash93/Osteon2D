@@ -55,6 +55,23 @@ std::string ago(long long seconds) {
 
 } // namespace
 
+void Editor::releaseGpu() {
+    splash.releaseGpu();
+    releaseHomeThumbs();
+    homeDirty = true;
+    if (headerLogo) { ((ID3D11ShaderResourceView*)headerLogo)->Release(); headerLogo = nullptr; }
+    viewRT.release();
+    previewRT.release();
+    exportRT.release();
+    gfx.shutdown();
+}
+
+bool Editor::restoreGpu(ID3D11Device* device, ID3D11DeviceContext* ctx) {
+    if (!gfx.init(device, ctx)) return false;
+    setStatus(tr("The graphics card was reset; the view has been restored. Your work is unchanged."));
+    return true;
+}
+
 void Editor::releaseHomeThumbs() {
     for (auto& it : homeItems)
         if (it.thumb) { ((ID3D11ShaderResourceView*)it.thumb)->Release(); it.thumb = nullptr; }

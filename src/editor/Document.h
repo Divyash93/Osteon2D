@@ -32,6 +32,12 @@ struct Document {
     std::string imagesDir;   // absolute images folder
     bool dirty = false;
     std::vector<std::string> warnings; // from the last import
+    /** Something to fix before exporting. Errors make exports wrong or unloadable (a game engine would refuse the file
+     *  or show the wrong thing); warnings are likely mistakes. */
+    struct Problem { bool error = false; std::string text; };
+    /** Checks the whole project: missing images, duplicate names, damaged data, weights that do not add up, bones
+     *  scaled to zero, empty animations, oversized images, setup attachments missing from the skin. */
+    std::vector<Problem> findProblems() const;
 
     Mode mode = Mode::Setup;
     Tool tool = Tool::Rotate;
@@ -73,9 +79,14 @@ struct Document {
     void clearPending() { pending.clear(); pendingDeform.clear(); }
 
     // ---- history ----
-    struct Snapshot { SkeletonData data; std::vector<Sel> selection; std::string label; };
+    struct Snapshot { SkeletonData data; std::vector<Sel> selection; std::string label; size_t bytes = 0; };
     std::deque<Snapshot> undoStack, redoStack;
     std::optional<Snapshot> openEdit;
+    /** Undo keeps at most 200 steps and at most this much memory (the oldest steps go first, but the last 10 always
+     *  stay): a big project with heavy meshes cannot fill the computer's memory with history. */
+    size_t undoBudgetBytes = size_t(768) << 20;
+    size_t undoMemoryBytes() const;
+    void trimUndo();
     /** Records the current state before a one-shot change. */
     void checkpoint(const std::string& label);
     /** Begins a continuous edit (drag, slider); committed by commitEdit(). */
@@ -271,6 +282,12 @@ struct Document {
      *  current. One undo step. Returns how many were added, or -1 with the reason (nothing is added then). */
     int addMotions(const std::vector<std::string>& ids, const MotionOptions& options, std::string& error);
 
+    /** The project format this build writes, stored as "format" in the "osteon" block. Raise it when a saved field
+     *  changes meaning, and add the step that upgrades the previous format in upgradeProjectBlock (Document.cpp).
+     *  Files from a newer format are refused instead of being read wrongly; files without the field are format 0. */
+    static constexpr int kProjectFormat = 1;
+    /** The format stored in project text ("osteon" block), 0 when there is none. */
+    static int projectFormatOf(const std::string& projectText);
     std::string editorState() const;      // JSON for the "osteon" block
     void applyEditorState(const std::string& json);
     std::vector<std::string> recentFiles;

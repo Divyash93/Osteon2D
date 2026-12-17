@@ -268,6 +268,10 @@ struct Editor {
     void refreshHome();
     void openHome();
     void releaseHomeThumbs();
+    /** The graphics card was reset (driver update, sleep, a GPU crash): every texture and buffer made on the old device
+     *  is dropped, then remade on the new one. The project lives in normal memory and is not touched. */
+    void releaseGpu();
+    bool restoreGpu(ID3D11Device* device, ID3D11DeviceContext* ctx);
     void saveThumbnail(const std::string& projectPath); // a preview of the setup pose for the Home window
     int dopeRowHeight = 23, treeIndent = 14; // Settings > User interface / Dopesheet
     int gizmoSize = 2;           // Settings > User interface > Transform control size: 1 (smallest) .. 4 (largest), 2 = default
@@ -280,7 +284,13 @@ struct Editor {
     void clearAutosave();
     struct Recovery { bool pending = false; std::string original, when; } recovery;
     void checkRecovery();      // at start: is there a recovery copy from an earlier run?
-    void recoveryDialog();     // asks whether to restore it
+    void recoveryDialog();
+    /** After a crash (crash.log in the app data folder): offers to report it as a GitHub issue, filled in with the
+     *  version, Windows version and the crash location, or to show the crash files. Nothing is sent by itself: the
+     *  issue opens in the browser for the user to read and submit. */
+    struct CrashReport { bool pending = false; std::string log; } crashReport;
+    void checkCrashReport();
+    void crashReportDialog();     // asks whether to restore it
     bool confirmDiscard();
     void setStatus(const std::string& s, double seconds = 4);
     void openPath(const std::string& path);

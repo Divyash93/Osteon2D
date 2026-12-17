@@ -57,7 +57,7 @@ static void checkImport(Document& doc, const std::string& imgDir, const std::str
 }
 
 TEST(psd_import_creates_slots_and_pngs) {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::string dir = freshDir("a");
     std::string psd = writeFixture(dir);
     Document doc;
@@ -74,7 +74,7 @@ TEST(psd_import_creates_slots_and_pngs) {
 }
 
 TEST(psd_import_into_existing_images_folder) {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::string dir = freshDir("b");
     std::string psd = writeFixture(dir);
     Document doc;
@@ -108,7 +108,7 @@ static void writePng(const std::string& path, int w, int h) {
 }
 
 TEST(import_images_adds_one_slot_per_file_and_copies_outsiders) {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::string dir = freshDir("img");
     fs::create_directories(dir + "/src");
     writePng(dir + "/src/a.png", 4, 3);

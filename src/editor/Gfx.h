@@ -17,7 +17,10 @@ struct Image {
 };
 
 // WIC helpers (paths are UTF-8).
+/** Images over limits::kMaxImageSide (16384) on a side are refused: lastImageError() then says why. */
 bool loadImageFile(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgba);
+/** Why the last loadImageFile / decodeImageMemory failed, or empty. */
+const std::string& lastImageError();
 bool loadImageFileSize(const std::string& path, int& w, int& h);
 /** Decodes an image held in memory (PNG, JPEG ...) to straight-alpha RGBA. */
 bool decodeImageMemory(const uint8_t* data, size_t size, int& w, int& h, std::vector<uint8_t>& rgba);
@@ -67,7 +70,9 @@ public:
 
     /** A shader-resource texture from straight-alpha RGBA (what ImGui expects); the caller releases it. */
     ID3D11ShaderResourceView* createTexture(int w, int h, const uint8_t* straightRgba);
-    void ensureTarget(RenderTarget& rt, int w, int h);
+    /** Makes rt w x h. False when the graphics card cannot (too big, out of video memory, lost device): rt is then
+     *  empty (0 x 0) and begin/readback do nothing with it. */
+    bool ensureTarget(RenderTarget& rt, int w, int h);
     /** Starts rendering into rt. `view` maps world (y-up) to pixel space: px = (x - camX) * zoom + w/2. */
     void begin(RenderTarget& rt, float camX, float camY, float zoom, const RenderOptions& opt);
     /** `imagePath(attachment, sequenceIndex)` resolves an attachment's image file (-1 = setup frame). */

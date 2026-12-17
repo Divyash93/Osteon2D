@@ -58,7 +58,7 @@ TEST(png_crc_matches_the_standard_check_value) {
 }
 
 TEST(apng_holds_every_frame_and_each_decodes_to_the_original) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED); // Windows' image codecs encode and decode the PNGs
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED); // Windows' image codecs encode and decode the PNGs
     const int w = 20, h = 12, n = 4;
     std::vector<std::vector<uint8_t>> frames, pngs(n);
     for (int f = 0; f < n; f++) {
@@ -114,7 +114,7 @@ TEST(apng_holds_every_frame_and_each_decodes_to_the_original) {
 }
 
 TEST(apng_refuses_frames_that_do_not_match) {
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     std::vector<std::vector<uint8_t>> pngs(2);
     CHECK(encodeImageBytes(ImageFormat::Png, 8, 8, testFrame(8, 8, 0).data(), 0, pngs[0]));
     CHECK(encodeImageBytes(ImageFormat::Png, 9, 8, testFrame(9, 8, 0).data(), 0, pngs[1]));

@@ -1006,6 +1006,8 @@ JsonResult readSkeletonBinary(const uint8_t* bytes, size_t size, SkeletonData& o
     try {
         Reader r(bytes, size, out, res);
         r.read();
+        std::string why;
+        if (!validateSkeletonData(out, why)) throw std::runtime_error(why);
         res.ok = true;
     } catch (const std::exception& e) {
         out = SkeletonData();

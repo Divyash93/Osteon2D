@@ -45,6 +45,8 @@ public:
     /** Draws the splash over the whole main window (call at the end of a frame). Handles its own clicks. */
     void draw(Gfx& gfx, float uiScale, void (*openUrl)(const char*));
     void release();
+    /** Drops the textures after a graphics card reset; they are made again on the next draw. */
+    void releaseGpu() { release(); loaded = false; failed = false; }
     void skip() { done = true; }
 
 private:

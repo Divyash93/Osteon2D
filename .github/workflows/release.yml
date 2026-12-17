@@ -1,0 +1,59 @@
+name: Release
+# Push a tag such as v0.2.0 (matching ProductVersion in src/editor/app.rc) to build, test and package Osteon here
+# instead of on a desktop, so every release is built the same way. The result is a DRAFT release: check it and press
+# Publish on GitHub.
+#
+# Signing: add the repository secrets SIGN_PFX_BASE64 (the .pfx certificate, base64) and SIGN_PFX_PASSWORD to sign
+# Osteon.exe and OsteonSetup.exe. Without them the files are unsigned and the release notes say so.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches the version in the program
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $rc = Get-Content src/editor/app.rc -Raw
+          if ($rc -notmatch 'VALUE "ProductVersion", "([^"]+)"') { throw 'No ProductVersion in app.rc' }
+          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          if ($Matches[1] -ne $tag) { throw "Tag v$tag does not match app.rc version $($Matches[1])" }
+      - name: Certificate
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.SIGN_PFX_BASE64 }}
+        run: |
+          if ($env:PFX) {
+            $path = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:PFX))
+            "OSTEON_SIGN_PFX=$path" >> $env:GITHUB_ENV
+          }
+      - name: Build, test and package
+        shell: pwsh
+        env:
+          OSTEON_SIGN_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: ./package.ps1
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $signed = if ($env:OSTEON_SIGN_PFX) { 'The programs are signed.' } else { 'The programs are not signed yet, so Windows SmartScreen may warn when you run them: choose More info > Run anyway.' }
+          $notes = "Checksums (SHA-256) of the files are in SHA256SUMS.txt.`n`n$signed"
+          gh release create '${{ github.ref_name }}' --draft --title "Osteon ${{ github.ref_name }}" --notes $notes (Get-ChildItem dist/*.zip).FullName dist/OsteonSetup.exe dist/SHA256SUMS.txt
+      - name: Keep the files
+        uses: actions/upload-artifact@v4
+        with:
+          name: Osteon-release-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/OsteonSetup.exe
+            dist/SHA256SUMS.txt
+          retention-days: 30
