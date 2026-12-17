@@ -1,4 +1,5 @@
 #include "Splash.h"
+#include "Update.h"
 #include "imgui.h"
 #include "I18n.h"
 #include <algorithm>
@@ -101,7 +102,7 @@ void SplashScreen::draw(Gfx& gfx, float uiScale, void (*openUrl)(const char*)) {
     const float top = c1.y - 190 * u;
     float rise = 1.0f - std::min(1.0f, t / 0.9f);           // the text eases up into place
     float lift = rise * rise * 10 * u;
-    text(11.5f * u, c0.x + margin, top + lift, alphaCol(120, 215, 255, 0.95f), (std::string(tr("VERSION")) + "  0.1.0").c_str());
+    text(11.5f * u, c0.x + margin, top + lift, alphaCol(120, 215, 255, 0.95f), (std::string(tr("VERSION")) + "  " + kOsteonVersion).c_str());
     text(27 * u, c0.x + margin, top + 20 * u + lift, alphaCol(255, 255, 255, 1.0f), tr("2D skeletal animation, made simple."));
     text(14 * u, c0.x + margin, top + 58 * u + lift, alphaCol(190, 200, 225, 0.9f), tr("Rig, animate and export for Unity and Godot."));
 

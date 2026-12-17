@@ -10,6 +10,7 @@
 #include "Geometry.h"
 #include "Util.h"
 #include "I18n.h"
+#include "Update.h"
 #include "imgui.h"
 
 namespace osteon {
@@ -244,6 +245,9 @@ struct Editor {
     // The Home window (Home.cpp): recent projects and links, shown after the splash.
     struct HomeItem { std::string path, name, ext; bool exists = false; long long age = -1; void* thumb = nullptr; int thumbW = 0, thumbH = 0; };
     bool showHome = false, homeOnStart = true, homeDirty = true, homeGrid = true;
+    UpdateChecker updates;          // asks GitHub for a newer release in the background
+    bool checkUpdates = true;       // Settings > General: check once at start-up
+    bool updateManual = false;      // Help > Check for updates: report the answer in the status bar
     double homeOpenedAt = -1;
     char homeFilter[96] = "";
     std::vector<HomeItem> homeItems;

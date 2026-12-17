@@ -1,0 +1,28 @@
+name: Build and test
+on:
+  push:
+    branches: [main, next]
+    paths-ignore: ['docs/**', '**.md']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the tests
+        shell: cmd
+        run: call build.bat test
+      - name: Keep the built editor
+        uses: actions/upload-artifact@v4
+        with:
+          name: Osteon-${{ github.sha }}
+          path: |
+            build/Osteon.exe
+            LICENSE
+          retention-days: 14

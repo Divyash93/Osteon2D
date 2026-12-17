@@ -8,6 +8,7 @@
 
 Rig characters with bones, deform them with meshes and weights, and animate them on a dopesheet and graph editor.
 
+[![Build and test](https://img.shields.io/github/actions/workflow/status/Divyash93/Osteon2D/build.yml?branch=main&style=flat-square&label=build)](https://github.com/Divyash93/Osteon2D/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/Divyash93/Osteon2D?style=flat-square&label=download&color=2f81f7)](https://github.com/Divyash93/Osteon2D/releases/latest)
 [![License: Osteon 2D Community License 1.0](https://img.shields.io/badge/license-OCL%201.0-green?style=flat-square)](LICENSE)
 ![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4?style=flat-square)

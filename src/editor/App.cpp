@@ -86,6 +86,7 @@ void Editor::init() {
     if (gLightUi) { bgA = Color(0.74f, 0.74f, 0.74f, 1); bgB = Color(0.79f, 0.79f, 0.79f, 1); } // the canvas checkerboard follows the theme
     loadSettingsFile();
     doc.autoKey = autoKeyDefault;
+    if (checkUpdates) updates.start();
     applyTreeIndent();
     for (Mode m : {Mode::Setup, Mode::Animate}) readTextFile(layoutFile(m), layoutIni[(int)m]);
     const PanelVis& v = panelVis[(int)Mode::Setup];
@@ -750,6 +751,7 @@ void Editor::menuBar() {
     if (headerMenu(tr("Help"))) {
         if (iconMenuItem(Icon::Home, tr("Home"))) openHome();
         if (iconMenuItem(Icon::Question, tr("Hotkeys"), "F1")) showHotkeys = true;
+        if (iconMenuItem(Icon::Import, tr("Check for updates"))) { updates.start(); updateManual = true; setStatus(tr("Checking for updates...")); }
         if (iconMenuItem(Icon::Skeleton, tr("About Osteon"))) showAbout = true;
         headerMenuEnd();
     }
@@ -772,6 +774,22 @@ void Editor::menuBar() {
     headerSeparator();
     if (headerIcon("##hatlas", Icon::Atlas, tr("Texture packer (Ctrl+P)"))) showPacker = true;
     if (headerIcon("##hsettings", Icon::Gear, tr("Settings (F12)"))) showSettings = true;
+    // A newer release on GitHub: a green button that opens the download page.
+    if (updates.newerAvailable()) {
+        headerSeparator();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.13f, 0.55f, 0.27f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.17f, 0.66f, 0.33f, 1));
+        std::string label = std::string(tr("Update")) + " " + updates.latest() + "##hupdate";
+        if (ImGui::SmallButton(label.c_str())) openUrl(kReleasesPage);
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("A newer version of Osteon is available. Click to open the download page."));
+    }
+    if (updateManual && updates.state() != UpdateChecker::Running) {
+        updateManual = false;
+        if (updates.state() == UpdateChecker::Failed) setStatus(tr("Could not check for updates. Are you online?"));
+        else if (updates.newerAvailable()) setStatus(std::string(tr("A newer version is available:")) + " " + updates.latest());
+        else setStatus(std::string(tr("You have the latest version:")) + " " + kOsteonVersion);
+    }
     // The project name, centred (empty space: part of the drag area).
     {
         std::string title = doc.projectPath.empty() ? "Untitled" : fileName(doc.projectPath);

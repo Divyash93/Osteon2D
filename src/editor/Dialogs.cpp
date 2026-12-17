@@ -206,7 +206,7 @@ void Editor::hotkeysDialog() {
 
 void Editor::aboutDialog() {
     if (!ImGui::Begin(trWindow("About Osteon"), &showAbout, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
-    ImGui::Text(tr("Osteon 0.1.0"));
+    ImGui::Text("Osteon %s", kOsteonVersion);
     ImGui::TextUnformatted(tr("Native 2D skeletal animation editor (C++20, Direct3D 11, Dear ImGui)."));
     ImGui::TextUnformatted(tr("Reads and writes Spine-format JSON (reads 3.8 / 4.x, writes 4.2)."));
     ImGui::Separator();
