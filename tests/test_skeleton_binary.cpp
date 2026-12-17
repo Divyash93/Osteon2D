@@ -197,8 +197,8 @@ TEST(binary_reports_what_the_4_2_format_cannot_carry) {
 }
 
 TEST(binary_round_trips_the_character_rig_if_present) {
-    for (const char* path : {"samples/character_rig.osteon", "../samples/character_rig.osteon"}) {
-        FILE* f = std::fopen(path, "rb");
+    for (const std::string& path : {test::repoPath("samples/character_rig.osteon")}) {
+        FILE* f = std::fopen(path.c_str(), "rb");
         if (!f) continue;
         std::string text;
         char buf[4096];

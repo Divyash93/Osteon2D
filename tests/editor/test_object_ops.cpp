@@ -133,10 +133,10 @@ TEST(hide_lock_and_show_and_unlock_all) {
 TEST(locked_flag_is_saved_in_projects_but_not_in_exports) {
     Document doc = rig();
     doc.data.slots[doc.data.findSlot("glove")].locked = true;
-    std::string err, path = "osteon_lock_test.osteon";
+    std::string err, path = test::tempPath("osteon_lock_test.osteon");
     CHECK(doc.saveProject(path, err));
     Document back;
-    CHECK(back.openFile(path, err));
+    if (!back.openFile(path, err)) { test::fail(__FILE__, __LINE__, "cannot reopen the saved project: " + err); return; }
     std::remove(path.c_str());
     CHECK(back.data.slots[back.data.findSlot("glove")].locked && !back.data.slots[back.data.findSlot("sleeve")].locked);
     JsonWriteOptions o;

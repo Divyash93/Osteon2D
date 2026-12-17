@@ -2,6 +2,7 @@
 #pragma once
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -11,6 +12,18 @@ struct Case { const char* name; std::function<void()> fn; };
 inline std::vector<Case>& cases() { static std::vector<Case> c; return c; }
 inline int& failures() { static int f = 0; return f; }
 struct Reg { Reg(const char* n, std::function<void()> f) { cases().push_back({n, f}); } };
+// A file in the repository, found from this header's own location, so the tests work from any current folder.
+inline std::string repoPath(const std::string& rel) {
+    std::string p = (std::filesystem::path(__FILE__).lexically_normal().parent_path().parent_path() / rel).lexically_normal().string();
+    for (char& c : p) if (c == '\\') c = '/';
+    return p;
+}
+// A scratch file in the system temp folder, so the tests never write into the current folder.
+inline std::string tempPath(const std::string& name) {
+    std::string p = (std::filesystem::temp_directory_path() / name).string();
+    for (char& c : p) if (c == '\\') c = '/';
+    return p;
+}
 inline void fail(const char* file, int line, const std::string& msg) {
     std::printf("    FAIL %s:%d: %s\n", file, line, msg.c_str());
     failures()++;

@@ -259,10 +259,10 @@ TEST(parent_guide_selection_changes_never_alter_the_hierarchy_through_undo_and_s
     CHECK(parents() == before);
     doc.undo(); doc.redo();
     CHECK(parents().size() == before.size());
-    std::string err, path = "osteon_guide_test.osteon";
+    std::string err, path = test::tempPath("osteon_guide_test.osteon");
     CHECK(doc.saveProject(path, err));
     Document back;
-    CHECK(back.openFile(path, err));
+    if (!back.openFile(path, err)) { test::fail(__FILE__, __LINE__, "cannot reopen the saved project: " + err); return; }
     std::remove(path.c_str());
     CHECK(back.data.bones.size() == doc.data.bones.size());
     CHECK(back.data.bones[back.data.findBone("b")].parent == back.data.findBone("a"));

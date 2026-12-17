@@ -7,7 +7,7 @@
 using namespace osteon;
 
 static std::vector<uint8_t> readPak() {
-    FILE* f = _wfopen(L"assets/splash/splash.pak", L"rb");
+    FILE* f = std::fopen(test::repoPath("assets/splash/splash.pak").c_str(), "rb");
     std::vector<uint8_t> out;
     if (!f) return out;
     fseek(f, 0, SEEK_END);
@@ -26,6 +26,7 @@ TEST(splash_pack_parses_and_every_image_decodes) {
     SplashPak p = parseSplashPak(bytes.data(), bytes.size());
     CHECK(p.valid);
     CHECK(p.frames.size() > 20 && p.fps > 0 && p.cardPerPixel > 0);
+    if (!p.valid || p.frames.empty()) return; // the checks below read the frames
     int w = 0, h = 0;
     std::vector<uint8_t> px;
     CHECK(decodeImageMemory(p.card.data, p.card.size, w, h, px));
@@ -54,6 +55,8 @@ TEST(splash_pack_parses_and_every_image_decodes) {
 
 TEST(splash_pack_rejects_malformed_data) {
     std::vector<uint8_t> bytes = readPak();
+    CHECK(bytes.size() > 100);
+    if (bytes.size() <= 100) return; // the checks below change bytes of the real file
     CHECK(!parseSplashPak(nullptr, 0).valid);
     CHECK(!parseSplashPak(bytes.data(), 10).valid);
     std::vector<uint8_t> bad = bytes;

@@ -14,9 +14,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::string repoPath(const std::string& rel) {
-    return normalizePath((fs::path(__FILE__).parent_path().parent_path().parent_path() / rel).string());
-}
+using test::repoPath;
 
 // The value of a Lottie property at frame t, the way players read it.
 std::vector<double> valueAt(const nlohmann::json& prop, double t) {
@@ -83,7 +81,7 @@ TEST(lottie_export_places_every_image_where_the_skeleton_draws_it) {
     (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Document doc;
     std::string err;
-    CHECK(doc.openFile(repoPath("runtimes/tests/picture_rig/rig.json"), err));
+    if (!doc.openFile(repoPath("runtimes/tests/picture_rig/rig.json"), err)) { test::fail(__FILE__, __LINE__, "cannot open the test rig: " + err); return; }
     doc.keepRecent = false;
     const int anim = doc.data.findAnimation("test");
     CHECK(anim >= 0);
@@ -162,7 +160,7 @@ TEST(lottie_export_bakes_tints_that_stay_put) {
     (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Document doc;
     std::string err;
-    CHECK(doc.openFile(repoPath("runtimes/tests/picture_rig/rig.json"), err));
+    if (!doc.openFile(repoPath("runtimes/tests/picture_rig/rig.json"), err)) { test::fail(__FILE__, __LINE__, "cannot open the test rig: " + err); return; }
     doc.keepRecent = false;
     const int arm = doc.data.findSlot("upper_arm");
     CHECK(arm >= 0);

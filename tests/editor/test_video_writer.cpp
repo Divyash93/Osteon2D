@@ -123,7 +123,7 @@ TEST(video_writers_reject_unusable_input_and_the_encoders_round_trip) {
 TEST(jpeg_file_export_writes_a_readable_image_of_the_right_size) {
     (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     auto frames = testFrames(37, 21, 1);
-    std::string path = "osteon_jpeg_test.jpg";
+    std::string path = test::tempPath("osteon_jpeg_test.jpg");
     CHECK(saveJpegFile(path, 37, 21, frames[0].data(), 85));
     int w = 0, h = 0;
     CHECK(loadImageFileSize(path, w, h));

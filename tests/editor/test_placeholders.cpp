@@ -22,10 +22,10 @@ TEST(doc_skin_placeholders_are_filled_per_skin_and_persist) {
     CHECK(doc.data.findAttachment(skinA, slot, "head") != nullptr);
     CHECK(doc.data.findAttachment(skinB, slot, "head") == nullptr);
     // A project file keeps the placeholders; a plain export leaves them out.
-    std::string err, path = "osteon_ph_test.osteon";
+    std::string err, path = test::tempPath("osteon_ph_test.osteon");
     CHECK(doc.saveProject(path, err));
     Document back;
-    CHECK(back.openFile(path, err));
+    if (!back.openFile(path, err)) { test::fail(__FILE__, __LINE__, "cannot reopen the saved project: " + err); return; }
     CHECK(back.data.slots[slot].placeholders.size() == 2);
     std::remove(path.c_str());
     JsonWriteOptions o;

@@ -11,9 +11,7 @@
 using namespace osteon;
 namespace fs = std::filesystem;
 
-static std::string repoPath(const std::string& rel) {
-    return normalizePath((fs::path(__FILE__).parent_path().parent_path().parent_path() / rel).string());
-}
+using test::repoPath;
 
 static size_t count(const std::string& s, const std::string& what) {
     size_t n = 0;
@@ -56,7 +54,7 @@ TEST(web_export_writes_a_self_contained_page_with_every_image) {
     CHECK(readTextFile(repoPath("runtimes/web/osteon.js"), runtimeA) && readTextFile(repoPath("runtimes/web/osteon-webgl.js"), runtimeB));
     Document doc;
     std::string err;
-    CHECK(doc.openFile(rig, err));
+    if (!doc.openFile(rig, err)) { test::fail(__FILE__, __LINE__, "cannot open the test rig: " + err); return; }
     doc.keepRecent = false;
     fs::path dir = fs::temp_directory_path() / "osteon_web_export_test";
     fs::create_directories(dir);
