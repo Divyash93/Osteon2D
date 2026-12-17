@@ -1,4 +1,5 @@
-// The Export dialog: data (JSON), image (GIF, PNG, JPEG) and video (AVI, MOV) exports, laid out like Spine's.
+// The Export dialog: data (JSON, web page), image (GIF, PNG, APNG, WEBP, JPEG, sprite sheet) and video (AVI, MOV) exports.
+#include "AnimExport.h"
 #include "App.h"
 #include "Icons.h"
 #include "Util.h"
@@ -94,7 +95,7 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
 
 namespace {
 
-enum ExportKind { kJson, kBinary, kHtml, kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kAvi, kMov, kWebm, kKindCount };
+enum ExportKind { kJson, kBinary, kHtml, kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kAvi, kMov, kWebm, kSheet, kKindCount }; // new kinds go at the end: saved settings store the number
 
 struct Settings {
     int kind = kJson;
@@ -121,25 +122,28 @@ struct Settings {
     char version43[16] = "4.3.26";
     // Web page
     bool webControls = true, webLoop = true, webTransparent = false;
+    // Sprite sheet
+    int sheetColumns = 0, sheetPadding = 2; // 0 columns = as square as possible
 };
 
 const char* kindName(int k) {
-    static const char* n[] = {"JSON", "Binary", "HTML", "GIF", "PNG", "APNG", "WEBP", "AWEBP", "JPEG", "AVI", "MOV", "WEBM"};
+    static const char* n[] = {"JSON", "Binary", "HTML", "GIF", "PNG", "APNG", "WEBP", "AWEBP", "JPEG", "AVI", "MOV", "WEBM", "Sprite sheet"};
     return n[k];
 }
 
 const char* kindExt(int k) {
-    static const char* e[] = {".json", ".skel", ".html", ".gif", ".png", ".png", ".webp", ".webp", ".jpg", ".avi", ".mov", ".webm"};
+    static const char* e[] = {".json", ".skel", ".html", ".gif", ".png", ".png", ".webp", ".webp", ".jpg", ".avi", ".mov", ".webm", ".png"};
     return e[k];
 }
 
 bool isVideo(int k) { return k == kAvi || k == kMov || k == kWebm; }
-bool isImage(int k) { return k == kGif || k == kPng || k == kApng || k == kWebp || k == kAwebp || k == kJpeg; }
+bool isImage(int k) { return k == kGif || k == kPng || k == kApng || k == kWebp || k == kAwebp || k == kJpeg || k == kSheet; }
+// Animated images: one file per animation, like videos.
+bool isAnimFile(int k) { return k == kGif || k == kApng || k == kAwebp; }
 
 // Why a format cannot be chosen (empty = available).
 std::string unavailable(int k) {
     switch (k) {
-    case kApng: return "APNG export is not available.";
     case kWebm: return "WebM needs a VP8/VP9 encoder, which Osteon does not include.";
     default: return {};
     }
@@ -152,7 +156,7 @@ std::string serialize(const Settings& s) {
     o << s.kind << ' ' << s.exportType << ' ' << s.warmup << ' ' << s.renderImages << ' ' << s.smoothing << ' ' << s.msaa << ' ' << s.crop << ' '
       << s.sizeMode << ' ' << s.size << ' ' << s.range << ' ' << s.rangeFrom << ' ' << s.rangeTo << ' ' << s.encoding << ' ' << s.transparent << ' '
       << s.bg[0] << ' ' << s.bg[1] << ' ' << s.bg[2] << ' ' << s.compression << ' ' << s.openAfter << ' ' << s.pretty << ' ' << s.nonessential << ' '
-      << s.cleanUp << ' ' << s.jsonScale << ' ' << s.v43 << ' ' << s.webControls << ' ' << s.webLoop << ' ' << s.webTransparent;
+      << s.cleanUp << ' ' << s.jsonScale << ' ' << s.v43 << ' ' << s.webControls << ' ' << s.webLoop << ' ' << s.webTransparent << ' ' << s.sheetColumns << ' ' << s.sheetPadding;
     return o.str();
 }
 
@@ -166,6 +170,8 @@ bool deserialize(const std::string& text, Settings& s) {
         return false;
     bool webControls, webLoop, webTransparent; // added later: older settings files end before them
     if (in >> webControls >> webLoop >> webTransparent) { t.webControls = webControls; t.webLoop = webLoop; t.webTransparent = webTransparent; }
+    int sheetColumns, sheetPadding;
+    if (in >> sheetColumns >> sheetPadding) { t.sheetColumns = std::max(0, std::min(64, sheetColumns)); t.sheetPadding = std::max(0, std::min(32, sheetPadding)); }
     if (kind < 0 || kind >= kKindCount || !unavailable(kind).empty()) kind = kJson;
     t.kind = kind;
     t.exportType = std::max(0, std::min(2, t.exportType));
@@ -240,7 +246,7 @@ void Editor::exportDialog() {
     section(tr("Data"));
     choice(kJson); choice(kBinary); choice(kHtml);
     section(tr("Image"));
-    for (int k : {kGif, kPng, kApng, kWebp, kAwebp, kJpeg}) choice(k);
+    for (int k : {kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kSheet}) choice(k);
     section(tr("Video"));
     for (int k : {kAvi, kMov, kWebm}) choice(k);
     ImGui::EndChild();
@@ -264,7 +270,7 @@ void Editor::exportDialog() {
     };
     const char* title = kind == kMov ? "Export QuickTime MOV" : kind == kAvi ? "Export AVI" : kind == kBinary ? "Export Binary (.skel)" : kind == kJson ? "Export JSON" : kind == kGif ? "Export GIF"
                       : kind == kPng ? "Export PNG sequence" : kind == kJpeg ? "Export JPEG sequence" : kind == kWebp ? "Export WEBP sequence"
-                      : kind == kAwebp ? "Export animated WEBP" : kind == kHtml ? "Export web page" : "Export";
+                      : kind == kAwebp ? "Export animated WEBP" : kind == kApng ? "Export APNG" : kind == kSheet ? "Export sprite sheet" : kind == kHtml ? "Export web page" : "Export";
     const float rowStart = ImGui::GetCursorPosX(), rowWidth = ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(kTeal, "%s", title);
@@ -349,7 +355,7 @@ void Editor::exportDialog() {
             ImGui::EndCombo();
         }
         // Output: a file for GIF and video, a folder for image sequences.
-        const bool singleFile = video || kind == kGif || kind == kAwebp;
+        const bool singleFile = video || isAnimFile(kind);
         if (singleFile) {
             label(tr("Output file:"));
             if (st.file.empty()) st.file = joinPath(st.folder, base + kindExt(kind));
@@ -432,7 +438,7 @@ void Editor::exportDialog() {
             }
         }
         // Background: transparent where the format keeps alpha.
-        const bool alphaOk = kind == kGif || kind == kPng || kind == kWebp || kind == kAwebp || (kind == kMov && st.encoding == 0);
+        const bool alphaOk = kind == kGif || kind == kPng || kind == kApng || kind == kWebp || kind == kAwebp || kind == kSheet || (kind == kMov && st.encoding == 0);
         label(tr("Background:"));
         if (!alphaOk) st.transparent = false;
         ImGui::BeginDisabled(!alphaOk);
@@ -440,6 +446,16 @@ void Editor::exportDialog() {
         ImGui::EndDisabled();
         if (!alphaOk && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("This encoding has no alpha channel: the background colour is used"));
         if (!st.transparent) { ImGui::SameLine(); ImGui::ColorEdit3("##expbg", st.bg, ImGuiColorEditFlags_NoInputs); }
+        if (kind == kSheet) {
+            label(tr("Columns:"));
+            sliderInt("##expsheetcols", &st.sheetColumns, 0, 64, st.sheetColumns == 0 ? tr("Auto") : "%d");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Auto makes the sheet about as wide as it is tall"));
+            label(tr("Padding:"));
+            sliderInt("##expsheetpad", &st.sheetPadding, 0, 32, "%d px");
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextDisabled("%s", tr("One PNG and one JSON per animation. The JSON names every frame, its place on the sheet and its duration, in the format PixiJS, Phaser and most engines read."));
+            ImGui::PopTextWrapPos();
+        }
         if (video || kind == kJpeg) {
             label(tr("Compression:"));
             ImGui::BeginDisabled(!lossy);
@@ -477,7 +493,7 @@ void Editor::exportDialog() {
     if (!doExport) return;
 
     // ---- run ----
-    std::string outDir = isVideo(kind) || kind == kGif || kind == kAwebp || kind == kHtml ? parentDir(st.file) : st.folder;
+    std::string outDir = isVideo(kind) || isAnimFile(kind) || kind == kHtml ? parentDir(st.file) : st.folder;
     if (outDir.empty() || !makeDirs(outDir)) { setStatus("Choose a valid output location"); return; }
     if (kind == kHtml) {
         WebPageOptions o;
@@ -518,6 +534,7 @@ void Editor::exportDialog() {
     else anims = {std::max(0, doc.animation)};
     if (currentPose && doc.mode == Mode::Setup) anims = {-1};
     int written = 0;
+    std::string problem; // why the last file failed, or a size warning
     for (int ai : anims) {
         ExportRender r;
         r.anim = ai;
@@ -541,7 +558,7 @@ void Editor::exportDialog() {
         renderFrames(r, frames, w, h);
         std::string name = ai >= 0 ? doc.data.animations[ai].name : "setup";
         auto fileFor = [&](const std::string& suffix) {
-            if (st.exportType == 2 && (isVideo(kind) || kind == kGif || kind == kAwebp)) return joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + kindExt(kind));
+            if (st.exportType == 2 && (isVideo(kind) || isAnimFile(kind))) return joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + kindExt(kind));
             return st.file.empty() ? joinPath(outDir, name + suffix) : st.file;
         };
         const int fps = std::max(1, (int)std::lround(r.fps));
@@ -558,6 +575,24 @@ void Editor::exportDialog() {
                 bool ok = jpeg ? saveJpegFile(p, w, h, frames[f].data(), quality) : webp ? saveWebpFile(p, w, h, frames[f].data(), 100) : savePngFile(p, w, h, frames[f].data());
                 if (ok) written++;
             }
+        } else if (kind == kApng) {
+            std::vector<std::vector<uint8_t>> pngs(frames.size());
+            bool ok = true;
+            for (size_t f = 0; ok && f < frames.size(); f++) ok = encodeImageBytes(ImageFormat::Png, w, h, frames[f].data(), 0, pngs[f]);
+            uint16_t num = 1, den = 30;
+            apngDelay(r.fps, num, den);
+            std::vector<uint8_t> apng;
+            std::string err = "a frame could not be encoded";
+            if (ok && buildApng(pngs, num, den, apng, err) && writeTextFile(fileFor(".png"), std::string(apng.begin(), apng.end()))) written++;
+            else problem = err;
+        } else if (kind == kSheet) {
+            SpriteSheet sheet = buildSpriteSheet(frames, w, h, st.sheetColumns, st.sheetPadding, name, name + ".png", r.fps);
+            if (!sheet.rgba.empty() && savePngFile(joinPath(st.folder, name + ".png"), sheet.w, sheet.h, sheet.rgba.data()) &&
+                writeTextFile(joinPath(st.folder, name + ".json"), sheet.json)) {
+                written += 2;
+                if (sheet.w > 4096 || sheet.h > 4096)
+                    problem = name + ".png is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px; some engines and phones load at most 4096 px: lower the size or the frame range";
+            }
         } else if (kind == kGif) {
             if (saveGifFile(fileFor(".gif"), w, h, frames, std::max(2, (int)std::lround(100.0f / r.fps)))) written++;
         } else if (kind == kAvi) {
@@ -572,7 +607,8 @@ void Editor::exportDialog() {
             if (writeMov(fileFor(".mov"), w, h, fps, frames, enc, jpeg ? "jpeg" : "png ", !jpeg && st.transparent)) written++;
         }
     }
-    setStatus(written ? "Exported " + std::to_string(written) + " file(s) to " + outDir : "Export failed");
+    setStatus(written ? "Exported " + std::to_string(written) + " file(s) to " + outDir + (problem.empty() ? "" : ". Note: " + problem)
+                      : "Export failed" + (problem.empty() ? std::string() : ": " + problem));
     if (written && st.openAfter) openInExplorer(outDir);
 }
 
