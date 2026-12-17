@@ -16,7 +16,7 @@ Osteon2D एक नेटिव डेस्कटॉप एडिटर है 
 
 ## डाउनलोड
 
-नवीनतम इंस्टॉलर **[Releases पेज](https://github.com/Divyash93/Osteon2D/releases/latest)** से लें: `OsteonSetup.exe` (इंस्टॉलर, एडमिन अधिकार नहीं चाहिए) या `Osteon-0.1.0-win64.zip` (पोर्टेबल)। ज़रूरत: Windows 10/11 (x64) और Direct3D 11 GPU। यह अभी शुरुआती (early alpha) संस्करण 0.1.0 है।
+नवीनतम इंस्टॉलर **[Releases पेज](https://github.com/Divyash93/Osteon2D/releases/latest)** से लें: `OsteonSetup.exe` (इंस्टॉलर, एडमिन अधिकार नहीं चाहिए) या `Osteon-0.2.0-win64.zip` (पोर्टेबल)। ज़रूरत: Windows 10/11 (x64) और Direct3D 11 GPU। यह अभी शुरुआती (early alpha) संस्करण 0.2.0 है।
 
 ## मुख्य सुविधाएँ
 

@@ -16,7 +16,7 @@ Osteon2D は、アートワークの上にボーン階層を作り、画像や�
 
 ## ダウンロード
 
-最新のインストーラーは **[Releases ページ](https://github.com/Divyash93/Osteon2D/releases/latest)** から入手できます。`OsteonSetup.exe`（管理者権限不要）または `Osteon-0.1.0-win64.zip`（ポータブル版）。動作環境：Windows 10/11（x64）と Direct3D 11 対応 GPU。現在は初期アルファ版（0.1.0）です。
+最新のインストーラーは **[Releases ページ](https://github.com/Divyash93/Osteon2D/releases/latest)** から入手できます。`OsteonSetup.exe`（管理者権限不要）または `Osteon-0.2.0-win64.zip`（ポータブル版）。動作環境：Windows 10/11（x64）と Direct3D 11 対応 GPU。現在は初期アルファ版（0.2.0）です。
 
 ## 主な機能
 

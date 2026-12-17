@@ -16,7 +16,7 @@ Osteon2D 是一款原生桌面编辑器：在美术素材上创建骨骼层级�
 
 ## 下载
 
-请在 **[Releases 页面](https://github.com/Divyash93/Osteon2D/releases/latest)** 获取最新版：`OsteonSetup.exe`（安装程序，无需管理员权限）或 `Osteon-0.1.0-win64.zip`（便携版）。系统要求：Windows 10/11（x64）和支持 Direct3D 11 的显卡。目前为早期 alpha 版本（0.1.0）。
+请在 **[Releases 页面](https://github.com/Divyash93/Osteon2D/releases/latest)** 获取最新版：`OsteonSetup.exe`（安装程序，无需管理员权限）或 `Osteon-0.2.0-win64.zip`（便携版）。系统要求：Windows 10/11（x64）和支持 Direct3D 11 的显卡。目前为早期 alpha 版本（0.2.0）。
 
 ## 功能
 

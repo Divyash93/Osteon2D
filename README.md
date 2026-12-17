@@ -68,11 +68,11 @@ Get the latest installer from the **[Releases page](https://github.com/Divyash93
 | File | What it is |
 |---|---|
 | `OsteonSetup.exe` | Installer. Installs for the current user (no admin rights), adds Start Menu and Desktop shortcuts, a `.ost` file association and an uninstall entry. |
-| `Osteon-0.1.0-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
+| `Osteon-0.2.0-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
 
 **Requirements:** Windows 10 or 11 (x64) and a Direct3D 11 GPU. Without a suitable GPU it falls back to the WARP software renderer.
 
-Osteon2D is early software (**version 0.1.0**). It is already usable for real rigs, but expect rough edges and please report anything you find. [`PROGRESS.md`](PROGRESS.md) lists honestly what is done, what is checked and what is still missing.
+Osteon2D is early software (**version 0.2.0**). It is already usable for real rigs, but expect rough edges and please report anything you find. [`PROGRESS.md`](PROGRESS.md) lists honestly what is done, what is checked and what is still missing.
 
 ## Features
 

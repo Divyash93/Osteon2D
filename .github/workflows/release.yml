@@ -47,6 +47,8 @@ jobs:
         run: |
           $signed = if ($env:OSTEON_SIGN_PFX) { 'The programs are signed.' } else { 'The programs are not signed yet, so Windows SmartScreen may warn when you run them: choose More info > Run anyway.' }
           $notes = "Checksums (SHA-256) of the files are in SHA256SUMS.txt.`n`n$signed"
+          $file = "docs/release-notes/${{ github.ref_name }}.md"   # written for each release, e.g. docs/release-notes/v0.2.0.md
+          if (Test-Path $file) { $notes = (Get-Content $file -Raw) + "`n---`n" + $notes }
           gh release create '${{ github.ref_name }}' --draft --title "Osteon ${{ github.ref_name }}" --notes $notes (Get-ChildItem dist/*.zip).FullName dist/OsteonSetup.exe dist/SHA256SUMS.txt
       - name: Keep the files
         uses: actions/upload-artifact@v4

@@ -37,7 +37,9 @@ Set-ItemProperty -Path "$classes\Osteon.Project\shell\open\command" -Name '(defa
 $un = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Osteon'
 New-Item -Force -Path $un | Out-Null
 Set-ItemProperty -Path $un -Name 'DisplayName' -Value 'Osteon'
-Set-ItemProperty -Path $un -Name 'DisplayVersion' -Value '0.1.0'
+$version = (Get-Item $exe).VersionInfo.ProductVersion   # from Osteon.exe itself, so it always matches
+if (-not $version) { $version = '0.0.0' }
+Set-ItemProperty -Path $un -Name 'DisplayVersion' -Value $version
 Set-ItemProperty -Path $un -Name 'Publisher' -Value 'Osteon'
 Set-ItemProperty -Path $un -Name 'DisplayIcon' -Value $exe
 Set-ItemProperty -Path $un -Name 'InstallLocation' -Value $dest

@@ -16,7 +16,7 @@ O Osteon2D é um editor de desktop nativo em que você cria uma hierarquia de os
 
 ## Download
 
-Baixe o instalador mais recente na **[página de Releases](https://github.com/Divyash93/Osteon2D/releases/latest)**: `OsteonSetup.exe` (instalador, sem direitos de administrador) ou `Osteon-0.1.0-win64.zip` (portátil). Requisitos: Windows 10/11 (x64) e uma GPU com Direct3D 11. É um software em alfa inicial (versão 0.1.0).
+Baixe o instalador mais recente na **[página de Releases](https://github.com/Divyash93/Osteon2D/releases/latest)**: `OsteonSetup.exe` (instalador, sem direitos de administrador) ou `Osteon-0.2.0-win64.zip` (portátil). Requisitos: Windows 10/11 (x64) e uma GPU com Direct3D 11. É um software em alfa inicial (versão 0.2.0).
 
 ## Recursos
 

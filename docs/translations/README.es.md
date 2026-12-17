@@ -16,7 +16,7 @@ Osteon2D es un editor de escritorio nativo en el que dibujas una jerarquía de h
 
 ## Descarga
 
-Consigue el instalador más reciente en la **[página de Releases](https://github.com/Divyash93/Osteon2D/releases/latest)**: `OsteonSetup.exe` (instalador, sin derechos de administrador) o `Osteon-0.1.0-win64.zip` (portable). Requisitos: Windows 10/11 (x64) y una GPU Direct3D 11. Es software en fase alfa temprana (versión 0.1.0).
+Consigue el instalador más reciente en la **[página de Releases](https://github.com/Divyash93/Osteon2D/releases/latest)**: `OsteonSetup.exe` (instalador, sin derechos de administrador) o `Osteon-0.2.0-win64.zip` (portable). Requisitos: Windows 10/11 (x64) y una GPU Direct3D 11. Es software en fase alfa temprana (versión 0.2.0).
 
 ## Características
 
