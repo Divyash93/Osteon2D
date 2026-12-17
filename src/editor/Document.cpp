@@ -6,6 +6,8 @@
 #include "Util.h"
 #include "json.hpp"
 #include <chrono>
+#include <cmath>
+#include <map>
 #include <cstring>
 #include <set>
 #include <filesystem>
@@ -1542,6 +1544,301 @@ bool Document::exportWebPage(const std::string& path, const WebPageOptions& opti
     if (!o.skin.empty() && data.findSkin(o.skin) < 0) o.skin.clear();
     const std::string page = buildWebPage(modulesToScript(runtimeModules), writeSkeletonJson(data, opt), atlas.atlasText, pages, o);
     if (!writeTextFile(path, page)) { error = "Cannot write " + path; return false; }
+    return true;
+}
+
+// ---- Lottie ----
+
+namespace {
+
+// The affine map taking three image points q to three composition points c (false if the image triangle is flat).
+bool affineFrom(const float q[6], const float c[6], float m[6]) {
+    const double ax = q[2] - q[0], ay = q[3] - q[1], bx = q[4] - q[0], by = q[5] - q[1];
+    const double det = ax * by - bx * ay;
+    if (std::fabs(det) < 1e-9) return false;
+    const double cax = c[2] - c[0], cay = c[3] - c[1], cbx = c[4] - c[0], cby = c[5] - c[1];
+    // A = [ca cb] * inverse([qa qb])
+    m[0] = (float)((cax * by - cbx * ay) / det);
+    m[1] = (float)((cay * by - cby * ay) / det);
+    m[2] = (float)((cbx * ax - cax * bx) / det);
+    m[3] = (float)((cby * ax - cay * bx) / det);
+    m[4] = (float)(c[0] - (m[0] * q[0] + m[2] * q[1]));
+    m[5] = (float)(c[1] - (m[1] * q[0] + m[3] * q[1]));
+    return true;
+}
+
+// A triangle grown outward by d on every edge, so the triangles of a mesh overlap a little instead of leaving hairline gaps.
+std::vector<float> grownTriangle(const float q[6], float d) {
+    const float la = std::hypot(q[4] - q[2], q[5] - q[3]), lb = std::hypot(q[4] - q[0], q[5] - q[1]), lc = std::hypot(q[2] - q[0], q[3] - q[1]);
+    const float per = la + lb + lc, area = std::fabs((q[2] - q[0]) * (q[5] - q[1]) - (q[4] - q[0]) * (q[3] - q[1])) / 2;
+    if (per <= 0 || area <= 0) return {q[0], q[1], q[2], q[3], q[4], q[5]};
+    const float ix = (la * q[0] + lb * q[2] + lc * q[4]) / per, iy = (la * q[1] + lb * q[3] + lc * q[5]) / per; // the incentre
+    const float k = (2 * area / per + d) / (2 * area / per);
+    std::vector<float> out(6);
+    for (int i = 0; i < 3; i++) { out[i * 2] = ix + (q[i * 2] - ix) * k; out[i * 2 + 1] = iy + (q[i * 2 + 1] - iy) * k; }
+    return out;
+}
+
+// One image drawn in one frame, before meshes are turned into pieces.
+struct LottieDrawn {
+    int slot, image, blend;
+    float alpha;
+    uint32_t tint; // 0xRRGGBB, white = none
+    std::string key;
+    bool mesh;
+    std::vector<float> comp, uvPx; // vertices in composition and image pixels
+    std::vector<int> triangles;
+    int hull;
+};
+
+} // namespace
+
+bool Document::exportLottie(const std::string& path, const LottieOptions& o, std::string& error, std::vector<std::string>* warnings) const {
+    Skeleton s(data);
+    s.skin = skin;
+    s.updateCacheOrder();
+    const Animation* anim = o.anim >= 0 && o.anim < (int)data.animations.size() ? &data.animations[o.anim] : nullptr;
+    const float fps = data.fps > 0 ? data.fps : 30;
+    const int total = o.currentPose || !anim ? 1 : std::max(1, (int)std::floor(anim->duration() * fps + 0.5f) + 1);
+    const int from = o.currentPose ? 0 : std::max(0, std::min(o.frameFrom, total - 1));
+    const int to = o.currentPose ? 0 : (o.frameTo < 0 ? total - 1 : std::max(from, std::min(o.frameTo, total - 1)));
+    auto timeOf = [&](int i) { return o.currentPose ? o.poseTime : i / fps; };
+    auto pose = [&](float time) {
+        s.setToSetupPose();
+        if (anim) applyAnimation(*anim, s, time, time, false, nullptr, 1, MixBlend::Setup);
+        s.time = time;
+        s.updateWorldTransform(anim ? Physics::Update : Physics::None);
+    };
+    // The same box and scale as the image exports, so a Lottie frame lines up with the PNG of that frame.
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    for (int i = from; i <= to; i++) {
+        pose(timeOf(i));
+        float a0, b0, a1, b1;
+        if (s.bounds(a0, b0, a1, b1)) { x0 = std::min(x0, a0); y0 = std::min(y0, b0); x1 = std::max(x1, a1); y1 = std::max(y1, b1); }
+    }
+    if (x0 > x1) { error = "Nothing to export: no images are drawn"; return false; }
+    if (!o.tightCrop && data.width > 0 && data.height > 0) {
+        x0 = std::min(x0, data.x); y0 = std::min(y0, data.y);
+        x1 = std::max(x1, data.x + data.width); y1 = std::max(y1, data.y + data.height);
+    }
+    float scale = o.scale;
+    const float bw = std::max(1e-3f, x1 - x0), bh = std::max(1e-3f, y1 - y0);
+    if (o.sizeMode == 1) scale = std::max(1, o.sizePx - o.pad * 2) / bw;
+    else if (o.sizeMode == 2) scale = std::max(1, o.sizePx - o.pad * 2) / bh;
+    const int w = std::max(1, (int)std::ceil(bw * scale) + o.pad * 2), h = std::max(1, (int)std::ceil(bh * scale) + o.pad * 2);
+    auto toComp = [&](float x, float y, float* out) { out[0] = (x - x0) * scale + o.pad; out[1] = (y1 - y) * scale + o.pad; };
+
+    s.physics.assign(s.physics.size(), PhysicsConstraint());
+    for (int i = o.warmup; i >= 1; i--) pose(timeOf(from) - i / fps);
+
+    std::vector<LottieImage> images;
+    std::vector<std::vector<uint8_t>> imagePixels; // RGBA of each image, for tinted copies
+    std::map<std::string, int> imageIndex; // by file
+    std::set<std::string> said;
+    auto warn = [&](const std::string& text) { if (warnings && said.insert(text).second) warnings->push_back(text); };
+    auto imageFor = [&](const std::string& file, const std::string& name) {
+        auto it = imageIndex.find(file);
+        if (it != imageIndex.end()) return it->second;
+        LottieImage im;
+        std::vector<uint8_t> px;
+        int index = -1;
+        if (!file.empty() && loadImageFile(file, im.w, im.h, px) && encodeImageBytes(ImageFormat::Png, im.w, im.h, px.data(), 100, im.png)) {
+            im.name = name;
+            index = (int)images.size();
+            images.push_back(std::move(im));
+            imagePixels.push_back(std::move(px));
+        } else {
+            warn("image not found: " + name);
+        }
+        imageIndex[file] = index;
+        return index;
+    };
+
+    std::vector<std::vector<LottieDrawn>> drawn;
+    std::vector<std::vector<int>> orders;
+    std::vector<float> world;
+    for (int i = from; i <= to; i++) {
+        pose(timeOf(i));
+        orders.push_back(s.drawOrder);
+        drawn.emplace_back();
+        for (int si : s.drawOrder) {
+            const Slot& slot = s.slots[si];
+            if (!s.bones[slot.bone].active) continue;
+            const Attachment* att = s.attachmentFor(slot);
+            if (!att) continue;
+            if (att->type == AttachmentType::Clipping) { warn("clipping is not kept: Lottie has no clipping of this kind"); continue; }
+            if (att->type != AttachmentType::Region && att->type != AttachmentType::Mesh && att->type != AttachmentType::LinkedMesh) continue;
+            const Attachment* geom = att;
+            if (att->type == AttachmentType::LinkedMesh) {
+                int ps = att->parentSkin.empty() ? 0 : data.findSkin(att->parentSkin);
+                geom = data.findAttachment(ps, si, att->parentMesh);
+                if (!geom) continue;
+            }
+            std::string name = att->imagePath();
+            if (att->seqCount > 0) {
+                char buf[32];
+                std::snprintf(buf, sizeof buf, "%0*d", std::max(1, att->seqDigits), att->seqStart + std::max(0, slot.sequenceIndex >= 0 ? slot.sequenceIndex : att->seqSetup));
+                name += buf;
+            }
+            const int image = imageFor(imagePathFor(*att, slot.sequenceIndex), name);
+            if (image < 0 || !s.worldVertices(slot, *att, world)) continue;
+            const SlotData& sd = data.slots[si];
+            const Color light = s.color * slot.color * att->color;
+            if (slot.hasDark) warn("dark colours (two colour tint) are not kept: Lottie cannot tint images");
+            auto channel = [](float v) { return (uint32_t)std::lround(std::clamp(v, 0.0f, 1.0f) * 255); };
+            if (sd.blend == BlendMode::Additive) warn("additive slots use Screen: Lottie players do not draw additive blending");
+            LottieDrawn d;
+            d.slot = si;
+            d.image = image;
+            d.blend = (int)sd.blend;
+            d.alpha = light.a;
+            d.tint = channel(light.r) << 16 | channel(light.g) << 8 | channel(light.b);
+            d.key = sd.name + "/" + name;
+            d.mesh = att->type != AttachmentType::Region;
+            const float iw = (float)images[image].w, ih = (float)images[image].h;
+            const size_t count = d.mesh ? std::min(world.size(), geom->uvs.size()) / 2 : 4;
+            if (world.size() < count * 2) continue;
+            d.comp.resize(count * 2);
+            d.uvPx.resize(count * 2);
+            static const float regionUv[8] = {0, 1, 0, 0, 1, 0, 1, 1}; // BL, TL, TR, BR, as the editor draws regions
+            for (size_t v = 0; v < count; v++) {
+                toComp(world[v * 2], world[v * 2 + 1], &d.comp[v * 2]);
+                const float u = d.mesh ? geom->uvs[v * 2] : regionUv[v * 2], vv = d.mesh ? geom->uvs[v * 2 + 1] : regionUv[v * 2 + 1];
+                d.uvPx[v * 2] = u * iw;
+                d.uvPx[v * 2 + 1] = vv * ih;
+            }
+            if (d.mesh) { d.triangles = geom->triangles; d.hull = geom->hullLength; }
+            drawn.back().push_back(std::move(d));
+        }
+    }
+
+    // A mesh that never bends (every vertex follows one affine map in every frame) stays one layer cut to its outline;
+    // one that bends becomes a layer per triangle.
+    auto bestTriangle = [](const LottieDrawn& d) {
+        int best = -1;
+        float bestArea = 0;
+        for (size_t t = 0; t + 2 < d.triangles.size(); t += 3) {
+            const float* a = &d.uvPx[d.triangles[t] * 2];
+            const float* b = &d.uvPx[d.triangles[t + 1] * 2];
+            const float* c = &d.uvPx[d.triangles[t + 2] * 2];
+            float area = std::fabs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]));
+            if (area > bestArea) { bestArea = area; best = (int)t; }
+        }
+        return best;
+    };
+    auto triangleOf = [](const LottieDrawn& d, size_t t, float q[6], float c[6]) {
+        for (int k = 0; k < 3; k++) {
+            const int v = d.triangles[t + k];
+            q[k * 2] = d.uvPx[v * 2]; q[k * 2 + 1] = d.uvPx[v * 2 + 1];
+            c[k * 2] = d.comp[v * 2]; c[k * 2 + 1] = d.comp[v * 2 + 1];
+        }
+    };
+    std::map<std::string, bool> rigid;
+    for (const auto& frame : drawn)
+        for (const LottieDrawn& d : frame) {
+            if (!d.mesh) continue;
+            bool& ok = rigid.emplace(d.key, true).first->second;
+            if (!ok) continue;
+            const int t = bestTriangle(d);
+            float q[6], c[6], m[6];
+            if (t < 0) { ok = false; continue; }
+            triangleOf(d, t, q, c);
+            if (!affineFrom(q, c, m)) { ok = false; continue; }
+            for (size_t v = 0; v * 2 + 1 < d.comp.size() && ok; v++) {
+                const float x = m[0] * d.uvPx[v * 2] + m[2] * d.uvPx[v * 2 + 1] + m[4], y = m[1] * d.uvPx[v * 2] + m[3] * d.uvPx[v * 2 + 1] + m[5];
+                ok = std::fabs(x - d.comp[v * 2]) < 0.05f && std::fabs(y - d.comp[v * 2 + 1]) < 0.05f;
+            }
+        }
+
+    // Lottie cannot tint images, so a tint is baked into a copy of the image. That works for tints that stay put
+    // (a darker back arm); an image with more than a few different tints keeps its own colours.
+    std::map<std::pair<int, uint32_t>, int> tinted; // (image, tint) -> tinted copy
+    {
+        std::map<int, std::set<uint32_t>> tintsOf;
+        for (const auto& frame : drawn)
+            for (const LottieDrawn& d : frame)
+                if (d.tint != 0xFFFFFF) tintsOf[d.image].insert(d.tint);
+        int changing = 0;
+        for (const auto& [image, tints] : tintsOf) {
+            if (tints.size() > 4) { changing++; continue; }
+            for (uint32_t t : tints) {
+                LottieImage im;
+                im.w = images[image].w;
+                im.h = images[image].h;
+                char hex[8];
+                std::snprintf(hex, sizeof hex, "%06X", t);
+                im.name = images[image].name + " #" + hex;
+                std::vector<uint8_t> px = imagePixels[image];
+                const float mul[3] = {(t >> 16 & 255) / 255.0f, (t >> 8 & 255) / 255.0f, (t & 255) / 255.0f};
+                for (size_t p = 0; p + 3 < px.size(); p += 4)
+                    for (int c = 0; c < 3; c++) px[p + c] = (uint8_t)std::lround(px[p + c] * mul[c]);
+                if (!encodeImageBytes(ImageFormat::Png, im.w, im.h, px.data(), 100, im.png)) continue;
+                tinted[{image, t}] = (int)images.size();
+                images.push_back(std::move(im));
+            }
+        }
+        if (changing && warnings)
+            warnings->push_back("colour tints that keep changing are not kept on " + std::to_string(changing) + " image(s): Lottie cannot tint images, only fade them");
+    }
+
+    std::vector<LottieFrame> frames(drawn.size());
+    int bentMeshes = 0;
+    std::set<std::string> bentKeys;
+    for (size_t f = 0; f < drawn.size(); f++) {
+        frames[f].drawOrder = orders[f];
+        for (const LottieDrawn& d : drawn[f]) {
+            LottiePiece p;
+            p.slot = d.slot;
+            p.image = d.image;
+            p.blend = d.blend;
+            p.alpha = d.alpha;
+            std::string tintKey;
+            if (auto t = tinted.find({d.image, d.tint}); t != tinted.end()) {
+                char hex[8];
+                std::snprintf(hex, sizeof hex, "%06X", d.tint);
+                p.image = t->second;
+                tintKey = std::string(" #") + hex;
+            }
+            if (!d.mesh || rigid[d.key]) {
+                float q[6], c[6];
+                if (d.mesh) {
+                    const int t = bestTriangle(d);
+                    triangleOf(d, t, q, c);
+                    if (d.hull >= 3) p.mask.assign(d.uvPx.begin(), d.uvPx.begin() + std::min((size_t)d.hull * 2, d.uvPx.size()));
+                } else {
+                    for (int k = 0; k < 6; k++) { q[k] = d.uvPx[k]; c[k] = d.comp[k]; }
+                }
+                if (!affineFrom(q, c, p.m)) continue;
+                p.key = d.key + tintKey;
+                frames[f].pieces.push_back(std::move(p));
+                continue;
+            }
+            if (bentKeys.insert(d.key).second) bentMeshes++;
+            for (size_t t = 0; t + 2 < d.triangles.size(); t += 3) {
+                LottiePiece tp = p;
+                float q[6], c[6];
+                triangleOf(d, t, q, c);
+                if (!affineFrom(q, c, tp.m)) continue;
+                tp.key = d.key + tintKey + "#" + std::to_string(t / 3);
+                tp.mask = grownTriangle(q, 0.75f);
+                frames[f].pieces.push_back(std::move(tp));
+            }
+        }
+    }
+    if (images.empty()) { error = "No images found for this skeleton; set the images folder first"; return false; }
+    // Keep only the images a layer shows (an image drawn only tinted needs just its tinted copy).
+    std::vector<int> remap(images.size(), -1);
+    std::vector<LottieImage> used;
+    for (auto& frame : frames)
+        for (LottiePiece& p : frame.pieces) {
+            if (remap[p.image] < 0) { remap[p.image] = (int)used.size(); used.push_back(images[p.image]); }
+            p.image = remap[p.image];
+        }
+    images = std::move(used);
+    if (bentMeshes && warnings)
+        warnings->push_back(std::to_string(bentMeshes) + " bending mesh(es) are drawn as one layer per triangle; faint seams can show where triangles meet");
+    std::string name = anim ? anim->name : "setup";
+    if (!writeTextFile(path, buildLottie(frames, images, w, h, fps, name))) { error = "Cannot write " + path; return false; }
     return true;
 }
 

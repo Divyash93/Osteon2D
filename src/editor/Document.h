@@ -2,6 +2,7 @@
 #pragma once
 #include "Animation.h"
 #include "SkeletonJson.h"
+#include "LottieExport.h"
 #include "WebExport.h"
 #include <deque>
 #include <optional>
@@ -241,6 +242,8 @@ struct Document {
     /** Writes the binary .skel (4.2 layout). `warnings` receives what the format cannot carry. */
     /** One self-contained .html page that plays the skeleton: the images it uses are packed into an atlas and embedded.
      *  runtimeModules: the text of runtimes/web/osteon.js and osteon-webgl.js. warnings: images that are missing or too big. */
+    /** File > Export > Lottie: the animation as a Lottie (Bodymovin) JSON with the images inside. */
+    bool exportLottie(const std::string& path, const LottieOptions& options, std::string& error, std::vector<std::string>* warnings = nullptr) const;
     bool exportWebPage(const std::string& path, const WebPageOptions& options, const std::vector<std::string>& runtimeModules,
                        std::string& error, std::vector<std::string>* warnings = nullptr) const;
     bool exportBinary(const std::string& path, bool nonessential, std::string& error, float scale = 1, bool cleanUp = false,

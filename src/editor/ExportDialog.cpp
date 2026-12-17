@@ -95,7 +95,7 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
 
 namespace {
 
-enum ExportKind { kJson, kBinary, kHtml, kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kAvi, kMov, kWebm, kSheet, kKindCount }; // new kinds go at the end: saved settings store the number
+enum ExportKind { kJson, kBinary, kHtml, kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kAvi, kMov, kWebm, kSheet, kLottie, kKindCount }; // new kinds go at the end: saved settings store the number
 
 struct Settings {
     int kind = kJson;
@@ -127,19 +127,19 @@ struct Settings {
 };
 
 const char* kindName(int k) {
-    static const char* n[] = {"JSON", "Binary", "HTML", "GIF", "PNG", "APNG", "WEBP", "AWEBP", "JPEG", "AVI", "MOV", "WEBM", "Sprite sheet"};
+    static const char* n[] = {"JSON", "Binary", "HTML", "GIF", "PNG", "APNG", "WEBP", "AWEBP", "JPEG", "AVI", "MOV", "WEBM", "Sprite sheet", "Lottie"};
     return n[k];
 }
 
 const char* kindExt(int k) {
-    static const char* e[] = {".json", ".skel", ".html", ".gif", ".png", ".png", ".webp", ".webp", ".jpg", ".avi", ".mov", ".webm", ".png"};
+    static const char* e[] = {".json", ".skel", ".html", ".gif", ".png", ".png", ".webp", ".webp", ".jpg", ".avi", ".mov", ".webm", ".png", ".json"};
     return e[k];
 }
 
 bool isVideo(int k) { return k == kAvi || k == kMov || k == kWebm; }
 bool isImage(int k) { return k == kGif || k == kPng || k == kApng || k == kWebp || k == kAwebp || k == kJpeg || k == kSheet; }
 // Animated images: one file per animation, like videos.
-bool isAnimFile(int k) { return k == kGif || k == kApng || k == kAwebp; }
+bool isAnimFile(int k) { return k == kGif || k == kApng || k == kAwebp || k == kLottie; }
 
 // Why a format cannot be chosen (empty = available).
 std::string unavailable(int k) {
@@ -204,8 +204,8 @@ std::string resourceText(int id) {
 } // namespace
 
 void Editor::exportDialog() {
-    ImGui::SetNextWindowSize(ImVec2(800 * uiScale, 600 * uiScale), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(760 * uiScale, 560 * uiScale), ImVec2(1e9f, 1e9f)); // an old saved layout cannot leave it too small
+    ImGui::SetNextWindowSize(ImVec2(800 * uiScale, 650 * uiScale), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(760 * uiScale, 620 * uiScale), ImVec2(1e9f, 1e9f)); // tall enough for every format; an old saved layout cannot leave it too small
     if (!ImGui::Begin(trWindow("Export"), &showExport, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
     // A plain header instead of the title bar: the name on the left, a close button on the right.
     ImGui::AlignTextToFramePadding();
@@ -246,7 +246,7 @@ void Editor::exportDialog() {
     section(tr("Data"));
     choice(kJson); choice(kBinary); choice(kHtml);
     section(tr("Image"));
-    for (int k : {kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kSheet}) choice(k);
+    for (int k : {kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kSheet, kLottie}) choice(k);
     section(tr("Video"));
     for (int k : {kAvi, kMov, kWebm}) choice(k);
     ImGui::EndChild();
@@ -270,7 +270,7 @@ void Editor::exportDialog() {
     };
     const char* title = kind == kMov ? "Export QuickTime MOV" : kind == kAvi ? "Export AVI" : kind == kBinary ? "Export Binary (.skel)" : kind == kJson ? "Export JSON" : kind == kGif ? "Export GIF"
                       : kind == kPng ? "Export PNG sequence" : kind == kJpeg ? "Export JPEG sequence" : kind == kWebp ? "Export WEBP sequence"
-                      : kind == kAwebp ? "Export animated WEBP" : kind == kApng ? "Export APNG" : kind == kSheet ? "Export sprite sheet" : kind == kHtml ? "Export web page" : "Export";
+                      : kind == kAwebp ? "Export animated WEBP" : kind == kApng ? "Export APNG" : kind == kSheet ? "Export sprite sheet" : kind == kLottie ? "Export Lottie" : kind == kHtml ? "Export web page" : "Export";
     const float rowStart = ImGui::GetCursorPosX(), rowWidth = ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(kTeal, "%s", title);
@@ -378,6 +378,7 @@ void Editor::exportDialog() {
         }
         label(tr("Warm up:"));
         sliderInt("##expwarm", &st.warmup, 0, 60, "%d");
+        if (kind != kLottie) { // Lottie keeps the images themselves: nothing is rendered
         label(tr("Render:"));
         ImGui::Checkbox(tr("Images"), &st.renderImages);
         for (const char* off : {"Bones", "Others", "Selection", "Titles"}) {
@@ -398,6 +399,7 @@ void Editor::exportDialog() {
         if (ImGui::BeginCombo("##expaa", tr(aa[st.msaa]))) {
             for (int i = 0; i < 3; i++) if (ImGui::Selectable(tr(aa[i]), st.msaa == i)) st.msaa = i;
             ImGui::EndCombo();
+        }
         }
         label(tr("Viewport:"));
         ImGui::Checkbox(tr("Crop"), &st.crop);
@@ -437,6 +439,7 @@ void Editor::exportDialog() {
                 ImGui::EndCombo();
             }
         }
+        if (kind != kLottie) {
         // Background: transparent where the format keeps alpha.
         const bool alphaOk = kind == kGif || kind == kPng || kind == kApng || kind == kWebp || kind == kAwebp || kind == kSheet || (kind == kMov && st.encoding == 0);
         label(tr("Background:"));
@@ -446,6 +449,12 @@ void Editor::exportDialog() {
         ImGui::EndDisabled();
         if (!alphaOk && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("This encoding has no alpha channel: the background colour is used"));
         if (!st.transparent) { ImGui::SameLine(); ImGui::ColorEdit3("##expbg", st.bg, ImGuiColorEditFlags_NoInputs); }
+        }
+        if (kind == kLottie) {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextDisabled("%s", tr("A Lottie JSON with the images inside, for websites and apps (lottie-web, LottieFiles, Android, iOS). Each image keeps its own layer and moves frame by frame. Tints that stay the same are kept; tints that keep changing and clipping are not. Bending meshes become a layer per triangle."));
+            ImGui::PopTextWrapPos();
+        }
         if (kind == kSheet) {
             label(tr("Columns:"));
             sliderInt("##expsheetcols", &st.sheetColumns, 0, 64, st.sheetColumns == 0 ? tr("Auto") : "%d");
@@ -536,6 +545,31 @@ void Editor::exportDialog() {
     int written = 0;
     std::string problem; // why the last file failed, or a size warning
     for (int ai : anims) {
+        if (kind == kLottie) {
+            LottieOptions lo;
+            lo.anim = ai;
+            lo.currentPose = currentPose;
+            lo.poseTime = doc.time;
+            lo.scale = st.sizeMode == 0 ? st.size / 100.0f : 1;
+            lo.sizeMode = st.sizeMode;
+            lo.sizePx = st.size;
+            lo.warmup = st.warmup;
+            lo.frameFrom = st.range ? st.rangeFrom : 0;
+            lo.frameTo = st.range ? st.rangeTo : -1;
+            lo.tightCrop = st.crop;
+            const std::string name = ai >= 0 ? doc.data.animations[ai].name : "setup";
+            const std::string file = st.exportType == 2 ? joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + ".json") : st.file;
+            std::string err;
+            std::vector<std::string> warnings;
+            if (doc.exportLottie(file, lo, err, &warnings)) {
+                written++;
+                for (const std::string& wtext : warnings)
+                    if (problem.find(wtext) == std::string::npos) problem += (problem.empty() ? "" : "; ") + wtext;
+            } else {
+                problem = err;
+            }
+            continue;
+        }
         ExportRender r;
         r.anim = ai;
         r.currentPose = currentPose;
