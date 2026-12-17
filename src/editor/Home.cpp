@@ -5,6 +5,7 @@
 #include "Theme.h"
 #include "Util.h"
 #include "imgui.h"
+#include "imgui_internal.h" // GetTopMostPopupModal
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -139,6 +140,9 @@ void Editor::openHome() {
 void Editor::homeWindow() {
     if (!showHome || splash.active()) return;
     if (recovery.pending) { showHome = false; return; }
+    // A start-up question (the crash report, or any other modal dialog) comes first: Home waits until it is answered.
+    // Drawn over a modal, Home would take focus every frame, the hidden modal would take it back, and no click would land.
+    if (crashReport.pending || ImGui::GetTopMostPopupModal()) return;
     if (homeDirty) refreshHome();
     if (homeOpenedAt < 0) homeOpenedAt = ImGui::GetTime();
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.1] - 2026-12-17
+
+### Changed
+- Version number matches the Osteon2D 0.2.1 editor. No runtime changes.
+
 ## [0.2.0] - 2026-12-17
 - Installable from a git URL or a tarball (the package now carries its Unity .meta files).
 - Basic sample (Package Manager > Samples).
