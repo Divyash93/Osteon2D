@@ -10,13 +10,16 @@ const VERTEX_SHADER = `
 attribute vec2 aPos;
 attribute vec2 aUv;
 attribute vec4 aColor;
-uniform vec4 uView; // scale x, scale y, offset x, offset y (skeleton units to clip space)
+uniform vec4 uView;   // skeleton units (y up) to clip space: x' = uView.x x + uView.z y + uOffset.x, y' = uView.y x + uView.w y + uOffset.y
+uniform vec2 uOffset;
+uniform float uAlpha;
 varying vec2 vUv;
 varying vec4 vColor;
 void main() {
   vUv = aUv;
-  vColor = vec4(aColor.rgb * aColor.a, aColor.a);
-  gl_Position = vec4(aPos * uView.xy + uView.zw, 0.0, 1.0);
+  float a = aColor.a * uAlpha;
+  vColor = vec4(aColor.rgb * a, a);
+  gl_Position = vec4(uView.x * aPos.x + uView.z * aPos.y + uOffset.x, uView.y * aPos.x + uView.w * aPos.y + uOffset.y, 0.0, 1.0);
 }`;
 const FRAGMENT_SHADER = `
 precision mediump float;
@@ -45,6 +48,8 @@ export class Renderer {
     this.aUv = gl.getAttribLocation(p, "aUv");
     this.aColor = gl.getAttribLocation(p, "aColor");
     this.uView = gl.getUniformLocation(p, "uView");
+    this.uOffset = gl.getUniformLocation(p, "uOffset");
+    this.uAlpha = gl.getUniformLocation(p, "uAlpha");
     this.uTex = gl.getUniformLocation(p, "uTex");
     this.vbo = gl.createBuffer();
     this.ibo = gl.createBuffer();
@@ -82,14 +87,19 @@ export class Renderer {
     }
   }
 
-  /** Draws batches. view = [scaleX, scaleY, offsetX, offsetY] maps skeleton units (y up) to clip space. */
-  draw(batches, view) {
+  /**
+   * Draws batches. view maps skeleton units (y up) to clip space: [scaleX, scaleY, offsetX, offsetY], or a full 2D matrix
+   * [a, b, c, d, tx, ty] (x' = a x + c y + tx, y' = b x + d y + ty) for rotated or skewed views. alpha fades everything.
+   */
+  draw(batches, view, alpha = 1) {
     const gl = this.gl;
     gl.useProgram(this.program);
     gl.enable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
-    gl.uniform4f(this.uView, view[0], view[1], view[2], view[3]);
+    if (view.length >= 6) { gl.uniform4f(this.uView, view[0], view[1], view[2], view[3]); gl.uniform2f(this.uOffset, view[4], view[5]); }
+    else { gl.uniform4f(this.uView, view[0], 0, 0, view[1]); gl.uniform2f(this.uOffset, view[2], view[3]); }
+    gl.uniform1f(this.uAlpha, alpha);
     gl.uniform1i(this.uTex, 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
@@ -118,6 +128,10 @@ export class Renderer {
       this._blend(b.blend);
       gl.drawElements(gl.TRIANGLES, b.indices.length, big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
     }
+    // Leave the attribute slots as found: a host engine sharing this WebGL context (Phaser) sets up its own.
+    gl.disableVertexAttribArray(this.aPos);
+    gl.disableVertexAttribArray(this.aUv);
+    gl.disableVertexAttribArray(this.aColor);
   }
 }
 

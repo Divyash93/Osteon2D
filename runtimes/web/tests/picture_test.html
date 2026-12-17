@@ -11,10 +11,13 @@
   #result { font: 14px ui-monospace, Consolas, monospace; margin: 12px 0; white-space: pre; }
 </style>
 </head>
+<script type="importmap">{ "imports": { "pixi.js": "https://cdn.jsdelivr.net/npm/pixi.js@8/dist/pixi.min.mjs" } }</script>
 <body>
 <!--
   Draws one frame with the web runtime framed exactly like the editor's "Osteon.exe --render" and compares the pictures.
-  picture_test.html?rig=<skeleton.json>&atlas=<atlas>&anim=<animation or ->&t=<seconds>&editor=<editor.png>[&w=400&h=400]
+  picture_test.html?rig=<skeleton.json>&atlas=<atlas>&anim=<animation or ->&t=<seconds>&editor=<editor.png>[&w=400&h=400][&engine=web|pixi|phaser]
+  engine=pixi draws with osteon-pixi.js in PixiJS 8 (add &gpu=1 for its WebGPU renderer), engine=phaser with osteon-phaser.js
+  in Phaser 3; both libraries load from the jsDelivr CDN.
   The verdict is written to the page title and to #result: "PICTURE ok ..." or "PICTURE FAIL ...".
   The rules are the ones of runtimes/godot/tests/picture_test.gd:
   - Both pictures are turned into premultiplied colour (the editor writes straight alpha; WebGL draws premultiplied).
@@ -25,7 +28,7 @@
 <div id="result">running…</div>
 <div class="row">
   <figure><figcaption>Editor</figcaption><img id="editor"></figure>
-  <figure><figcaption>Web runtime</figcaption><canvas id="web"></canvas></figure>
+  <figure><figcaption id="enginename">Web runtime</figcaption><canvas id="web"></canvas></figure>
   <figure><figcaption>Difference (red: differs, blue: edge coverage)</figcaption><canvas id="diff"></canvas></figure>
 </div>
 <script type="module">
@@ -60,16 +63,35 @@ async function run() {
   const w = Math.ceil(sx * k) + PAD * 2, h = Math.ceil(sy * k) + PAD * 2;
   const canvas = document.getElementById("web");
   canvas.width = w; canvas.height = h;
-  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
-  const renderer = new Renderer(gl);
-  renderer.setPages(atlas);
-  gl.viewport(0, 0, w, h);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
   const cx = b.x + sx / 2, cy = b.y + sy / 2;
-  renderer.draw(batches, [(2 * k) / w, (2 * k) / h, (-2 * k * cx) / w, (-2 * k * cy) / h]);
-  const raw = new Uint8Array(w * h * 4);
-  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+  const engine = q.get("engine") || "web";
+  let raw; // premultiplied RGBA, rows bottom-up (as WebGL reads them)
+  if (engine === "web") {
+    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+    const renderer = new Renderer(gl);
+    renderer.setPages(atlas);
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    renderer.draw(batches, [(2 * k) / w, (2 * k) / h, (-2 * k * cx) / w, (-2 * k * cy) / h]);
+    raw = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+  } else {
+    // The engine draws the skeleton at scale k, placed so the same box lands in the middle of a w x h canvas (y down).
+    const place = { scale: k, x: w / 2 - k * cx, y: h / 2 + k * cy };
+    const picture = engine === "pixi" ? await drawPixi(data, atlas, anim, t, w, h, place) : await drawPhaser(anim, t, w, h, place);
+    document.getElementById("enginename").textContent = picture.name;
+    const g = canvas.getContext("2d");
+    g.drawImage(picture.canvas, 0, 0);
+    const px = g.getImageData(0, 0, w, h).data; // straight alpha, rows top-down
+    raw = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4, j = ((h - 1 - y) * w + x) * 4, a = px[i + 3];
+        for (let c = 0; c < 3; c++) raw[j + c] = Math.round((px[i + c] * a) / 255);
+        raw[j + 3] = a;
+      }
+  }
 
   if (editorImg.naturalWidth !== w || editorImg.naturalHeight !== h)
     return done(`PICTURE FAIL ${anim}:${t} size: editor ${editorImg.naturalWidth}x${editorImg.naturalHeight}, web ${w}x${h}`, false);
@@ -119,6 +141,63 @@ async function run() {
   const ok = solid > 0 && badFrac <= MAX_BAD && cover <= MAX_COVERAGE;
   done(`PICTURE ${ok ? "ok  " : "FAIL"} ${anim}:${t}  ${w}x${h}  differing solid pixels ${(badFrac * 100).toFixed(2)}%  area difference ${(cover * 100).toFixed(2)}%  mean difference ${(total / Math.max(1, solid) * 255).toFixed(2)}/255`, ok);
 }
+// PixiJS 8: the OsteonSkeleton container, posed like the other runtimes (animation set, advance 0, then t).
+async function drawPixi(data, atlas, anim, t, w, h, place) {
+  const PIXI = await import("pixi.js");
+  const { OsteonSkeleton } = await import("../osteon-pixi.js");
+  const app = new PIXI.Application();
+  const gpu = q.get("gpu") === "1";
+  await app.init({ width: w, height: h, backgroundAlpha: 0, antialias: false, resolution: 1, autoStart: false, preference: gpu ? "webgpu" : "webgl", preserveDrawingBuffer: true });
+  const textures = atlas.pages.map((p) => PIXI.Texture.from(p.image));
+  const o = new OsteonSkeleton(data, atlas, textures, { autoUpdate: false });
+  if (anim !== "-") o.setAnimation(anim, true, 0);
+  o.update(0);
+  o.update(t);
+  o.scale.set(place.scale);
+  o.position.set(place.x, place.y);
+  app.stage.addChild(o);
+  app.renderer.render(app.stage);
+  const name = "PixiJS " + PIXI.VERSION + " (" + app.renderer.name + ")";
+  if (app.renderer.name === "webgpu") { // the WebGPU canvas is not kept after presenting: read it back with extract
+    const c = app.renderer.extract.canvas({ target: app.stage, frame: new PIXI.Rectangle(0, 0, w, h) });
+    return { canvas: c, name };
+  }
+  return { canvas: app.canvas, name };
+}
+
+// Phaser 3: an osteon game object in a scene, posed the same way, read after Phaser's first frame.
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("cannot load " + src)); document.head.append(s); }); }
+async function drawPhaser(anim, t, w, h, place) {
+  await loadScript("https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js");
+  const { installOsteon } = await import("../osteon-phaser.js");
+  installOsteon(window.Phaser);
+  const host = document.createElement("div");
+  host.style.position = "absolute"; host.style.left = "-10000px";
+  document.body.append(host);
+  return new Promise((resolve, reject) => {
+    // Phaser's camera centres on width / 2 and height / 2; on an odd size that moves the whole picture half a pixel.
+    // Use an even canvas (the picture is read from its top-left w x h corner).
+    const game = new Phaser.Game({
+      type: Phaser.WEBGL, width: w + (w & 1), height: h + (h & 1), parent: host, transparent: true, banner: false,
+      render: { antialiasGL: false, preserveDrawingBuffer: true }, // no multisampling, like the other renderers here
+      scene: {
+        preload() { this.load.osteon("rig", new URL(q.get("rig"), location.href).href, new URL(q.get("atlas"), location.href).href); this.load.on("loaderror", (f) => reject(new Error("Phaser cannot load " + f.src))); },
+        create() {
+          try {
+            const o = this.add.osteon(place.x, place.y, "rig", anim !== "-" ? { animation: anim } : {});
+            o.paused = true;
+            o.updatePose(t);
+            o.setScale(place.scale);
+            game.events.once("postrender", () => resolve({ canvas: game.canvas, name: "Phaser " + Phaser.VERSION }));
+            // Phaser draws from requestAnimationFrame, which a headless browser does not always run: also step it by hand.
+            setTimeout(() => game.step(performance.now(), 0), 50);
+          } catch (e) { reject(e); }
+        },
+      },
+    });
+  });
+}
+
 run().catch((e) => done("PICTURE FAIL " + e.message, false));
 </script>
 </body>

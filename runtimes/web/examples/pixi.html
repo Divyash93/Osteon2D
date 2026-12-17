@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- Osteon2D in PixiJS 8. Serve the repository over http (python -m http.server) and open runtimes/web/examples/pixi.html.
+     Add ?gpu=1 for Pixi's WebGPU renderer. Uses the test character in runtimes/tests/picture_rig. -->
+<html>
+<head><meta charset="utf-8"><title>Osteon2D + PixiJS</title>
+<style>html, body { margin: 0; height: 100%; background: #1e1f22; color: #ccc; font: 13px system-ui; overflow: hidden }
+#info { position: absolute; left: 10px; top: 8px }</style>
+<script type="importmap">{ "imports": { "pixi.js": "https://cdn.jsdelivr.net/npm/pixi.js@8/dist/pixi.min.mjs" } }</script>
+</head>
+<body>
+<div id="info">Click a character to switch animation.</div>
+<script type="module">
+import { Application, Graphics, Text, Container } from "pixi.js";
+import { OsteonSkeleton } from "../osteon-pixi.js";
+
+const app = new Application();
+await app.init({ resizeTo: window, background: "#1e1f22", antialias: true, preference: new URLSearchParams(location.search).get("gpu") === "1" ? "webgpu" : "webgl" });
+document.body.append(app.canvas);
+
+const world = new Container();
+app.stage.addChild(world);
+world.addChild(new Graphics().rect(-2000, 0, 4000, 6).fill("#3a7bd5")); // ground line
+
+const files = { skeleton: "../../tests/picture_rig/rig.json", atlas: "../../tests/picture_rig/rig.atlas" };
+const heroes = [];
+for (let i = 0; i < 3; i++) {
+  const hero = await OsteonSkeleton.load({ ...files, animation: i === 1 ? "wave" : "test", speed: 0.8 + i * 0.2 });
+  hero.position.set((i - 1) * 260, 0);
+  hero.scale.set(i === 1 ? 1 : 0.8);
+  if (i === 2) hero.scale.x *= -1; // mirrored
+  hero.eventMode = "static";
+  hero.cursor = "pointer";
+  hero.on("pointertap", () => hero.setAnimation(hero.animation === "test" ? "wave" : "test"));
+  const label = new Text({ text: "", style: { fill: "#ddd", fontSize: 14 } });
+  label.anchor.set(0.5, 0);
+  label.position.set((i - 1) * 260, 14);
+  world.addChild(hero, label);
+  heroes.push({ hero, label });
+}
+// A marker that follows a bone (a child of the skeleton draws on top of it).
+const hero = heroes[1].hero;
+const dot = new Graphics().circle(0, 0, 7).fill("#ff4060");
+hero.addChild(dot);
+const bone = hero.data.bones.at(-1).name;
+
+app.ticker.add(() => {
+  world.position.set(app.screen.width / 2, app.screen.height * 0.8);
+  const p = hero.bonePosition(bone);
+  dot.position.set(p.x, p.y);
+  for (const h of heroes) h.label.text = h.hero.animation;
+});
+window.osteonDemo = { app, heroes, bone };
+</script>
+</body>
+</html>

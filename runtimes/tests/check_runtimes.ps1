@@ -1,17 +1,19 @@
 # Checks that the Unity (C#), Godot (GDScript) and web (JavaScript) runtimes show what the Osteon editor shows.
 #
-#   powershell -ExecutionPolicy Bypass -File runtimes\tests\check_runtimes.ps1 [-Godot <Godot_console.exe>] [-Browser <msedge/chrome.exe>] [-NoPictures]
+#   powershell -ExecutionPolicy Bypass -File runtimes\tests\check_runtimes.ps1 [-Godot <Godot_console.exe>] [-Browser <msedge/chrome.exe>] [-NoPictures] [-WebEngines web,pixi,phaser]
 #
 # 1. Pose check: the C++ engine (build\osteon_golden.exe) writes reference poses for several rigs and moments
 #    (bone matrices, draw order, slot colours, every mesh/region vertex). The C#, GDScript and JavaScript cores must
 #    reproduce them to within 0.002 units.
 # 2. Picture check: the editor renders frames of the test character (Osteon.exe --render); Godot (needs a window,
 #    picture_test.gd) and the web runtime in headless Edge/Chrome (web/tests/picture_test.html) draw the same frames,
-#    and the pictures must match.
+#    and the pictures must match. -WebEngines picks what draws the web pictures: web (osteon-webgl.js), pixi (PixiJS 8)
+#    and phaser (Phaser 3); the default is all three. pixi and phaser load the libraries from the jsDelivr CDN.
 # Build first with "build.bat". Godot is found from -Godot, then the OSTEON_GODOT environment variable.
 # Exit code 0 when everything matches.
-param([string]$Godot = $env:OSTEON_GODOT, [string]$Browser = $env:OSTEON_BROWSER, [switch]$NoPictures)
+param([string]$Godot = $env:OSTEON_GODOT, [string]$Browser = $env:OSTEON_BROWSER, [switch]$NoPictures, [string[]]$WebEngines = @('web', 'pixi', 'phaser'))
 $ErrorActionPreference = 'Stop'
+$WebEngines = @($WebEngines | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })  # -File passes "a,b" as one string
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $build = Join-Path $root 'build'
 $out = Join-Path $build 'rt'
@@ -102,10 +104,10 @@ if (-not $NoPictures) {
         if ($haveGodot) {
             Step "Godot picture $($f[0]) at $($f[1])s" { & $Godot --path $proj --script res://tests/picture_test.gd -- $rig $atlas $f[0] $f[1] $png (Join-Path $pics $tag) 400 400 2>&1 | Select-String 'PICTURE|ERROR' | ForEach-Object { "   $_" } }
         }
-        if ($Browser) {
-            Step "Web picture $($f[0]) at $($f[1])s" {
-                $url = "$page`?rig=$(& $fileUrl $rig)&atlas=$(& $fileUrl $atlas)&anim=$($f[0])&t=$($f[1])&editor=$(& $fileUrl $png)"
-                $dom = Join-Path $pics "web_$tag.html"
+        if ($Browser) { foreach ($engine in $WebEngines) {
+            Step "Web picture ($engine) $($f[0]) at $($f[1])s" {
+                $url = "$page`?rig=$(& $fileUrl $rig)&atlas=$(& $fileUrl $atlas)&anim=$($f[0])&t=$($f[1])&editor=$(& $fileUrl $png)&engine=$engine"
+                $dom = Join-Path $pics "$($engine)_$tag.html"
                 $bp = Start-Process $Browser -ArgumentList '--headless=new', "--user-data-dir=`"$(Join-Path $out 'browser_profile')`"", '--allow-file-access-from-files',
                       '--virtual-time-budget=20000', '--dump-dom', "`"$url`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $dom -RedirectStandardError "$dom.log"
                 $title = Select-String -Path $dom -Pattern '<title>([^<]*)' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -First 1
@@ -113,7 +115,7 @@ if (-not $NoPictures) {
                 Write-Host "   $title"
                 $global:LASTEXITCODE = if ($title.StartsWith('PICTURE ok')) { 0 } else { 1 }
             }
-        }
+        } }
     }
     Write-Host "   pictures and difference images: $pics"
 }

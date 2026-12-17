@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- Osteon2D in Phaser 3. Serve the repository over http (python -m http.server) and open runtimes/web/examples/phaser.html.
+     Uses the test character in runtimes/tests/picture_rig. -->
+<html>
+<head><meta charset="utf-8"><title>Osteon2D + Phaser</title>
+<style>html, body { margin: 0; height: 100%; background: #1e1f22; overflow: hidden }</style>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+</head>
+<body>
+<script type="module">
+import { installOsteon } from "../osteon-phaser.js";
+installOsteon(Phaser);
+
+class Demo extends Phaser.Scene {
+  preload() { this.load.osteon("hero", "../../tests/picture_rig/rig.json", "../../tests/picture_rig/rig.atlas"); }
+  create() {
+    const { width, height } = this.scale;
+    this.add.rectangle(width / 2, height * 0.8 + 3, width * 3, 6, 0x3a7bd5);           // drawn before the skeletons
+    this.heroes = [];
+    for (let i = 0; i < 3; i++) {
+      const hero = this.add.osteon(width / 2 + (i - 1) * 260, height * 0.8, "hero", { animation: i === 1 ? "wave" : "test", speed: 0.8 + i * 0.2 });
+      hero.setScale(i === 1 ? 1 : 0.8);
+      if (i === 2) hero.scaleX *= -1;                                                   // mirrored
+      this.heroes.push(hero);
+    }
+    // A container: the skeleton follows the container's position, rotation and alpha.
+    const box = this.add.container(width - 140, 170);
+    const small = this.add.osteon(0, 60, "hero", { animation: "wave" }).setScale(0.35);
+    box.add([this.add.rectangle(0, 0, 200, 180, 0x2b2d31).setStrokeStyle(2, 0x3a7bd5), small]);
+    this.tweens.add({ targets: box, angle: 10, yoyo: true, repeat: -1, duration: 1200, ease: "Sine.inOut" });
+    // Sprites and text drawn after the skeletons (checks that Phaser's own drawing carries on correctly).
+    this.labels = this.heroes.map((h) => this.add.text(h.x, h.y + 14, "", { color: "#dddddd", fontSize: 14 }).setOrigin(0.5, 0));
+    this.dot = this.add.circle(0, 0, 7, 0xff4060);
+    this.bone = this.heroes[1].skeletonData.bones.at(-1).name;
+    this.input.on("pointerdown", () => { for (const h of this.heroes) h.setAnimation(h.animation === "test" ? "wave" : "test"); });
+    this.input.keyboard.on("keydown-Z", () => this.cameras.main.setZoom(this.cameras.main.zoom === 1 ? 1.5 : 1));
+    this.input.keyboard.on("keydown-R", () => this.cameras.main.setRotation(this.cameras.main.rotation ? 0 : 0.2));
+    this.add.text(10, 8, "Click: switch animation   Z: camera zoom   R: camera rotation", { color: "#cccccc", fontSize: 13 }).setScrollFactor(0);
+    window.osteonDemo = { scene: this };
+  }
+  update() {
+    const h = this.heroes[1], p = h.bonePosition(this.bone);
+    this.dot.setPosition(h.x + p.x * h.scaleX, h.y + p.y * h.scaleY);
+    this.labels.forEach((l, i) => l.setText(this.heroes[i].animation));
+  }
+}
+new Phaser.Game({ type: Phaser.WEBGL, width: window.innerWidth, height: window.innerHeight, backgroundColor: "#1e1f22", scene: Demo });
+</script>
+</body>
+</html>

@@ -1601,7 +1601,8 @@ const lerpV = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 
 
 /** Turns a posed skeleton into batches of triangles (one per run of the same atlas page and blend mode), with clipping. */
 export class MeshBuilder {
-  constructor(atlas) { this.atlas = atlas; this.useClipping = true; this.batches = []; this._clipConvex = []; this._clipEnd = ""; this._clipping = false; this._cur = null; }
+  /** splitAttachments: one batch per attachment (for engines that draw each attachment as its own mesh, like PixiJS). */
+  constructor(atlas) { this.atlas = atlas; this.useClipping = true; this.splitAttachments = false; this.batches = []; this._clipConvex = []; this._clipEnd = ""; this._clipping = false; this._cur = null; }
 
   build(sk) {
     this.batches = []; this._cur = null; this._clipping = false;
@@ -1665,7 +1666,9 @@ export class MeshBuilder {
     const col = [sk.color.r * slot.color.r * att.color.r, sk.color.g * slot.color.g * att.color.g, sk.color.b * slot.color.b * att.color.b, sk.color.a * slot.color.a * att.color.a];
     const uv = [];
     for (let i = 0; i < vcount; i++) uv.push(region.pageUv(page, srcUv[i * 2], srcUv[i * 2 + 1])); // page v points down
+    if (this.splitAttachments) this._cur = null;
     const batch = this._batchFor(region.page, sd.blend);
+    batch.color = col;
     if (this._clipping) { for (let t = 0; t + 2 < tris.length; t += 3) this._clipTriangle(batch, world, uv, tris[t], tris[t + 1], tris[t + 2], col); }
     else {
       const base = batch.vertexCount;

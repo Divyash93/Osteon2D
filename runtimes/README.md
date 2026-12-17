@@ -9,6 +9,8 @@ Runtimes play animations made in Osteon2D inside a game engine or a web page. Th
 | Unity 2021.3+ | [`unity/com.osteon2d.runtime`](unity/com.osteon2d.runtime) | C# (Unity package) | Core verified against the editor engine; Unity layer type-checked, **not yet run inside Unity** |
 | Godot 4.3+ | [`godot`](godot) | GDScript (addon) | Core verified headless in Godot 4.7; sprite node renders correctly in a real window |
 | Web browsers | [`web`](web) | JavaScript (ES module, WebGL) | Core verified in Node; renderer checked picture by picture in Edge |
+| PixiJS 8 | [`web/osteon-pixi.js`](web/osteon-pixi.js) | JavaScript (Pixi `Container`, WebGL and WebGPU) | Same core; pictures checked in Edge with both Pixi renderers |
+| Phaser 3.60+ | [`web/osteon-phaser.js`](web/osteon-phaser.js) | JavaScript (loader + game object, WebGL) | Same core and WebGL renderer; pictures checked in Edge |
 
 All three runtimes were **written independently for Osteon2D** from the public documentation of the JSON and atlas formats. They contain no Esoteric Software code and do not use the Spine Runtimes.
 
@@ -46,7 +48,7 @@ All three runtimes were **written independently for Osteon2D** from the public d
 | Unity layer | `runtimes\tests\run_unity_compile_check.bat` | compiles against stand-ins for the Unity APIs it uses. This catches type errors only. |
 | Everything at once | `runtimes\tests\check_runtimes.ps1 -Godot <godot console exe>` | rebuilds the reference poses from the current engine for three rigs (the sample rig, `samples/spine_check/rich.json` and the picture test character), runs the C#, JavaScript and GDScript checks on each, then the picture checks below |
 | Pictures: Godot vs editor | part of `check_runtimes.ps1` (needs a graphics card) | `Osteon.exe --render` and the Godot runtime draw the same 6 frames of `runtimes/tests/picture_rig` (regions, a weighted mesh, IK, tint, image swaps, a draw-order change); at most 0.5% of the solid pixels and 1% of the covered area may differ. Measured: 0.11–0.32% and 0.02–0.05% |
-| Pictures: web vs editor | part of `check_runtimes.ps1` (uses Edge or Chrome without a window; `-Browser` picks one) | the same 6 frames drawn by the WebGL renderer (`web/tests/picture_test.html`), the same limits. Measured: 0.12–0.41% and 0.20–0.26%. Open the page in a browser to see the editor picture, the web picture and the difference side by side |
+| Pictures: web vs editor | part of `check_runtimes.ps1` (uses Edge or Chrome without a window; `-Browser` picks one) | the same 6 frames drawn by the WebGL renderer (`web/tests/picture_test.html`), the same limits. Measured: 0.12–0.41% and 0.20–0.26%. The same frames drawn through PixiJS 8.23 (`&engine=pixi`, WebGL; `&gpu=1` for WebGPU, checked by hand) and Phaser 3.90 (`&engine=phaser`) give the same numbers; `-WebEngines` picks which run (default all three; Pixi and Phaser load from the jsDelivr CDN). Open the page in a browser to see the editor picture, the web picture and the difference side by side |
 
 On every push GitHub runs the pose checks for all three runtimes (Godot 4.3, Node) (`.github/workflows/build.yml`); GitHub's servers have no graphics card, so the picture check runs on a desktop. The test character is made by `tools/make_picture_rig.py`.
 
@@ -122,6 +124,8 @@ Add an **Osteon2DBoneFollower** node, assign the sprite and a bone name, to atta
 ```
 
 **Web player:** `runtimes/web/player.html` plays any exported skeleton: drop the `.json`, `.atlas` and PNGs on it, or link to it with `player.html?skeleton=hero.json&atlas=hero.atlas&animation=Run&bg=dark`. It has animation and skin pickers, play/pause (space), a time slider, speed, backgrounds and an event log.
+
+**PixiJS and Phaser:** `osteon-pixi.js` (a Pixi 8 `Container`) and `osteon-phaser.js` (`this.load.osteon` / `this.add.osteon` for Phaser 3) are described in [`web/README.md`](web/README.md); `web/examples/pixi.html` and `web/examples/phaser.html` are working scenes.
 
 Without WebGL (or in Node), use `osteon.js` alone: `SkeletonData.fromJson`, `Skeleton`, `AnimationState`, and `MeshBuilder.build(skeleton)` gives triangles, UVs and colours for any renderer.
 
