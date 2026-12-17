@@ -17,6 +17,7 @@ struct Draft {
     int autosaveSeconds = 30;
     bool audio = true;
     bool splash = true, home = true, updates = true;
+    int historyKeep = 10;
     int defaultFps = 30;
     int dopeRow = 23;
     int treeIndent = 14;
@@ -70,6 +71,7 @@ void Editor::loadSettingsFile() {
     splash.enabled = flag("splash", splash.enabled);
     homeOnStart = flag("home", homeOnStart);
     checkUpdates = flag("updates", checkUpdates);
+    historyKeep = std::max(0, std::min(50, (int)num("historyKeep", (float)historyKeep)));
     Document::defaultFps = std::max(1, std::min(240, (int)num("defaultFps", (float)Document::defaultFps)));
     dopeRowHeight = std::max(14, std::min(60, (int)num("dopeRow", (float)dopeRowHeight)));
     treeIndent = std::max(4, std::min(40, (int)num("treeIndent", (float)treeIndent)));
@@ -90,7 +92,7 @@ void Editor::loadSettingsFile() {
 
 void Editor::saveSettingsFile() const {
     std::ostringstream o;
-    o << "language " << langInfo(language()).code << "\nautosave " << autosaveEnabled << "\nautosaveSeconds " << autosaveSeconds << "\naudio " << audioEnabled << "\nsplash " << splash.enabled << "\nhome " << homeOnStart << "\nupdates " << checkUpdates << "\ndefaultFps " << Document::defaultFps
+    o << "language " << langInfo(language()).code << "\nautosave " << autosaveEnabled << "\nautosaveSeconds " << autosaveSeconds << "\naudio " << audioEnabled << "\nsplash " << splash.enabled << "\nhome " << homeOnStart << "\nupdates " << checkUpdates << "\nhistoryKeep " << historyKeep << "\ndefaultFps " << Document::defaultFps
       << "\ndopeRow " << dopeRowHeight << "\ntreeIndent " << treeIndent << "\ngizmoSize " << gizmoSize << "\naxes " << showAxes << "\nimageNames " << showImageNames << "\nrulers " << showRulers
       << "\nselBones " << selectBones << "\nselImages " << selectImages << "\nselOthers " << selectOthers << "\nghosting " << ghosting
       << "\nghostFrames " << ghostFrames << "\nghostStep " << ghostStep << "\nghostAlpha " << ghostAlpha << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
@@ -117,7 +119,7 @@ void Editor::settingsDialog() {
     static int page = kInterface;
     if (!open) { // a fresh copy of the current settings each time the dialog opens
         open = true;
-        d.light = gLightUi; d.language = (int)language(); d.autosave = autosaveEnabled; d.autosaveSeconds = autosaveSeconds; d.audio = audioEnabled; d.splash = splash.enabled; d.home = homeOnStart; d.updates = checkUpdates;
+        d.light = gLightUi; d.language = (int)language(); d.autosave = autosaveEnabled; d.autosaveSeconds = autosaveSeconds; d.audio = audioEnabled; d.splash = splash.enabled; d.home = homeOnStart; d.updates = checkUpdates; d.historyKeep = historyKeep;
         d.defaultFps = Document::defaultFps; d.dopeRow = dopeRowHeight; d.treeIndent = treeIndent; d.gizmoSize = gizmoSize; d.bgA = bgA; d.bgB = bgB;
         d.axes = showAxes; d.imageNames = showImageNames; d.rulers = showRulers;
         d.selBones = selectBones; d.selImages = selectImages; d.selOthers = selectOthers;
@@ -174,6 +176,7 @@ void Editor::settingsDialog() {
         row(tr("Auto-save"), tr("Keeps a recovery copy of unsaved work. If Osteon closes unexpectedly it offers to restore it the next time it starts."), [&] { check("##autosave", d.autosave); });
         row(tr("Auto-save interval"), tr("Seconds between recovery copies while there are unsaved changes."), [&] { ImGui::BeginDisabled(!d.autosave); sliderInt("##autosecs", &d.autosaveSeconds, 5, 600, "%d"); ImGui::EndDisabled(); });
         row(tr("Settings folder"), tr("Where Osteon keeps its settings, layouts, recovery copies and crash reports."), [&] { if (ImGui::Button(tr("Open folder"), ImVec2(190 * u, 0))) openInExplorer(appDataDir()); });
+        row(tr("Project history"), tr("How many saved versions of each project to keep. Every save stores a copy of the project file, and File > Project History can bring an older one back. Only the project file is copied, not the images. 0 turns it off."), [&] { sliderInt("##historykeep", &d.historyKeep, 0, 50, "%d"); });
         break;
     case kGeneral:
         row(tr("Play event audio"), tr("Play an event's audio file when the playhead passes its key during playback in Animate mode."), [&] { check("##audio", d.audio); });
@@ -256,7 +259,7 @@ void Editor::settingsDialog() {
     if (save) {
         const bool themeChanged = d.light != gLightUi;
         setLanguage((Lang)d.language);
-        autosaveEnabled = d.autosave; autosaveSeconds = d.autosaveSeconds; audioEnabled = d.audio; splash.enabled = d.splash; homeOnStart = d.home; checkUpdates = d.updates;
+        autosaveEnabled = d.autosave; autosaveSeconds = d.autosaveSeconds; audioEnabled = d.audio; splash.enabled = d.splash; homeOnStart = d.home; checkUpdates = d.updates; historyKeep = d.historyKeep;
         Document::defaultFps = d.defaultFps; dopeRowHeight = d.dopeRow; treeIndent = d.treeIndent; gizmoSize = d.gizmoSize;
         bgA = d.bgA; bgB = d.bgB;
         showAxes = d.axes; showRulers = d.rulers; showImageNames = d.imageNames;

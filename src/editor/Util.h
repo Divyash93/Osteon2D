@@ -28,6 +28,8 @@ std::string appDataDir();                          // %APPDATA%/Osteon
 /** The preview image of a project for the Home window: <dataDir>/thumbs/<hash of the path>.png. The path is normalised and
     compared case-insensitively (Windows paths), so the same project always maps to the same file. */
 std::string projectThumbPath(const std::string& projectPath, const std::string& dataDir);
+/** A short stable name for a project path (16 hex digits), the same for any spelling of the same Windows path. */
+std::string projectKey(const std::string& projectPath);
 
 // Native dialogs; return empty string on cancel. Filter like L"Osteon project\0*.osteon\0All\0*.*\0".
 std::string openFileDialog(HWND owner, const wchar_t* filter, const wchar_t* title);

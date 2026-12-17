@@ -301,6 +301,7 @@ bool Editor::cmdSave() {
         return false;
     }
     saveThumbnail(doc.projectPath);
+    snapshotHistory(doc.projectPath);
     setStatus("Saved " + doc.projectPath);
     return true;
 }
@@ -316,6 +317,7 @@ bool Editor::cmdSaveAs() {
         return false;
     }
     saveThumbnail(p);
+    snapshotHistory(p);
     setStatus("Saved " + p);
     return true;
 }
@@ -597,6 +599,7 @@ void Editor::frame(float dt) {
     autosaveTick();
     if (showSettings) settingsDialog();
     if (showAbout) aboutDialog();
+    if (showHistory) historyDialog();
     if (showHotkeys) hotkeysDialog();
     if (focusDefaults > 0 && --focusDefaults == 0) { // bring the primary tab of each dock area to the front
         ImGui::SetWindowFocus(trWindow("Tree"));
@@ -678,6 +681,9 @@ void Editor::menuBar() {
         ImGui::Separator();
         if (iconMenuItem(Icon::Save, tr("Save Project"), "Ctrl+S")) cmdSave();
         if (iconMenuItem(Icon::SaveAs, tr("Save Project As..."), "Ctrl+Shift+S")) cmdSaveAs();
+        ImGui::BeginDisabled(doc.projectPath.empty());
+        if (iconMenuItem(Icon::Undo, tr("Project History..."))) openHistory();
+        ImGui::EndDisabled();
         ImGui::Separator();
         if (iconMenuItem(Icon::Import, tr("Import Data (Spine JSON)..."))) cmdImportData();
         if (iconMenuItem(Icon::Psd, tr("Import PSD..."))) cmdImportPsd();

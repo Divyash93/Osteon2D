@@ -11,6 +11,7 @@
 #include "Util.h"
 #include "I18n.h"
 #include "Update.h"
+#include "History.h"
 #include "imgui.h"
 
 namespace osteon {
@@ -248,6 +249,13 @@ struct Editor {
     UpdateChecker updates;          // asks GitHub for a newer release in the background
     bool checkUpdates = true;       // Settings > General: check once at start-up
     bool updateManual = false;      // Help > Check for updates: report the answer in the status bar
+    int historyKeep = 10;           // Settings > Files: copies kept per project after each save (0 = off)
+    bool showHistory = false;       // File > Project History
+    std::vector<HistoryEntry> historyItems;
+    int historySel = -1;
+    void historyDialog();
+    void openHistory();
+    void snapshotHistory(const std::string& path);
     double homeOpenedAt = -1;
     char homeFilter[96] = "";
     std::vector<HomeItem> homeItems;
