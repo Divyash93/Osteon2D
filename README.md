@@ -86,7 +86,8 @@ Osteon2D is early software (**version 0.1.0**). It is already usable for real ri
 - Mesh tools: Modify, Create, Delete, New and Trace (Detail, Concavity, Refinement), plus Generate and Apply.
 - Sequences for frame-by-frame images.
 - **Import:** Photoshop **PSD** files (each layer becomes a slot), a single image, several images at once, or a whole images folder.
-- **Auto rig (Edit > Auto Rig...):** makes a skeleton for imported parts in one click. It works out the hierarchy from where the parts are and how they touch (layer names such as head, body, hair or eye help but are not needed), puts the joints where parts meet, adds hips and torso bones and IK on the legs (optionally the arms), and shows the bones in the viewport before you accept. The images stay exactly where they were, and one Ctrl+Z removes the whole rig. It opens by itself after Import PSD.
+- **Auto rig (Edit > Auto Rig...):** makes a skeleton for imported parts in one click. It works out the hierarchy from where the parts are and how they touch (layer names such as head, body, hair or eye help but are not needed), puts the joints where parts meet, adds hips and torso bones and IK on the legs (optionally the arms), and shows the bones in the viewport before you accept. The images stay exactly where they were, and one Ctrl+Z removes the whole rig. It opens by itself after Import PSD. It also handles side-view characters with capes or coats drawn over the body.
+- **Motion library (Edit > Motion Library..., or the Animations panel):** ready-made Idle, Walk, Run, Jump, Wave, Nod and Hit animations made for your rig. It finds the hips, torso, head, arms, legs and flowing parts (capes, hair, tails) from bone names, slot names or the rig's shape, so hand-made rigs with names like bone2 work too. It works out which way the character faces and keys IK targets where the legs land. Speed, strength, facing and follow-through are adjustable. Each motion becomes a normal animation you can edit, and one Ctrl+Z removes them all.
 
 ### Weights
 - Bind, Auto, Smooth, Prune, Swap and locks; Direct and Brush painting with pies and overlays, and a warning ring on vertices that exceed the influence limit.
@@ -131,10 +132,11 @@ If you want to help build a runtime, open an issue and tell us which engine you 
 
 1. Open **File > Import PSD...** to bring in layered artwork, or **File > Import Multiple Images...** for loose PNGs (or **File > Import Data...** for an existing Spine JSON).
 2. After a PSD import the **Auto Rig** dialog offers a ready-made skeleton: check the orange preview and click **Rig**. Or press **N** (Create) and drag in the viewport to create bones yourself. A bone created while another is selected becomes its child.
-3. Select an image, press **P** and click a bone to parent it. Rotate (**C**), translate (**V**), scale (**X**) and shear (**Z**) with the toolbar or by dragging.
-4. Press **Ctrl+Tab** for Animate mode. With **Auto Key** on, every change is keyed at the current frame. Scrub the dopesheet ruler and press **D** to play.
-5. Ease keys in the **Graph** view (Linear, Stepped, Bezier presets, draggable handles).
-6. **Ctrl+S** saves an `.ost` project. **Ctrl+E** exports JSON, PNG sequences or GIFs. **Ctrl+P** packs a texture atlas.
+3. No time to animate yet? **Edit > Motion Library...** adds a walk, run, jump and more, made for your rig.
+4. Select an image, press **P** and click a bone to parent it. Rotate (**C**), translate (**V**), scale (**X**) and shear (**Z**) with the toolbar or by dragging.
+5. Press **Ctrl+Tab** for Animate mode. With **Auto Key** on, every change is keyed at the current frame. Scrub the dopesheet ruler and press **D** to play.
+6. Ease keys in the **Graph** view (Linear, Stepped, Bezier presets, draggable handles).
+7. **Ctrl+S** saves an `.ost` project. **Ctrl+E** exports JSON, PNG sequences or GIFs. **Ctrl+P** packs a texture atlas.
 
 All hotkeys are listed under **Help > Hotkeys (F1)**.
 

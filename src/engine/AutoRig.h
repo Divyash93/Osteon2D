@@ -18,6 +18,10 @@
 
 namespace osteon {
 
+/** What a layer or bone name says a part is ("left eye" -> Detail, "hair 2" -> HeadChild, "top cloth" -> Cape...). */
+enum class PartRole { None, Detail, HeadChild, Head, Torso, Arm, Leg, Cape };
+PartRole partRoleFromName(const std::string& name);
+
 struct AutoRigPart {
     std::string name;
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0; // world bounds, y up

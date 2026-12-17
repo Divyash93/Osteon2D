@@ -130,3 +130,37 @@ TEST(autorig_single_part_and_empty) {
     CHECK(one.bones.size() == 2);
     CHECK(one.partBone[0] == 1);
 }
+
+// A side-view character drawn in overlapping layers (a cape behind and in front, arms hanging over the body, legs side by
+// side), names as the artist typed them.
+static std::vector<AutoRigPart> sideView() {
+    return {
+        psdPart("right hand back", 1044, 836, 1140, 1174), psdPart("cloth back", 751, 805, 1211, 1355),
+        psdPart("right leg", 1042, 1028, 1141, 1532),     psdPart("left leg", 877, 1019, 1084, 1532),
+        psdPart("head", 782, 512, 1180, 808),             psdPart("eyes", 1105, 632, 1131, 689),
+        psdPart("front", 1002, 778, 1211, 1150),          psdPart("left hand", 954, 824, 1050, 1163),
+        psdPart("top cloth", 591, 756, 1105, 1306),
+    };
+}
+
+TEST(autorig_side_view_layered_character) {
+    auto parts = sideView();
+    AutoRigPlan plan = planAutoRig(parts);
+    CHECK(plan.torso == partIndex(parts, "front")); // not the big cape
+    const char* fromTorso[] = {"right hand back", "left hand", "head", "cloth back", "top cloth", "right leg", "left leg"};
+    for (const char* p : fromTorso) CHECK(parentPartName(parts, plan, p) == "front");
+    auto bone = [&](const char* part) { return plan.bones[plan.partBone[partIndex(parts, part)]]; };
+    CHECK(bone("right leg").parent == 0 && bone("left leg").parent == 0); // legs on the hips
+    CHECK(bone("left hand").parent == 1 && bone("head").parent == 1 && bone("top cloth").parent == 1);
+    CHECK(plan.partBone[partIndex(parts, "eyes")] == plan.partBone[partIndex(parts, "head")]);
+    // Arms and legs hang down from their top ends; the head stands up from the neck end; the cape pivots at the top.
+    CHECK_NEAR(bone("left hand").start.y, 1000 - 824, 1);
+    CHECK(bone("left hand").end.y < bone("left hand").start.y - 300);
+    CHECK_NEAR(bone("left leg").start.y, 1000 - 1019, 1);
+    CHECK(bone("head").end.y > bone("head").start.y + 250);
+    CHECK(std::fabs(bone("head").end.x - bone("head").start.x) < 1);
+    CHECK_NEAR(bone("top cloth").start.y, 1000 - 756, 1);
+    CHECK(bone("top cloth").end.x < bone("top cloth").start.x - 300); // trails behind
+    CHECK(plan.bones.size() == 2 + 7);
+    CHECK(plan.ik.empty()); // one-part legs
+}

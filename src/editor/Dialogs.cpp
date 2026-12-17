@@ -230,4 +230,68 @@ void Editor::autoRigDialog() {
     ImGui::End();
 }
 
+void Editor::motionLibraryDialog() {
+    ImGui::SetNextWindowSize(ImVec2(520 * uiScale, 0), ImGuiCond_Always);
+    if (!ImGui::Begin(trWindow("Motion Library"), &showMotionLibrary, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    const RigRoles roles = detectRigRoles(doc.data);
+    ImGui::TextWrapped("%s", tr("Ready-made motions, made for this rig: each one becomes a new animation you can edit like any other."));
+    ImGui::Spacing();
+    if (!roles.valid()) {
+        ImGui::TextWrapped("%s", tr("No body found yet. Rig the character first (Edit > Auto Rig...)."));
+    } else {
+        ImGui::TextDisabled("%s", describeRigRoles(doc.data, roles).c_str());
+    }
+    ImGui::Separator();
+    auto picked = [&](const char* id) { return std::find(motionPicked.begin(), motionPicked.end(), id) != motionPicked.end(); };
+    if (ImGui::BeginTable("##motions", 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("m", ImGuiTableColumnFlags_WidthFixed, 110 * uiScale);
+        ImGui::TableSetupColumn("d", ImGuiTableColumnFlags_WidthStretch);
+        for (const MotionInfo& m : motionLibrary()) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            bool on = picked(m.id);
+            if (ImGui::Checkbox(tr(m.name), &on)) {
+                if (on) motionPicked.push_back(m.id);
+                else motionPicked.erase(std::remove(motionPicked.begin(), motionPicked.end(), m.id), motionPicked.end());
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", tr(m.description));
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Separator();
+    ImGui::SetNextItemWidth(200 * uiScale);
+    ImGui::SliderFloat(tr("Speed"), &motionOptions.speed, 0.25f, 3, "%.2fx");
+    ImGui::SetNextItemWidth(200 * uiScale);
+    ImGui::SliderFloat(tr("Strength"), &motionOptions.strength, 0.25f, 2, "%.2fx");
+    static const char* facings[] = {"Auto", "Right", "Left", "Front"};
+    int f = (int)motionOptions.facing;
+    ImGui::SetNextItemWidth(200 * uiScale);
+    if (ImGui::Combo(tr("Facing"), &f, facings, 4)) motionOptions.facing = (Facing)f;
+    ImGui::Checkbox(tr("Capes, hair and tails follow through"), &motionOptions.followThrough);
+    ImGui::Spacing();
+    ImGui::BeginDisabled(!roles.valid() || motionPicked.empty());
+    if (ImGui::Button(tr("Add"), ImVec2(120 * uiScale, 0))) {
+        std::vector<std::string> ids; // in library order
+        for (const MotionInfo& m : motionLibrary())
+            if (picked(m.id)) ids.push_back(m.id);
+        std::string err;
+        int n = doc.addMotions(ids, motionOptions, err);
+        if (n < 0) setStatus(tr("Motion library: ") + err);
+        else {
+            previewState = AnimationState(&doc.data);
+            doc.setMode(Mode::Animate);
+            doc.selection = {{SelType::Animation, doc.animation, ""}};
+            doc.setTime(0);
+            doc.playing = true;
+            setStatus(std::to_string(n) + tr(" animations added. Ctrl+Z removes them."));
+            showMotionLibrary = false;
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Close"), ImVec2(120 * uiScale, 0))) showMotionLibrary = false;
+    ImGui::End();
+}
+
 } // namespace osteon

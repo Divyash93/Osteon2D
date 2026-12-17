@@ -594,6 +594,7 @@ void Editor::frame(float dt) {
     if (showExport) exportDialog();
     if (showPacker) packerDialog();
     if (showAutoRig) autoRigDialog();
+    if (showMotionLibrary) motionLibraryDialog();
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
     deleteDialog();
@@ -719,6 +720,7 @@ void Editor::menuBar() {
         if (iconMenuItem(Icon::Animations, tr("Setup / Animate Mode"), "Ctrl+Tab")) doc.setMode(doc.mode == Mode::Setup ? Mode::Animate : Mode::Setup);
         ImGui::Separator();
         if (iconMenuItem(Icon::Bone, tr("Auto Rig..."))) showAutoRig = true;
+        if (iconMenuItem(Icon::Animations, tr("Motion Library..."))) showMotionLibrary = true;
         headerMenuEnd();
     }
     if (headerMenu(tr("Window"))) {

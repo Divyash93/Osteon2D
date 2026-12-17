@@ -1,6 +1,7 @@
 // Auto rig in a Document: bones are made for the images on the root bone, the images do not move, one undo step.
 #include "../Test.h"
 #include "Document.h"
+#include "MotionLibrary.h"
 #include <cmath>
 
 using namespace osteon;
@@ -108,4 +109,33 @@ TEST(autorig_doc_ik_moves_the_leg) {
     Vec2 tip = shin.localToWorld({doc.data.bones[doc.data.findBone("left ankle leg")].length, 0});
     CHECK_NEAR(tip.x, t.worldX, 0.5f);
     CHECK_NEAR(tip.y, t.worldY, 0.5f);
+}
+
+TEST(autorig_doc_then_motion_library) {
+    Document doc;
+    makeCharacter(doc);
+    std::string err;
+    doc.autoRig({}, err);
+    // The auto rig's bones are found by name: hips, torso, neck + head, two legs with IK, two arms, the hair.
+    RigRoles r = detectRigRoles(doc.data);
+    CHECK(r.hips == doc.data.findBone("hips"));
+    CHECK(r.head == doc.data.findBone("head"));
+    CHECK(r.neck.size() == 1);
+    CHECK(r.legs.size() == 2 && r.arms.size() == 2);
+    CHECK(r.legIk.size() == 2 && r.legIk[0] >= 0 && r.legIk[1] >= 0);
+    CHECK(r.flowing.size() == 1); // the hair
+    CHECK(r.facing == Facing::Front);
+    const size_t undo = doc.undoStack.size();
+    CHECK(doc.addMotions({"idle", "walk"}, {}, err) == 2);
+    CHECK(doc.data.animations.size() == 2);
+    CHECK(doc.data.animations[0].name == "Idle" && doc.data.animations[1].name == "Walk");
+    CHECK(doc.animation == 0);
+    CHECK(doc.undoStack.size() == undo + 1);
+    CHECK(doc.addMotions({"walk"}, {}, err) == 1);
+    CHECK(doc.data.animations.back().name != "Walk"); // a unique name
+    CHECK(doc.addMotions({"walk", "nonsense"}, {}, err) == -1);
+    CHECK(doc.data.animations.size() == 3); // nothing added
+    doc.undo();
+    doc.undo();
+    CHECK(doc.data.animations.empty());
 }

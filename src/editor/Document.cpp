@@ -1998,6 +1998,25 @@ std::vector<AutoRigPart> Document::autoRigParts(std::vector<int>* slots) const {
     return parts;
 }
 
+int Document::addMotions(const std::vector<std::string>& ids, const MotionOptions& options, std::string& error) {
+    if (ids.empty()) { error = "No motion chosen"; return -1; }
+    const RigRoles roles = detectRigRoles(data);
+    std::vector<Animation> made;
+    for (const std::string& id : ids) {
+        Animation a;
+        if (!makeMotion(data, roles, id, options, a, error)) return -1;
+        made.push_back(std::move(a));
+    }
+    checkpoint(made.size() == 1 ? "Add " + made[0].name + " motion" : "Add motions");
+    const int first = (int)data.animations.size();
+    for (Animation& a : made) {
+        a.name = data.uniqueAnimationName(a.name);
+        data.animations.push_back(std::move(a));
+    }
+    animation = first;
+    return (int)made.size();
+}
+
 int Document::autoRig(const AutoRigOptions& options, std::string& error) {
     std::vector<int> slots;
     std::vector<AutoRigPart> parts = autoRigParts(&slots);

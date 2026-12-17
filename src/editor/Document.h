@@ -2,6 +2,7 @@
 #pragma once
 #include "Animation.h"
 #include "AutoRig.h"
+#include "MotionLibrary.h"
 #include "SkeletonJson.h"
 #include "LottieExport.h"
 #include "WebExport.h"
@@ -266,6 +267,9 @@ struct Document {
     /** Makes bones for those slots (AutoRig.h), moves the slots onto them and adds the IK constraints. One undo step.
      *  Returns the number of bones made, or -1 with a reason. */
     int autoRig(const AutoRigOptions& options, std::string& error);
+    /** Adds library motions (MotionLibrary.h: "walk", "run"...) as new animations made for this rig, the first one becoming
+     *  current. One undo step. Returns how many were added, or -1 with the reason (nothing is added then). */
+    int addMotions(const std::vector<std::string>& ids, const MotionOptions& options, std::string& error);
 
     std::string editorState() const;      // JSON for the "osteon" block
     void applyEditorState(const std::string& json);

@@ -165,6 +165,7 @@ void Editor::playbackBar() {
             if (ImGui::Selectable(doc.data.animations[i].name.c_str(), (int)i == doc.animation)) { doc.animation = (int)i; doc.setTime(0); }
         ImGui::Separator();
         if (ImGui::Selectable(tr("+ New animation"))) newAnimation();
+        if (ImGui::Selectable(tr("+ From Motion Library..."))) showMotionLibrary = true;
         ImGui::EndCombo();
     }
     ImGui::SameLine(0, 10 * u);

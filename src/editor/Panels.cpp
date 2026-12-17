@@ -1925,6 +1925,7 @@ void Editor::animationsView() {
         ImGui::SameLine(0, 4 * u);
         if (iconButton("##animdel", Icon::Delete, tr("Delete"), false, ImVec2(74 * u, bh), "Delete the selected animation", IM_COL32(236, 100, 100, 255))) { doc.selection = {{SelType::Animation, doc.animation, ""}}; doc.deleteSelection(); }
         ImGui::EndDisabled();
+        if (iconButton("##animlib", Icon::Animations, tr("Motion Library"), false, ImVec2(-1, bh), "Ready-made idle, walk, run, jump... made for this rig")) showMotionLibrary = true;
     }
     ImGui::Separator();
     // Double-click an animation's name to rename it in place: Enter or clicking away keeps the new name, Esc cancels.
