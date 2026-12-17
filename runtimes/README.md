@@ -71,7 +71,7 @@ Left out of the file (a warning is shown in the status bar): slider constraints 
 
 ## Unity quick start
 
-1. Package Manager > Add package from disk > `runtimes/unity/com.osteon2d.runtime/package.json` (or copy the folder into `Packages/`).
+1. Package Manager > + > **Add package from git URL** > `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.0` (or **Add package from tarball** with `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases)). Samples > Basic has a ready character.
 2. Export from Osteon2D: File > Export > JSON, and Tools > Texture Packer (writes `name.atlas` + PNG pages). Put the files in one folder of your project.
 3. Select the skeleton file in the Project window: right click > Create > Osteon2D > Skeleton Data From Selection.
 4. GameObject > Osteon2D > Skeleton Animation, assign the data asset and an animation name. Press Play.
@@ -89,7 +89,7 @@ Add `OsteonBoneFollower` to any object to attach it to a bone.
 
 ## Godot quick start
 
-1. Copy `runtimes/godot/addons/osteon2d` into your project's `addons/` folder and enable the plugin (optional: the nodes register themselves).
+1. Unzip `Osteon2D-Godot-<version>.zip` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases) into your project (it holds `addons/osteon2d`) and enable the plugin (optional: the nodes register themselves).
 2. Put the exported JSON (or `.osteon`), `.atlas` and page PNGs in your project.
 3. Add an **Osteon2DSprite** node, set `skeleton_path` and `atlas_path`, pick a `skin` and an `animation`.
 4. For exported games, add `*.osteon, *.json, *.atlas` to Project > Export > Resources > "Filters to export non-resource files".

@@ -49,13 +49,15 @@ jobs:
           $notes = "Checksums (SHA-256) of the files are in SHA256SUMS.txt.`n`n$signed"
           $file = "docs/release-notes/${{ github.ref_name }}.md"   # written for each release, e.g. docs/release-notes/v0.2.0.md
           if (Test-Path $file) { $notes = (Get-Content $file -Raw) + "`n---`n" + $notes }
-          gh release create '${{ github.ref_name }}' --draft --title "Osteon ${{ github.ref_name }}" --notes $notes (Get-ChildItem dist/*.zip).FullName dist/OsteonSetup.exe dist/SHA256SUMS.txt
+          $files = @((Get-ChildItem dist/*.zip, dist/*.tgz).FullName) + @('dist/OsteonSetup.exe', 'dist/SHA256SUMS.txt')
+          gh release create '${{ github.ref_name }}' --draft --title "Osteon ${{ github.ref_name }}" --notes $notes $files
       - name: Keep the files
         uses: actions/upload-artifact@v4
         with:
           name: Osteon-release-${{ github.sha }}
           path: |
             dist/*.zip
+            dist/*.tgz
             dist/OsteonSetup.exe
             dist/SHA256SUMS.txt
           retention-days: 30

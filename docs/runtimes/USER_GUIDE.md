@@ -33,7 +33,8 @@ Every runtime needs three things from the editor: the skeleton, the atlas and it
 
 ### Install
 
-1. Copy `runtimes/godot/addons/osteon2d` into your project, so you have `res://addons/osteon2d/`.
+1. Download `Osteon2D-Godot-<version>.zip` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases) and unzip it into your project, so you have `res://addons/osteon2d/`.
+   (Or copy `runtimes/godot/addons/osteon2d` from the source code.)
 2. Optional: enable it under **Project > Project Settings > Plugins**. The nodes also work without it, because they register themselves with `class_name`.
 
 ### Show a character
@@ -119,8 +120,14 @@ Godot does not pack unknown file types by default. Under **Project > Export > Re
 
 ### Install
 
-1. Open **Window > Package Manager**, click **+**, choose **Add package from disk...** and pick `runtimes/unity/com.osteon2d.runtime/package.json`.
-   Or copy the `com.osteon2d.runtime` folder into your project's `Packages/` folder.
+Open **Window > Package Manager**, click **+**, then one of:
+
+- **Add package from git URL...** and paste `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.0`
+  (change `v0.2.0` to the release you want, or leave out `#v0.2.0` for the newest code);
+- **Add package from tarball...** and pick `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases);
+- **Add package from disk...** and pick `runtimes/unity/com.osteon2d.runtime/package.json` in the source code.
+
+Then, in the Package Manager, select **Osteon2D Runtime > Samples > Basic > Import** for a ready-made character to try.
 
 ### Show a character
 

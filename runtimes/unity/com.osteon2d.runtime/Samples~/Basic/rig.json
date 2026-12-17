@@ -1,0 +1,403 @@
+{
+ "skeleton": {
+  "hash": "osteon-picture-rig",
+  "spine": "4.2.0",
+  "x": 0,
+  "y": 0,
+  "width": 0,
+  "height": 0,
+  "images": "./images/"
+ },
+ "bones": [
+  {
+   "name": "root"
+  },
+  {
+   "name": "hip",
+   "parent": "root"
+  },
+  {
+   "name": "torso",
+   "parent": "hip",
+   "rotation": 90,
+   "length": 140
+  },
+  {
+   "name": "head",
+   "parent": "torso",
+   "x": 140,
+   "length": 80
+  },
+  {
+   "name": "upper_arm",
+   "parent": "torso",
+   "x": 120,
+   "y": -55,
+   "rotation": -170,
+   "length": 80
+  },
+  {
+   "name": "lower_arm",
+   "parent": "upper_arm",
+   "x": 80,
+   "rotation": 20,
+   "length": 70
+  },
+  {
+   "name": "hand_target",
+   "parent": "root",
+   "x": 95,
+   "y": -10
+  },
+  {
+   "name": "cape1",
+   "parent": "root",
+   "y": 120,
+   "rotation": -90,
+   "length": 80
+  },
+  {
+   "name": "cape2",
+   "parent": "cape1",
+   "x": 80,
+   "length": 80
+  }
+ ],
+ "slots": [
+  {
+   "name": "cape",
+   "bone": "cape1",
+   "attachment": "cape"
+  },
+  {
+   "name": "upper_arm",
+   "bone": "upper_arm",
+   "attachment": "upper_arm"
+  },
+  {
+   "name": "torso",
+   "bone": "torso",
+   "attachment": "torso"
+  },
+  {
+   "name": "lower_arm",
+   "bone": "lower_arm",
+   "attachment": "lower_arm"
+  },
+  {
+   "name": "head",
+   "bone": "head",
+   "attachment": "head"
+  },
+  {
+   "name": "eye",
+   "bone": "head",
+   "attachment": "eye_open"
+  }
+ ],
+ "ik": [
+  {
+   "name": "arm_ik",
+   "bones": [
+    "upper_arm",
+    "lower_arm"
+   ],
+   "target": "hand_target"
+  }
+ ],
+ "skins": [
+  {
+   "name": "default",
+   "attachments": {
+    "cape": {
+     "cape": {
+      "type": "mesh",
+      "uvs": [
+       0.0,
+       0.0,
+       1.0,
+       0.0,
+       1.0,
+       0.5,
+       1.0,
+       1.0,
+       0.0,
+       1.0,
+       0.0,
+       0.5
+      ],
+      "triangles": [
+       0,
+       1,
+       2,
+       0,
+       2,
+       5,
+       5,
+       2,
+       3,
+       5,
+       3,
+       4
+      ],
+      "vertices": [
+       1,
+       7,
+       0,
+       -50,
+       1.0,
+       1,
+       7,
+       0,
+       50,
+       1.0,
+       2,
+       7,
+       80,
+       50,
+       0.5,
+       8,
+       0,
+       50,
+       0.5,
+       1,
+       8,
+       80,
+       50,
+       1.0,
+       1,
+       8,
+       80,
+       -50,
+       1.0,
+       2,
+       7,
+       80,
+       -50,
+       0.5,
+       8,
+       0,
+       -50,
+       0.5
+      ],
+      "hull": 6,
+      "width": 100,
+      "height": 160
+     }
+    },
+    "upper_arm": {
+     "upper_arm": {
+      "x": 40,
+      "width": 90,
+      "height": 30
+     }
+    },
+    "torso": {
+     "torso": {
+      "x": 70,
+      "rotation": -90,
+      "width": 100,
+      "height": 140
+     }
+    },
+    "lower_arm": {
+     "lower_arm": {
+      "x": 35,
+      "width": 80,
+      "height": 26
+     }
+    },
+    "head": {
+     "head": {
+      "x": 40,
+      "rotation": -90,
+      "width": 80,
+      "height": 80
+     }
+    },
+    "eye": {
+     "eye_open": {
+      "x": 45,
+      "y": -15,
+      "rotation": -90,
+      "width": 24,
+      "height": 14
+     },
+     "eye_closed": {
+      "x": 45,
+      "y": -15,
+      "rotation": -90,
+      "width": 24,
+      "height": 14
+     }
+    }
+   }
+  }
+ ],
+ "animations": {
+  "test": {
+   "bones": {
+    "hip": {
+     "rotate": [
+      {
+       "value": 0,
+       "curve": [
+        0.2,
+        0,
+        0.3,
+        8
+       ]
+      },
+      {
+       "time": 0.5,
+       "value": 8
+      },
+      {
+       "time": 1,
+       "value": 0
+      }
+     ],
+     "translate": [
+      {
+       "x": 0,
+       "y": 0
+      },
+      {
+       "time": 0.5,
+       "x": 10,
+       "y": 5
+      }
+     ]
+    },
+    "head": {
+     "scale": [
+      {
+       "x": 1,
+       "y": 1
+      },
+      {
+       "time": 0.5,
+       "x": 1.15,
+       "y": 0.9
+      }
+     ]
+    },
+    "cape1": {
+     "rotate": [
+      {
+       "value": 0
+      },
+      {
+       "time": 0.5,
+       "value": 25
+      },
+      {
+       "time": 1,
+       "value": -10
+      }
+     ]
+    },
+    "cape2": {
+     "rotate": [
+      {
+       "value": 0
+      },
+      {
+       "time": 0.5,
+       "value": -30
+      }
+     ]
+    },
+    "hand_target": {
+     "translate": [
+      {
+       "x": 0,
+       "y": 0
+      },
+      {
+       "time": 0.5,
+       "x": -30,
+       "y": 40
+      }
+     ]
+    }
+   },
+   "slots": {
+    "torso": {
+     "rgba": [
+      {
+       "color": "ffffffff"
+      },
+      {
+       "time": 0.5,
+       "color": "ff8080ff"
+      }
+     ]
+    },
+    "eye": {
+     "attachment": [
+      {
+       "name": "eye_open"
+      },
+      {
+       "time": 0.45,
+       "name": "eye_closed"
+      },
+      {
+       "time": 0.7,
+       "name": "eye_open"
+      }
+     ]
+    }
+   },
+   "drawOrder": [
+    {
+     "time": 0.6,
+     "offsets": [
+      {
+       "slot": "cape",
+       "offset": 3
+      }
+     ]
+    }
+   ]
+  },
+  "wave": {
+   "bones": {
+    "head": {
+     "rotate": [
+      {
+       "value": 0
+      },
+      {
+       "time": 0.4,
+       "value": -15
+      },
+      {
+       "time": 0.8,
+       "value": 0
+      }
+     ]
+    },
+    "hip": {
+     "translate": [
+      {
+       "x": 0,
+       "y": 0
+      },
+      {
+       "time": 0.4,
+       "x": 0,
+       "y": -8
+      },
+      {
+       "time": 0.8,
+       "x": 0,
+       "y": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

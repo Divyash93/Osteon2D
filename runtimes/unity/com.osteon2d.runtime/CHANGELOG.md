@@ -1,0 +1,9 @@
+# Changelog
+
+## [0.2.0] - 2026-12-17
+- Installable from a git URL or a tarball (the package now carries its Unity .meta files).
+- Basic sample (Package Manager > Samples).
+- Plays the same poses as the Osteon2D 0.2.0 editor (checked on every change).
+
+## [0.1.0] - 2026-11-05
+- First release: SkeletonAnimation (MeshRenderer), skeleton data asset and importers, bone follower, default and tint-black shaders, clipping, skins, mixing and events.

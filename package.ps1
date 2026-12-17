@@ -2,7 +2,8 @@
 #   dist\Osteon\                       portable folder (Osteon.exe + README)
 #   dist\Osteon-<version>-win64.zip    portable zip
 #   dist\OsteonSetup.exe               per-user setup wizard (installer\setup.cpp, branded)
-#   dist\SHA256SUMS.txt                checksums of the zip and the setup, published with each release
+#   dist\com.osteon2d.runtime-<v>.tgz, Osteon2D-Godot/Web/C-<v>.zip   the runtimes (tools\package_runtimes.ps1)
+#   dist\SHA256SUMS.txt                checksums of every file above, published with each release
 #
 # The version comes from src\editor\app.rc (ProductVersion); src\editor\Update.h must say the same (a test checks it).
 #
@@ -68,8 +69,12 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$dist\OsteonSetup.exe")) { throw 'B
 Sign-File "$dist\OsteonSetup.exe"
 if (-not $signing) { Write-Warning 'Not signed: Windows SmartScreen will warn people who download these files (see the top of package.ps1)' }
 
+# The game-engine runtimes (Unity, Godot, web, C) as their own downloads.
+& "$root\tools\package_runtimes.ps1" -OutDir $dist
+
 # Checksums: people (and the release page) can check a download is the file that was built.
-$sums = foreach ($f in @($zip, "$dist\OsteonSetup.exe")) {
+$runtimes = Get-ChildItem $dist -File | Where-Object { $_.Name -like 'com.osteon2d.runtime-*.tgz' -or $_.Name -like 'Osteon2D-*.zip' } | ForEach-Object { $_.FullName }
+$sums = foreach ($f in @($zip, "$dist\OsteonSetup.exe") + $runtimes) {
     '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf)
 }
 Set-Content -Path (Join-Path $dist 'SHA256SUMS.txt') -Value $sums -Encoding ascii

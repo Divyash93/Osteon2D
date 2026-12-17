@@ -1,4 +1,5 @@
 @tool
+@icon("res://addons/osteon2d/icon.svg")
 class_name Osteon2DSprite
 extends Node2D
 ## Plays a skeleton exported from Osteon2D (Spine 4.2 JSON or an .osteon project, plus its libGDX .atlas and page images).

@@ -1,4 +1,5 @@
 @tool
+@icon("res://addons/osteon2d/icon.svg")
 class_name Osteon2DBoneFollower
 extends Node2D
 ## Makes this node follow a bone of an Osteon2DSprite (weapon in hand, particles on a hip ...). Place it as a sibling or child

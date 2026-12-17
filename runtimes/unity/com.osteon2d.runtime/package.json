@@ -1,10 +1,29 @@
 {
   "name": "com.osteon2d.runtime",
   "displayName": "Osteon2D Runtime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "unity": "2021.3",
   "description": "Plays skeletal animations exported from Osteon2D (Spine 4.2 JSON + libGDX atlas) in Unity: MeshRenderer based SkeletonAnimation, bone followers, skins, mixing, events, clipping, tint black and blend modes.",
-  "keywords": ["2d", "skeletal", "animation", "osteon2d", "spine-json"],
-  "author": { "name": "Osteon2D contributors", "url": "https://github.com/Divyash93/Osteon2D" },
-  "license": "SEE LICENSE IN LICENSE.md"
+  "keywords": [
+    "2d",
+    "skeletal",
+    "animation",
+    "osteon2d",
+    "spine-json"
+  ],
+  "author": {
+    "name": "Osteon2D contributors",
+    "url": "https://github.com/Divyash93/Osteon2D"
+  },
+  "license": "SEE LICENSE IN LICENSE.md",
+  "documentationUrl": "https://github.com/Divyash93/Osteon2D/blob/main/docs/runtimes/USER_GUIDE.md",
+  "changelogUrl": "https://github.com/Divyash93/Osteon2D/blob/next/runtimes/unity/com.osteon2d.runtime/CHANGELOG.md",
+  "licensesUrl": "https://github.com/Divyash93/Osteon2D/blob/main/LICENSE",
+  "samples": [
+    {
+      "displayName": "Basic",
+      "description": "A small character with two animations, ready to play.",
+      "path": "Samples~/Basic"
+    }
+  ]
 }
