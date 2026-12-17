@@ -24,7 +24,7 @@ Rig characters with bones, deform them with meshes and weights, and animate them
 
 ---
 
-<p align="center"><img src="docs/images/editor-animate.png" alt="The Osteon2D editor animating a rigged character on the dopesheet" width="900"></p>
+<p align="center"><img src="docs/images/editor-animate.png" alt="The Osteon2D editor animating the sample character's walk on the dopesheet" width="900"></p>
 
 ## What is Osteon2D?
 
@@ -59,6 +59,9 @@ Bug reports and suggestions are very welcome. Every one helps make Osteon2D bett
   <img src="docs/images/showcase2-jump.gif" alt="Sample character: jump" width="23%">
 </p>
 
+<p align="center"><img src="docs/images/editor-setup.png" alt="The sample character in Setup mode, with its bone tree and a selected mesh" width="900"></p>
+<p align="center"><sub>The sample character in Setup mode: the bone tree on the right, and the bending mesh of the front thigh selected.</sub></p>
+
 **CyberCoat:** everything below was rigged and animated in Osteon2D: one character (CyberCoat, 66 bones, 42 slots, 37 animations) with a cape that follows through, a hoverboard, an axe with a glowing trail and impact effects. The GIFs are rendered from the project.
 
 <p align="center">
@@ -66,9 +69,6 @@ Bug reports and suggestions are very welcome. Every one helps make Osteon2D bett
   <img src="docs/images/showcase-armed-idle.gif" alt="Armed idle" width="31%">
   <img src="docs/images/showcase-death.gif" alt="Hit and thrown back" width="31%">
 </p>
-
-<p align="center"><img src="docs/images/editor-setup.png" alt="The same character in Setup mode, with its bone hierarchy" width="900"></p>
-<p align="center"><sub>The same character in Setup mode: the bone hierarchy over the artwork.</sub></p>
 
 ## Download
 
