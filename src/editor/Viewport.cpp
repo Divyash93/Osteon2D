@@ -81,6 +81,7 @@ void Editor::viewport() {
     RenderOptions opt = renderOptions();
     gfx.begin(viewRT, camX, camY, zoom, opt);
     auto imagePath = [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); };
+    drawReferences(false);
     if (ghosting && doc.mode == Mode::Animate && doc.currentAnimation()) {
         Skeleton ghost(doc.data);
         ghost.skin = doc.skin;
@@ -102,6 +103,7 @@ void Editor::viewport() {
         }
     }
     if (showImages) gfx.drawSkeleton(doc.sk, imagePath, opt);
+    drawReferences(true);
     gfx.end();
     ImGui::Image((ImTextureID)viewRT.srv, vpSize);
     vpHovered = ImGui::IsItemHovered();

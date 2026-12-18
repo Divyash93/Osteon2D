@@ -77,6 +77,8 @@ public:
     void begin(RenderTarget& rt, float camX, float camY, float zoom, const RenderOptions& opt);
     /** `imagePath(attachment, sequenceIndex)` resolves an attachment's image file (-1 = setup frame). */
     void drawSkeleton(const Skeleton& sk, const std::function<std::string(const Attachment&, int)>& imagePath, const RenderOptions& opt);
+    /** One textured quad (corners in world units: bottom-left, top-left, top-right, bottom-right) at `alpha`. */
+    void drawImage(ID3D11ShaderResourceView* srv, const float world[8], float alpha);
     void end();
     /** Reads the target back as straight-alpha RGBA. */
     std::vector<uint8_t> readback(RenderTarget& rt);

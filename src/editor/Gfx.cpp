@@ -611,6 +611,21 @@ void Gfx::drawSkeleton(const Skeleton& sk, const std::function<std::string(const
     if (clipping) endClip();
 }
 
+void Gfx::drawImage(ID3D11ShaderResourceView* srv, const float world[8], float alpha) {
+    if (!srv || !current) return;
+    if (srv != batchTex || batchBlend != BlendMode::Normal) {
+        flush();
+        batchTex = srv;
+        if (batchBlend != BlendMode::Normal) { batchBlend = BlendMode::Normal; setBlend(BlendMode::Normal); }
+    }
+    const uint32_t lc = Color(1, 1, 1, std::clamp(alpha, 0.0f, 1.0f)).toABGR();
+    const float uv[8] = {0, 1, 0, 0, 1, 0, 1, 1};
+    const uint32_t base = (uint32_t)verts.size();
+    for (int i = 0; i < 4; i++) verts.push_back({world[i * 2], world[i * 2 + 1], uv[i * 2], uv[i * 2 + 1], lc, 0});
+    for (int t : {0, 1, 2, 2, 3, 0}) indices.push_back(base + t);
+    flush();
+}
+
 void Gfx::end() {
     flush();
     ID3D11RenderTargetView* none = nullptr;

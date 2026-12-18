@@ -1,6 +1,9 @@
 // The editor application: owns the document, renderer and all views (Dear ImGui, docked).
 #pragma once
 #include "Document.h"
+#include "Ease.h"
+#include "MediaReader.h"
+#include <memory>
 #include <cmath>
 #include <map>
 #include <set>
@@ -52,7 +55,35 @@ struct Editor {
     bool ghostAtKeys = false;            // ghosts at the neighbouring keys instead of every few frames
     int ghostSides = 0;                  // 0 before and after, 1 before only, 2 after only
     Color ghostBefore{0.55f, 0.75f, 1, 1}, ghostAfter{1, 0.65f, 0.55f, 1};
-    void ghostMenu();                    // the quick onion skin settings (right-click on the ghosting button)
+    void ghostMenu();
+    // Reference layers (View pictures, image sequences and videos to animate over), animation layers and the audio track.
+    bool showReferences = false, showAnimLayers = false;
+    struct RefView {
+        VideoReader video;
+        bool videoTried = false;
+        std::vector<uint8_t> frame;
+        ID3D11ShaderResourceView* srv = nullptr;
+        std::vector<std::string> sequence;
+        std::string error;
+        ~RefView() { if (srv) srv->Release(); }
+    };
+    std::map<std::string, std::unique_ptr<RefView>> refViews; // by kind + path
+    int refSelected = -1;
+    RefView& refView(const Document::ReferenceLayer& r);
+    void referencesWindow();
+    void drawReferences(bool front);
+    void addReference(Document::ReferenceLayer::Kind kind);
+    void layersWindow();
+    char bakeName[64] = "";
+    std::string waveformPath, waveformError;
+    AudioSummary waveform;
+    const AudioSummary* currentWaveform();
+    void audioPopup();
+    void chooseAudioTrack();
+    bool trackOn = false;
+    float trackLast = 0;
+    int trackAnim = -1;
+    void audioTrackTick(float newTime);                    // the quick onion skin settings (right-click on the ghosting button)
     bool autoKeyDefault = false;              // Auto Key state for new and opened projects (Settings > User interface)
     int panelOpacity = 80;                     // percent: the floating toolbar's background (Settings > User interface)
 
@@ -181,6 +212,18 @@ struct Editor {
     float simplifyTolerance = 1;         // Simplify keys: allowed error (x the base: half a degree, half a pixel...)
     int simplifyScope = 2;               // 0 rows of the selected keys, 1 rows shown, 2 the whole animation
     void simplifyKeysPopup();
+    int mirrorWhat = 0;                  // Mirror: 0 the pose at this frame, 1 a mirrored copy of the animation, 2 the animation in place
+    bool mirrorFlip = false, mirrorSelected = false;
+    void mirrorPopup();
+    std::vector<EasePreset> userEases;   // saved in ease_presets.json in the settings folder
+    bool userEasesLoaded = false;
+    char easeName[64] = "";
+    void easePopup();
+    void applyEaseToSelection(const EasePreset& e);
+    bool loopSmooth = true;
+    int loopScope = 0;                   // 0 every row, 1 rows of the selected keys
+    int loopOffsetFrames = 3;
+    void loopPopup();
     bool dopeAdjust = false;            // Adjust: a transform tool shifts all the selected keys by the same amount
     bool dopeShowToolbar = true, dopeShowRows = true; // view settings
     enum DopeFilter { FilterCurrentTool, FilterRotate, FilterTranslate, FilterScale, FilterShear, FilterAttachment, FilterColor, FilterDeform,

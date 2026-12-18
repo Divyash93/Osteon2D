@@ -4,6 +4,7 @@
 #include "SizeLimits.h"
 #include "Psd.h"
 #include "LayeredImage.h"
+#include "KeyReduce.h"
 #include "SkeletonBinary.h"
 #include "Update.h"
 #include "Util.h"
@@ -155,8 +156,8 @@ void Document::updatePose(float physicsDelta) {
         }
         simTime = time; simAnim = animation; simInvalid = false;
     }
-    sk.setToSetupPose();
-    if (anim) applyAnimation(*anim, sk, time, time, false, nullptr, 1, MixBlend::Setup);
+    if (anim) applyLayered(sk, time);
+    else sk.setToSetupPose();
     for (auto& [bi, p] : pending) {
         if (bi >= (int)sk.bones.size()) continue;
         Bone& b = sk.bones[bi];
@@ -987,7 +988,10 @@ bool Document::renameSelection(const std::string& n) {
     case SelType::Animation: {
         if (taken(data.animations, p.index)) return false;
         checkpoint("Rename");
-        for (auto& sl : data.sliders) if (sl.animation == data.animations[p.index].name) sl.animation = n;
+        const std::string old = data.animations[p.index].name;
+        for (auto& sl : data.sliders) if (sl.animation == old) sl.animation = n;
+        for (auto& l : previewLayers) if (l.animation == old) l.animation = n;
+        if (auto it = audioTracks.find(old); it != audioTracks.end()) { AudioTrack t = it->second; audioTracks.erase(it); audioTracks[n] = t; }
         data.animations[p.index].name = n;
         return true;
     }
@@ -1102,6 +1106,160 @@ int Document::createAnimation(const std::string& name) {
     a.name = data.uniqueAnimationName(name);
     data.animations.push_back(a);
     animation = (int)data.animations.size() - 1;
+    return animation;
+}
+
+int Document::mirror(int what, const MirrorOptions& o, bool selectedOnly) {
+    if (!currentAnimation()) return -1;
+    commitEdit();
+    const MirrorMap map = mirrorMap(data);
+    std::vector<bool> bones(data.bones.size(), !selectedOnly);
+    if (selectedOnly)
+        for (int b : selectedBones())
+            if (b >= 0 && b < (int)bones.size()) { bones[b] = true; bones[map.bones[b]] = true; }
+    auto timelineWanted = [&](const Timeline& tl) -> bool {
+        if (!selectedOnly) return true;
+        if (isBoneTimeline(tl.type)) return tl.target >= 0 && tl.target < (int)bones.size() && bones[tl.target];
+        if (isSlotTimeline(tl.type)) return tl.target >= 0 && tl.target < (int)data.slots.size() && bones[data.slots[tl.target].bone];
+        if (tl.type == TimelineType::Ik && tl.target >= 0 && tl.target < (int)data.ik.size()) return bones[data.ik[tl.target].target];
+        return false;
+    };
+    if (what == 0) {
+        checkpoint("Mirror pose");
+        const int n = mirrorPose(data, *currentAnimation(), time, o, [&](int b) { return bones[b]; });
+        updatePose();
+        return n;
+    }
+    if (what == 1) {
+        checkpoint("Mirror animation");
+        Animation copy = *currentAnimation();
+        copy.name = data.uniqueAnimationName(copy.name + " mirrored");
+        const Animation& src = copy;
+        std::vector<bool> want;
+        for (auto& tl : src.timelines) want.push_back(timelineWanted(tl));
+        const int n = mirrorAnimation(data, copy, o, [&](int i) { return want[i]; });
+        data.animations.push_back(std::move(copy));
+        animation = (int)data.animations.size() - 1;
+        updatePose();
+        return n;
+    }
+    checkpoint("Mirror animation");
+    Animation& an = *currentAnimation();
+    std::vector<bool> want;
+    for (auto& tl : an.timelines) want.push_back(timelineWanted(tl));
+    const int n = mirrorAnimation(data, an, o, [&](int i) { return want[i]; });
+    updatePose();
+    return n;
+}
+
+std::vector<std::string> Document::imageSequence(const std::string& oneFrame) {
+    // name + number + extension; the other files of the folder with the same name and extension.
+    const std::string dir = parentDir(oneFrame), file = fileName(oneFrame);
+    const size_t dot = file.rfind('.');
+    const std::string ext = dot == std::string::npos ? "" : file.substr(dot);
+    const std::string stem = file.substr(0, file.size() - ext.size());
+    size_t d = stem.size();
+    while (d > 0 && std::isdigit((unsigned char)stem[d - 1])) d--;
+    if (d == stem.size()) return {oneFrame};
+    const std::string prefix = stem.substr(0, d);
+    std::vector<std::pair<long long, std::string>> found;
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(std::filesystem::path(std::u8string(dir.begin(), dir.end())), ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        const std::u8string u = e.path().filename().u8string();
+        const std::string n(u.begin(), u.end());
+        if (n.size() <= prefix.size() + ext.size() || n.compare(0, prefix.size(), prefix) != 0 || n.compare(n.size() - ext.size(), ext.size(), ext) != 0) continue;
+        const std::string digits = n.substr(prefix.size(), n.size() - prefix.size() - ext.size());
+        if (digits.empty() || digits.size() > 12 || !std::all_of(digits.begin(), digits.end(), [](char c) { return std::isdigit((unsigned char)c) != 0; })) continue;
+        found.push_back({std::stoll(digits), joinPath(dir, n)});
+    }
+    std::sort(found.begin(), found.end());
+    std::vector<std::string> out;
+    for (auto& f : found) out.push_back(f.second);
+    if (out.empty()) out.push_back(oneFrame);
+    return out;
+}
+
+void Document::applyLayered(Skeleton& s, float t) {
+    s.setToSetupPose();
+    Animation* anim = currentAnimation();
+    bool layered = false;
+    for (const PreviewLayer& l : previewLayers) {
+        if (!l.on || l.alpha <= 0) continue;
+        const int ai = data.findAnimation(l.animation);
+        if (ai < 0 || &data.animations[ai] == anim) continue;
+        const Animation& la = data.animations[ai];
+        const float d = la.duration();
+        const float lt = d > 0 ? std::fmod(t, d) : 0; // layers loop
+        applyAnimation(la, s, lt, lt, false, nullptr, l.alpha, l.additive ? MixBlend::Add : (layered ? MixBlend::Replace : MixBlend::Setup));
+        layered = true;
+    }
+    // The edited animation goes on top; with layers under it, bones it does not key keep the layers' pose.
+    if (anim) applyAnimation(*anim, s, t, t, false, nullptr, 1, layered ? MixBlend::Replace : MixBlend::Setup);
+}
+
+int Document::bakeLayers(const std::string& name) {
+    Animation* anim = currentAnimation();
+    if (!anim) return -1;
+    commitEdit();
+    float duration = anim->duration();
+    for (const PreviewLayer& l : previewLayers) {
+        const int ai = data.findAnimation(l.animation);
+        if (l.on && ai >= 0) duration = std::max(duration, duration > 0 ? 0.0f : data.animations[ai].duration());
+    }
+    if (duration <= 0) return -1;
+    checkpoint("Bake layers");
+    anim = currentAnimation();
+    Animation baked;
+    baked.name = data.uniqueAnimationName(name);
+    // The rows that are not bone transforms come from the edited animation as they are.
+    for (const Timeline& tl : anim->timelines)
+        if (!isBoneTimeline(tl.type) || tl.type == TimelineType::Inherit) baked.timelines.push_back(tl);
+    Skeleton s;
+    s.skin = skin;
+    s.build(data);
+    const float fps = std::max(1.0f, data.fps);
+    const int frames = (int)std::ceil(duration * fps - 1e-4f);
+    const int nb = (int)data.bones.size();
+    std::vector<Timeline> rot(nb), mov(nb), scl(nb), shr(nb);
+    for (int b = 0; b < nb; b++) {
+        rot[b].type = TimelineType::Rotate; mov[b].type = TimelineType::Translate;
+        scl[b].type = TimelineType::Scale; shr[b].type = TimelineType::Shear;
+        rot[b].target = mov[b].target = scl[b].target = shr[b].target = b;
+    }
+    for (int f = 0; f <= frames; f++) {
+        const float t = std::min(duration, f / fps);
+        applyLayered(s, t);
+        for (int b = 0; b < nb; b++) {
+            const Bone& bone = s.bones[b];
+            const BoneData& bd = data.bones[b];
+            auto key = [&](Timeline& tl, float a, float c) { Key k; k.time = t; k.v[0] = a; k.v[1] = c; tl.keys.push_back(k); };
+            key(rot[b], bone.rotation - bd.rotation, 0);
+            key(mov[b], bone.x - bd.x, bone.y - bd.y);
+            key(scl[b], bd.scaleX != 0 ? bone.scaleX / bd.scaleX : 1, bd.scaleY != 0 ? bone.scaleY / bd.scaleY : 1);
+            key(shr[b], bone.shearX - bd.shearX, bone.shearY - bd.shearY);
+        }
+    }
+    // Keep only the rows that leave the setup pose.
+    auto matters = [](const Timeline& tl, float rest) {
+        const int n = timelineValueCount(tl.type);
+        for (auto& k : tl.keys)
+            for (int v = 0; v < n; v++) if (std::fabs(k.v[v] - rest) > 1e-4f) return true;
+        return false;
+    };
+    for (int b = 0; b < nb; b++) {
+        if (matters(rot[b], 0)) baked.timelines.push_back(rot[b]);
+        if (matters(mov[b], 0)) baked.timelines.push_back(mov[b]);
+        if (matters(scl[b], 1)) baked.timelines.push_back(scl[b]);
+        if (matters(shr[b], 0)) baked.timelines.push_back(shr[b]);
+    }
+    KeyReduceOptions o;
+    o.loop = loop;
+    o.duration = duration;
+    reduceKeys(baked, o);
+    data.animations.push_back(std::move(baked));
+    animation = (int)data.animations.size() - 1;
+    updatePose();
     return animation;
 }
 
@@ -1401,6 +1559,9 @@ void Document::newProject() {
     imagesDir.clear();
     imageNames.clear();
     layeredSources.clear();
+    references.clear();
+    audioTracks.clear();
+    previewLayers.clear();
     undoStack.clear(); redoStack.clear(); openEdit.reset();
     selection.clear(); clearPending();
     mode = Mode::Setup; animation = -1; time = 0; skin = 0; playing = false;
@@ -1499,6 +1660,19 @@ std::string Document::editorState(const std::string& projectDir) const {
             js["layers"].push_back({{"name", L.name}, {"image", L.image}, {"bounds", {L.left, L.top, L.right, L.bottom}}, {"hash", std::to_string(L.hash)}});
         j["layeredSources"].push_back(js);
     }
+    for (const ReferenceLayer& r : references) {
+        nlohmann::json jr = {{"kind", (int)r.kind}, {"path", r.path}, {"x", r.x}, {"y", r.y}, {"scale", r.scale}, {"rotation", r.rotation},
+                             {"opacity", r.opacity}, {"visible", r.visible}, {"front", r.front}, {"startFrame", r.startFrame}, {"rate", r.rate}};
+        if (!rel(r.path).empty()) jr["relPath"] = rel(r.path);
+        j["references"].push_back(jr);
+    }
+    for (const auto& [anim, t] : audioTracks) {
+        nlohmann::json ja = {{"animation", anim}, {"path", t.path}, {"offset", t.offset}, {"volume", t.volume}, {"mute", t.mute}};
+        if (!rel(t.path).empty()) ja["relPath"] = rel(t.path);
+        j["audioTracks"].push_back(ja);
+    }
+    for (const PreviewLayer& l : previewLayers)
+        j["previewLayers"].push_back({{"animation", l.animation}, {"alpha", l.alpha}, {"additive", l.additive}, {"on", l.on}});
     return j.dump();
 }
 
@@ -1549,6 +1723,51 @@ void Document::applyEditorState(const std::string& text) {
                 if (!s.path.empty() && !s.outDir.empty()) layeredSources.push_back(std::move(s));
             }
         }
+        const std::string projDir = projectPath.empty() ? "" : parentDir(projectPath);
+        auto num = [](const nlohmann::json& o, const char* k, float def) { return o.contains(k) && o[k].is_number() ? o[k].get<float>() : def; };
+        auto flag = [](const nlohmann::json& o, const char* k, bool def) { return o.contains(k) && o[k].is_boolean() ? o[k].get<bool>() : def; };
+        auto text = [](const nlohmann::json& o, const char* k) { return o.contains(k) && o[k].is_string() ? o[k].get<std::string>() : std::string(); };
+        auto findFile = [&](const nlohmann::json& o) { // the stored path, or the same file next to a moved project
+            std::string p = text(o, "path");
+            if (!projDir.empty() && !text(o, "relPath").empty() && !fileExists(p)) p = joinPath(projDir, text(o, "relPath"));
+            return p;
+        };
+        references.clear();
+        if (j.contains("references") && j["references"].is_array())
+            for (auto& jr : j["references"]) {
+                if (!jr.is_object()) continue;
+                ReferenceLayer r;
+                r.kind = (ReferenceLayer::Kind)std::clamp((int)num(jr, "kind", 0), 0, 2);
+                r.path = findFile(jr);
+                r.x = num(jr, "x", 0); r.y = num(jr, "y", 0);
+                r.scale = num(jr, "scale", 1); r.rotation = num(jr, "rotation", 0);
+                r.opacity = std::clamp(num(jr, "opacity", 0.5f), 0.0f, 1.0f);
+                r.visible = flag(jr, "visible", true); r.front = flag(jr, "front", false);
+                r.startFrame = num(jr, "startFrame", 0); r.rate = std::max(0.0f, num(jr, "rate", 0));
+                if (!r.path.empty() && std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.scale)) references.push_back(r);
+            }
+        audioTracks.clear();
+        if (j.contains("audioTracks") && j["audioTracks"].is_array())
+            for (auto& ja : j["audioTracks"]) {
+                if (!ja.is_object() || text(ja, "animation").empty()) continue;
+                AudioTrack t;
+                t.path = findFile(ja);
+                t.offset = num(ja, "offset", 0);
+                t.volume = std::clamp(num(ja, "volume", 1), 0.0f, 1.0f);
+                t.mute = flag(ja, "mute", false);
+                if (!t.path.empty() && std::isfinite(t.offset)) audioTracks[text(ja, "animation")] = t;
+            }
+        previewLayers.clear();
+        if (j.contains("previewLayers") && j["previewLayers"].is_array())
+            for (auto& jl : j["previewLayers"]) {
+                if (!jl.is_object() || text(jl, "animation").empty()) continue;
+                PreviewLayer l;
+                l.animation = text(jl, "animation");
+                l.alpha = std::clamp(num(jl, "alpha", 1), 0.0f, 1.0f);
+                l.additive = flag(jl, "additive", false);
+                l.on = flag(jl, "on", true);
+                previewLayers.push_back(l);
+            }
     } catch (...) {}
 }
 

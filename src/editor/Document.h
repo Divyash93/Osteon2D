@@ -2,11 +2,13 @@
 #pragma once
 #include "Animation.h"
 #include "AutoRig.h"
+#include "Mirror.h"
 #include "MotionLibrary.h"
 #include "SkeletonJson.h"
 #include "LottieExport.h"
 #include "WebExport.h"
 #include <deque>
+#include <map>
 #include <optional>
 
 namespace osteon {
@@ -219,6 +221,10 @@ struct Document {
     void reparentBones(const std::vector<int>& bones, int newParent); // keeps world pose
     void reparentSlot(int slot, int newBone);                        // keeps world placement
     int createAnimation(const std::string& name);
+    /** Mirror (Mirror.h). what: 0 the pose at the current time, 1 the current animation as a new copy (which becomes
+     *  current), 2 the current animation in place. selectedOnly: only the selected bones and their partners (with their
+     *  slots and IK). One undo step. Returns how many bones were keyed or timelines changed, -1 without an animation. */
+    int mirror(int what, const MirrorOptions& options, bool selectedOnly);
     int createSkin(const std::string& name);
     int createEvent(const std::string& name);
     /** One bone, or a parent and its child. target < 0 with newTargetAt creates a target bone there (one undo step). Returns -1 when refused. */
@@ -290,6 +296,47 @@ struct Document {
         int64_t stamp = 0;           // the file's last write time when it was last read
     };
     std::vector<LayeredSource> layeredSources;
+
+    /** A picture, numbered image sequence or video shown in the viewport to animate over (not exported). Saved in the project. */
+    struct ReferenceLayer {
+        enum class Kind { Image, Sequence, Video };
+        Kind kind = Kind::Image;
+        std::string path;        // the image, the first image of the sequence, or the video
+        float x = 0, y = 0;      // centre, in world units
+        float scale = 1, rotation = 0, opacity = 0.5f;
+        bool visible = true, front = false; // front: drawn over the character
+        float startFrame = 0;    // the animation frame where a sequence or video starts
+        float rate = 0;          // sequence frames per second (0: the project's fps)
+    };
+    std::vector<ReferenceLayer> references;
+    /** The files of a numbered image sequence, from any one of them (walk_0001.png, walk_0002.png...), in order. */
+    static std::vector<std::string> imageSequence(const std::string& oneFrame);
+
+    /** An audio file played with an animation and drawn as a waveform in the dopesheet. Saved in the project. */
+    struct AudioTrack {
+        std::string path;
+        float offset = 0;   // seconds into the animation where the sound starts
+        float volume = 1;
+        bool mute = false;
+    };
+    std::map<std::string, AudioTrack> audioTracks; // by animation name
+    AudioTrack* audioTrack() { auto* a = currentAnimation(); if (!a) return nullptr; auto it = audioTracks.find(a->name); return it == audioTracks.end() ? nullptr : &it->second; }
+
+    /** Animation layers: other animations played under the one being edited, in Animate mode. The edited animation
+     *  replaces what they do for the bones it keys; the rest of the body follows the layers. Saved in the project. */
+    struct PreviewLayer {
+        std::string animation;
+        float alpha = 1;
+        bool additive = false; // added on top of the layers below it instead of replacing them
+        bool on = true;
+    };
+    std::vector<PreviewLayer> previewLayers;
+    /** Poses sk with the layers and the current animation at `t` (the setup pose first). */
+    void applyLayered(Skeleton& s, float t);
+    /** A new animation with what the layers and the current animation show together: bone keys every frame, then
+     *  simplified (KeyReduce.h); the current animation's other rows are copied. It becomes current. One undo step.
+     *  Returns its index, or -1 with nothing to bake. */
+    int bakeLayers(const std::string& name);
     struct ReloadReport { int updated = 0, moved = 0, added = 0, missing = 0, meshesResized = 0; };
     /** Reads layered source `index` again: rewrites the PNGs of the layers that changed, resizes and moves their region
      *  attachments (in the setup pose, relative to their bones), and adds new visible layers as slots on the root bone.

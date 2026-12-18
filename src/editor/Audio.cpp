@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <algorithm>
+#include <cmath>
 #include <deque>
 
 namespace osteon {
@@ -37,7 +38,31 @@ bool playAudioFile(const std::string& path, float volume) {
     return mciSendStringW((L"play " + wa).c_str(), nullptr, 0, nullptr) == 0;
 }
 
+static bool gTrackOpen = false;
+
+void stopTrack() {
+    if (gTrackOpen) mciSendStringW(L"close osteontrack", nullptr, 0, nullptr);
+    gTrackOpen = false;
+}
+
+bool playTrack(const std::string& path, float seconds, float volume, float speed) {
+    stopTrack();
+    std::wstring open = L"open \"" + widen(path) + L"\" type mpegvideo alias osteontrack";
+    if (mciSendStringW(open.c_str(), nullptr, 0, nullptr) != 0) {
+        open = L"open \"" + widen(path) + L"\" alias osteontrack";
+        if (mciSendStringW(open.c_str(), nullptr, 0, nullptr) != 0) return false;
+    }
+    gTrackOpen = true;
+    mciSendStringW(L"set osteontrack time format milliseconds", nullptr, 0, nullptr);
+    const int vol = (int)(std::min(std::max(volume, 0.0f), 1.0f) * 1000);
+    mciSendStringW((L"setaudio osteontrack volume to " + std::to_wstring(vol)).c_str(), nullptr, 0, nullptr);
+    if (std::abs(speed - 1) > 0.01f) mciSendStringW((L"set osteontrack speed " + std::to_wstring((int)(speed * 1000))).c_str(), nullptr, 0, nullptr);
+    const long ms = (long)std::max(0.0f, seconds * 1000);
+    return mciSendStringW((L"play osteontrack from " + std::to_wstring(ms)).c_str(), nullptr, 0, nullptr) == 0;
+}
+
 void stopAllAudio() {
+    stopTrack();
     for (auto& a : gAliases) mciSendStringW((L"close " + widen(a)).c_str(), nullptr, 0, nullptr);
     gAliases.clear();
 }

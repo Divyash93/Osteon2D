@@ -636,8 +636,9 @@ void Editor::frame(float dt) {
                     }
                     playAudioFile(path, e.volume);
                 }
+        audioTrackTick(t);
         doc.time = t;
-    }
+    } else audioTrackTick(doc.time);
     doc.updatePose(doc.playing ? dt * doc.speed : 0);
 
     menuBar();
@@ -680,6 +681,8 @@ void Editor::frame(float dt) {
     if (showPacker) packerDialog();
     if (showAutoRig) autoRigDialog();
     if (showMotionLibrary) motionLibraryDialog();
+    if (showReferences) referencesWindow();
+    if (showAnimLayers) layersWindow();
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
     deleteDialog();
@@ -827,6 +830,8 @@ void Editor::menuBar() {
         ImGui::MenuItem(tr("Metrics"), "Alt+M", &showMetrics);
         ImGui::MenuItem(tr("Outline"), "Alt+O", &showOutline);
         ImGui::MenuItem(tr("Problems"), "Alt+B", &showProblems);
+        ImGui::MenuItem(tr("Reference Layers"), nullptr, &showReferences);
+        ImGui::MenuItem(tr("Animation Layers"), nullptr, &showAnimLayers);
         ImGui::Separator();
         ImGui::MenuItem(tr("Line Bones"), nullptr, &lineBonesAll);
         ImGui::MenuItem(tr("Ghosting"), "I", &ghosting);

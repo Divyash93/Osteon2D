@@ -511,6 +511,24 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         for (float x : {-0.42f, 0.0f, 0.42f}) dl->AddCircleFilled(P(c, s, x, x < -0.1f ? 0.2f : x > 0.1f ? -0.2f : 0.0f), s * 0.09f, col);
         break;
     }
+    case Icon::Mirror: { // two shapes facing each other across a line
+        for (float y = -0.42f; y < 0.42f; y += 0.2f) dl->AddLine(P(c, s, 0, y), P(c, s, 0, y + 0.1f), col, th);
+        dl->AddTriangleFilled(P(c, s, -0.08f, -0.3f), P(c, s, -0.08f, 0.3f), P(c, s, -0.42f, 0.3f), col);
+        dl->AddTriangle(P(c, s, 0.08f, -0.3f), P(c, s, 0.08f, 0.3f), P(c, s, 0.42f, 0.3f), col, th);
+        break;
+    }
+    case Icon::LoopTool: { // a circle of arrows
+        dl->PathArcTo(P(c, s, 0, 0), s * 0.32f, 0.6f, 5.6f, 16);
+        dl->PathStroke(col, 0, th * 1.3f);
+        ImVec2 e = P(c, s, 0.32f * std::cos(0.6f), 0.32f * std::sin(0.6f));
+        dl->AddTriangleFilled(ImVec2(e.x - s * 0.14f, e.y - s * 0.02f), ImVec2(e.x + s * 0.12f, e.y - s * 0.06f), ImVec2(e.x, e.y + s * 0.16f), col);
+        break;
+    }
+    case Icon::Ease: { // an S curve inside a box
+        dl->AddRect(P(c, s, -0.4f, -0.4f), P(c, s, 0.4f, 0.4f), (col & 0x00FFFFFF) | 0x70000000, 0, 0, th);
+        dl->AddBezierCubic(P(c, s, -0.4f, 0.4f), P(c, s, 0.15f, 0.4f), P(c, s, -0.15f, -0.4f), P(c, s, 0.4f, -0.4f), col, th * 1.4f);
+        break;
+    }
     case Icon::Onion: { // three overlapping figures fading out to the sides
         dl->AddCircle(P(c, s, -0.22f, 0), s * 0.26f, (col & 0x00FFFFFF) | 0x50000000, 0, th);
         dl->AddCircle(P(c, s, 0.22f, 0), s * 0.26f, (col & 0x00FFFFFF) | 0x50000000, 0, th);

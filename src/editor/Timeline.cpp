@@ -2,6 +2,7 @@
 #include "App.h"
 #include "Icons.h"
 #include "KeyReduce.h"
+#include "LoopTools.h"
 #include "imgui_internal.h"
 #include <set>
 
@@ -463,11 +464,24 @@ void Editor::dopesheetToolbar() {
     curveButton("##clin", Icon::CurveLinear, "Linear curve for the selected keys", CurveType::Linear);
     curveButton("##cbez", Icon::CurveBezier, "Bezier curve for the selected keys", CurveType::Bezier);
     curveButton("##cstep", Icon::CurveStepped, "Stepped curve for the selected keys", CurveType::Stepped);
+    if (tool("##easepresets", Icon::Ease, "Ease presets: ready-made curves (sine, cubic, back...) and your own, for the selected keys", false)) ImGui::OpenPopup("##easepop");
+    if (ImGui::BeginPopup("##easepop")) { easePopup(); ImGui::EndPopup(); }
     ImGui::BeginDisabled(!an);
     if (tool("##simplify", Icon::Simplify, "Simplify keys: replace dense keys with a few smooth keys that follow the same motion", false))
         ImGui::OpenPopup("##simplifykeys");
     ImGui::EndDisabled();
     if (ImGui::BeginPopup("##simplifykeys")) { simplifyKeysPopup(); ImGui::EndPopup(); }
+    ImGui::BeginDisabled(!an);
+    if (tool("##mirror", Icon::Mirror, "Mirror: the opposite pose or animation (left and right, front and back swapped)", false)) ImGui::OpenPopup("##mirrorpop");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopup("##mirrorpop")) { mirrorPopup(); ImGui::EndPopup(); }
+    ImGui::BeginDisabled(!an);
+    if (tool("##loophelp", Icon::LoopTool, "Loop helper: make the end meet the start, and offset rows around the loop", false)) ImGui::OpenPopup("##looppop");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopup("##looppop")) { loopPopup(); ImGui::EndPopup(); }
+    if (tool("##audiotrack", Icon::Audio, "Audio track: a sound file played with this animation, drawn as a waveform", doc.audioTrack() != nullptr)) ImGui::OpenPopup("##audiopop");
+    if (ImGui::BeginPopup("##audiopop")) { audioPopup(); ImGui::EndPopup(); }
+    if (tool("##animlayers", Icon::Skins, "Animation layers: play other animations under this one, and bake them together", showAnimLayers)) showAnimLayers = !showAnimLayers;
     curveGroup.end();
     ButtonGroup moveGroup;
     moveGroup.begin();
@@ -475,6 +489,196 @@ void Editor::dopesheetToolbar() {
     if (tool("##offset", Icon::Translate, "Offset Keys: dragging a key also moves the keys after it", dopeOffset)) dopeOffset = true;
     if (tool("##adjust", Icon::Adjust, "Adjust: while on, the Rotate, Translate, Scale and Pose tools shift all the selected keys by the same amount", dopeAdjust)) dopeAdjust = !dopeAdjust;
     moveGroup.end();
+}
+
+// Mirror: the pose at this frame or the whole animation, sides swapped (and flipped for front-view rigs).
+void Editor::mirrorPopup() {
+    ImGui::TextUnformatted(tr("Mirror"));
+    const MirrorMap map = mirrorMap(doc.data);
+    if (map.pairs == 0) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340 * uiScale);
+        ImGui::TextDisabled("%s", tr("No bone pairs found. Name the sides left/right, front/back, or end them in _l/_r (arm_l, arm_r)."));
+        ImGui::PopTextWrapPos();
+    } else {
+        ImGui::TextDisabled(tr("%d bone pairs found"), map.pairs);
+        if (ImGui::IsItemHovered()) {
+            std::string list;
+            for (auto& [a, b] : map.bonePairs) list += doc.data.bones[a].name + "  <->  " + doc.data.bones[b].name + "\n";
+            ImGui::SetTooltip("%s", list.c_str());
+        }
+    }
+    ImGui::Separator();
+    ImGui::RadioButton(tr("Pose at this frame"), &mirrorWhat, 0);
+    ImGui::RadioButton(tr("Whole animation, as a new copy"), &mirrorWhat, 1);
+    ImGui::RadioButton(tr("Whole animation, in place"), &mirrorWhat, 2);
+    ImGui::Separator();
+    int mode = mirrorFlip ? 1 : 0;
+    if (ImGui::RadioButton(tr("Swap sides (side view: the other step)"), mode == 0)) mirrorFlip = false;
+    if (ImGui::RadioButton(tr("Flip left and right (front view)"), mode == 1)) mirrorFlip = true;
+    ImGui::BeginDisabled(doc.selectedBones().empty());
+    ImGui::Checkbox(tr("Only the selected bones and their partners"), &mirrorSelected);
+    ImGui::EndDisabled();
+    ImGui::Separator();
+    if (ImGui::Button(tr("Mirror"))) {
+        MirrorOptions o;
+        o.swap = true;
+        o.flip = mirrorFlip;
+        const int n = doc.mirror(mirrorWhat, o, mirrorSelected && !doc.selectedBones().empty());
+        selKeys.clear();
+        if (n >= 0) {
+            previewState = AnimationState(&doc.data);
+            setStatus(mirrorWhat == 0 ? std::string(tr("Mirrored the pose:")) + " " + std::to_string(n) + " " + tr("bones keyed")
+                                      : std::string(tr("Mirrored the animation:")) + " " + std::to_string(n) + " " + tr("rows changed"));
+        }
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
+}
+
+void Editor::applyEaseToSelection(const EasePreset& e) {
+    if (selKeys.empty() || !doc.currentAnimation()) return;
+    doc.checkpoint("Ease");
+    Animation* an = doc.currentAnimation();
+    int n = 0;
+    for (auto& k : selKeys) n += applyEase(an->timelines[k.timeline], k.key, e);
+    doc.updatePose();
+    setStatus(std::string(tr("Ease")) + " " + e.name + ": " + std::to_string(n) + " " + tr("keys"));
+}
+
+// Ease presets: thumbnails of the built-in curves and the user's own, applied to the selected keys.
+void Editor::easePopup() {
+    const std::string file = joinPath(appDataDir(), "ease_presets.json");
+    if (!userEasesLoaded) {
+        std::string text;
+        if (readTextFile(file, text)) userEases = easePresetsFromJson(text);
+        userEasesLoaded = true;
+    }
+    const float u = uiScale, w = 74 * u, h = 52 * u;
+    ImGui::TextUnformatted(tr("Ease presets"));
+    if (selKeys.empty()) ImGui::TextDisabled("%s", tr("Select keys in the dopesheet first; the curve goes from each key to the next."));
+    int deleteAt = -1;
+    auto grid = [&](const std::vector<EasePreset>& list, bool mine) {
+        for (size_t i = 0; i < list.size(); i++) {
+            const EasePreset& e = list[i];
+            if (i % 5) ImGui::SameLine();
+            ImGui::PushID((int)i + (mine ? 1000 : 0));
+            ImGui::BeginGroup();
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const bool click = ImGui::InvisibleButton("##ease", ImVec2(w, h));
+            const bool hov = ImGui::IsItemHovered();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? IM_COL32(70, 90, 120, 255) : IM_COL32(40, 40, 44, 255), 4 * u);
+            // Room above and below for overshoots.
+            const float x0 = p.x + 8 * u, x1 = p.x + w - 8 * u, yb = p.y + h - 12 * u, yt = p.y + 12 * u;
+            dl->AddLine(ImVec2(x0, yb), ImVec2(x1, yb), IM_COL32(90, 90, 96, 255));
+            dl->AddLine(ImVec2(x0, yt), ImVec2(x1, yt), IM_COL32(90, 90, 96, 255));
+            ImVec2 pts[33];
+            for (int k = 0; k <= 32; k++) {
+                const float t = k / 32.0f;
+                pts[k] = ImVec2(x0 + (x1 - x0) * t, yb + (yt - yb) * easeValue(e, t));
+            }
+            dl->AddPolyline(pts, 33, hov ? IM_COL32(255, 200, 90, 255) : IM_COL32(120, 200, 255, 255), 0, 2 * u);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+            ImGui::TextDisabled("%s", mine ? e.name.c_str() : tr(e.name.c_str()));
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            if (click) applyEaseToSelection(e);
+            if (mine && ImGui::BeginPopupContextItem("##del")) {
+                if (ImGui::MenuItem(tr("Delete"))) deleteAt = (int)i;
+                ImGui::EndPopup();
+            }
+            ImGui::PopID();
+        }
+    };
+    ImGui::BeginDisabled(selKeys.empty());
+    grid(builtInEases(), false);
+    ImGui::EndDisabled();
+    ImGui::Separator();
+    ImGui::TextUnformatted(tr("My presets"));
+    if (userEases.empty()) ImGui::TextDisabled("%s", tr("None yet: shape a key's curve in the Graph, select the key and save it here."));
+    else {
+        ImGui::BeginDisabled(selKeys.empty());
+        grid(userEases, true);
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("%s", tr("Right-click one of yours to delete it."));
+    }
+    if (deleteAt >= 0) {
+        userEases.erase(userEases.begin() + deleteAt);
+        writeTextFile(file, easePresetsToJson(userEases));
+    }
+    EasePreset mine;
+    bool canSave = false;
+    if (!selKeys.empty() && doc.currentAnimation()) {
+        const KeyRef& k = selKeys.front();
+        canSave = easeOfKey(doc.currentAnimation()->timelines[k.timeline], k.key, mine);
+    }
+    ImGui::SetNextItemWidth(180 * u);
+    ImGui::InputTextWithHint("##easename", tr("Name"), easeName, sizeof easeName);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!canSave || !easeName[0]);
+    if (ImGui::Button(tr("Save the selected key's curve"))) {
+        mine.name = easeName;
+        userEases.erase(std::remove_if(userEases.begin(), userEases.end(), [&](const EasePreset& e) { return e.name == mine.name; }), userEases.end());
+        userEases.push_back(mine);
+        writeTextFile(file, easePresetsToJson(userEases));
+        easeName[0] = 0;
+    }
+    ImGui::EndDisabled();
+}
+
+// Loop helper: which rows do not meet at the loop, close them, and offset rows around the loop.
+void Editor::loopPopup() {
+    Animation* an = doc.currentAnimation();
+    if (!an) { ImGui::CloseCurrentPopup(); return; }
+    const float duration = an->duration(), fps = doc.data.fps;
+    ImGui::TextUnformatted(tr("Loop helper"));
+    if (duration <= 0) { ImGui::TextDisabled("%s", tr("The animation has no length yet.")); return; }
+    std::set<int> selRows;
+    for (auto& k : selKeys) selRows.insert(k.timeline);
+    const std::vector<int> open = openLoopRows(*an, duration);
+    if (open.empty()) ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1), "%s", tr("Every row ends where it starts."));
+    else {
+        ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), tr("%d rows do not end where they start:"), (int)open.size());
+        ImGui::BeginChild("##openrows", ImVec2(320 * uiScale, std::min(6, (int)open.size()) * ImGui::GetTextLineHeightWithSpacing() + 4), ImGuiChildFlags_Borders);
+        for (int i : open) ImGui::TextUnformatted(timelineLabel(doc.data, an->timelines[i]).c_str());
+        ImGui::EndChild();
+    }
+    ImGui::Separator();
+    if (selRows.empty() && loopScope == 1) loopScope = 0;
+    ImGui::RadioButton(tr("Every row"), &loopScope, 0);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(selRows.empty());
+    ImGui::RadioButton(tr("Rows of the selected keys"), &loopScope, 1);
+    ImGui::EndDisabled();
+    auto include = [&](int i) { return loopScope == 0 || selRows.count(i) > 0; };
+    ImGui::Checkbox(tr("Smooth the join"), &loopSmooth);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The motion carries through the loop point instead of stopping or kinking there."));
+    if (ImGui::Button(tr("Close the loop"))) {
+        doc.checkpoint("Close loop");
+        an = doc.currentAnimation();
+        const int n = closeLoop(*an, duration, loopSmooth, include);
+        selKeys.clear();
+        doc.updatePose();
+        setStatus(std::string(tr("Loop closed:")) + " " + std::to_string(n) + " " + tr("rows changed"));
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Copies each row's start to the end of the animation, so it loops without a jump."));
+    ImGui::Separator();
+    ImGui::TextUnformatted(tr("Offset rows around the loop"));
+    ImGui::TextDisabled("%s", tr("Makes parts follow later (or earlier): hair, tails, capes, a second arm."));
+    ImGui::SetNextItemWidth(120 * uiScale);
+    ImGui::InputInt(tr("frames"), &loopOffsetFrames);
+    ImGui::BeginDisabled(selRows.empty() || loopOffsetFrames == 0);
+    if (ImGui::Button(tr("Offset the rows of the selected keys"))) {
+        doc.checkpoint("Offset loop");
+        an = doc.currentAnimation();
+        int n = 0;
+        for (int i : selRows) n += offsetLoop(an->timelines[i], loopOffsetFrames / fps, duration);
+        selKeys.clear();
+        doc.updatePose();
+        setStatus(std::string(tr("Offset")) + " " + std::to_string(n) + " " + tr("rows by") + " " + std::to_string(loopOffsetFrames) + " " + tr("frames"));
+    }
+    ImGui::EndDisabled();
 }
 
 // Onion skin settings in reach while animating; the same values as Settings > Viewport.
@@ -656,6 +860,20 @@ void Editor::dopesheetView() {
         dl->AddLine(ImVec2(x, origin.y + (major ? 6 : 14)), ImVec2(x, origin.y + rulerH), uiG(theme::hex(theme::kStroke)));
         if (major) dl->AddText(ImVec2(x + 2, origin.y + 2), uiG(theme::hex(theme::kTextSecondary)), std::to_string(f).c_str());
         dl->AddLine(ImVec2(x, origin.y + rulerH), ImVec2(x, origin.y + avail.y), major ? uiG(theme::hex(theme::kBorder)) : uiG(theme::hex(theme::kPanel)));
+    }
+    // The audio track's waveform, faint behind the keys.
+    if (const AudioSummary* wave = currentWaveform()) {
+        const Document::AudioTrack* t = doc.audioTrack();
+        const float top = origin.y + rulerH, bottom = origin.y + avail.y, mid = (top + bottom) / 2, amp = (bottom - top) * 0.42f;
+        const ImU32 col = t->mute ? IM_COL32(150, 150, 150, 40) : IM_COL32(90, 170, 255, 70);
+        for (float x = canvasX; x < canvasX + canvasW; x += 2) {
+            const float s0 = xToFrame(x) / fps - t->offset, s1 = xToFrame(x + 2) / fps - t->offset;
+            if (s1 < 0 || s0 > wave->duration) continue;
+            const int a = std::max(0, (int)(s0 * wave->peaksPerSecond)), b = std::min((int)wave->peaks.size(), (int)(s1 * wave->peaksPerSecond) + 1);
+            float pk = 0;
+            for (int i = a; i < b; i++) pk = std::max(pk, wave->peaks[i]);
+            if (pk > 0.002f) dl->AddRectFilled(ImVec2(x, mid - pk * amp), ImVec2(x + 2, mid + pk * amp), col);
+        }
     }
     if (durFrames > 0) dl->AddRectFilled(ImVec2(frameToX(durFrames), origin.y + rulerH), ImVec2(canvasX + canvasW, origin.y + avail.y), (gLightUi ? IM_COL32(0, 0, 0, 22) : IM_COL32(0, 0, 0, 60)));
     if (doc.loopStart >= 0) dl->AddLine(ImVec2(frameToX(doc.loopStart * fps), origin.y), ImVec2(frameToX(doc.loopStart * fps), origin.y + avail.y), IM_COL32(80, 200, 80, 255), 2);
@@ -1157,6 +1375,14 @@ void Editor::dopesheetView() {
         if (ImGui::MenuItem(tr("Ease In-Out (Bezier)"), nullptr, false, any)) applyCurve(CurveType::Bezier, 1.0f / 3, 2.0f / 3, true);
         if (ImGui::MenuItem(tr("Ease Out"), nullptr, false, any)) applyCurve(CurveType::Bezier, 0.25f, 0.6f, false);
         if (ImGui::MenuItem(tr("Ease In"), nullptr, false, any)) applyCurve(CurveType::Bezier, 0.4f, 0.75f, false);
+        if (ImGui::BeginMenu(tr("Ease presets"), any)) {
+            for (const EasePreset& e : builtInEases())
+                if (ImGui::MenuItem(tr(e.name.c_str()))) applyEaseToSelection(e);
+            if (!userEases.empty()) ImGui::Separator();
+            for (const EasePreset& e : userEases)
+                if (ImGui::MenuItem(e.name.c_str())) applyEaseToSelection(e);
+            ImGui::EndMenu();
+        }
         ImGui::Separator();
         if (ImGui::MenuItem(tr("Copy"), "Ctrl+C", false, any)) copySelectedKeys(*this, an);
         if (ImGui::MenuItem(tr("Paste at current frame"), "Ctrl+V", false, !keyClipboard.empty())) pasteKeys(*this, fps);
