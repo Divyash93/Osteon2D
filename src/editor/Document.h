@@ -12,6 +12,7 @@
 #include "ShareLink.h"
 #include "RootMotion.h"
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 
@@ -32,6 +33,7 @@ struct Sel {
 
 struct Document {
     static inline int defaultFps = 30; // frames per second of new projects (Settings)
+    static inline CurveType newKeyCurve = CurveType::Linear; // the curve new keys get (Dopesheet toolbar, Settings > Dopesheet)
     SkeletonData data;
     Skeleton sk;
     std::string projectPath; // .osteon or .json, empty = untitled
@@ -194,6 +196,12 @@ struct Document {
     void keySlotColor(int slot);
     void keySlotAttachment(int slot);
     void setSlotAttachment(int slot, const std::string& name); // setup or keyed
+    /** Writes a key at the current frame, with the default curve when the key is new. */
+    void putKey(TimelineType type, int target, const std::function<void(Key&)>& write, const std::string& skin = {}, const std::string& attachment = {});
+    /** Shows the next (dir 1) or previous (-1) image of the same folder in these slots, in one undo step: an attachment of the
+     *  slot that already uses the image, else a copy of the shown one with that image. Animate mode keys it. Returns the
+     *  number of slots changed; `message` says what happened. */
+    int swapImages(const std::vector<int>& slots, int dir, std::string& message);
     void setSlotColor(int slot, const Color& c);
     void deleteKeysAt(float time, const std::vector<int>& bones);
 

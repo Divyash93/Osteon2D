@@ -1,7 +1,10 @@
 // Operations behind the viewport right-click menu.
 #include "../Test.h"
 #include "Document.h"
+#include "Gfx.h"
+#include "Util.h"
 #include <cmath>
+#include <filesystem>
 
 using namespace osteon;
 
@@ -169,4 +172,101 @@ TEST(delete_slot_and_its_bone_removes_the_parented_bone_tree) {
     doc.selection = {{SelType::Slot, doc.data.findSlot("back"), ""}};
     doc.deleteSlotAndItsBone();
     CHECK(doc.data.findSlot("back") < 0 && doc.data.findBone("arm") >= 0);
+}
+
+// ---- next / previous image of the folder (Page Down / Page Up) ----
+
+static Document swapDoc(const std::string& name) {
+    const std::string dir = (std::filesystem::temp_directory_path() / name).string();
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir + "/mouth");
+    std::filesystem::create_directories(dir + "/eye");
+    const std::vector<uint8_t> px(40 * 40 * 4, 255);
+    savePngFile(dir + "/mouth/m1.png", 10, 10, px.data());
+    savePngFile(dir + "/mouth/m2.png", 20, 10, px.data());
+    savePngFile(dir + "/mouth/m10.png", 10, 30, px.data());
+    savePngFile(dir + "/eye/e1.png", 10, 10, px.data());
+    Document doc;
+    doc.newProject();
+    doc.imagesDir = normalizePath(dir);
+    doc.scanImages();
+    doc.updatePose();
+    const int si = doc.createSlot(0, "mouth");
+    doc.updatePose();
+    doc.addRegionAttachment(si, "mouth/m1", {3, 4});
+    doc.data.defaultSkin().get(si, "mouth/m1")->width = 5; // shown at half width
+    doc.selection = {{SelType::Attachment, si, "mouth/m1"}};
+    doc.updatePose();
+    return doc;
+}
+
+TEST(swap_image_walks_the_folder_in_number_order_and_wraps) {
+    Document doc = swapDoc("osteon_swap_setup");
+    const size_t steps = doc.undoStack.size();
+    std::string msg;
+    CHECK(doc.swapImages({0}, 1, msg) == 1);
+    CHECK(doc.data.slots[0].attachment == "mouth/m2");
+    CHECK(doc.selection.size() == 1 && doc.selection[0].name == "mouth/m2");
+    const Attachment* a = doc.data.defaultSkin().get(0, "mouth/m2");
+    CHECK(a != nullptr);
+    if (!a) return;
+    CHECK_NEAR(a->width, 10, 1e-4); // 20 px, still at half width
+    CHECK_NEAR(a->x, 3, 1e-4);
+    CHECK(doc.swapImages({0}, 1, msg) == 1 && doc.data.slots[0].attachment == "mouth/m10");
+    CHECK(doc.swapImages({0}, 1, msg) == 1 && doc.data.slots[0].attachment == "mouth/m1"); // wraps, and never enters eye/
+    CHECK(doc.swapImages({0}, -1, msg) == 1 && doc.data.slots[0].attachment == "mouth/m10");
+    CHECK(doc.data.defaultSkin().attachments[0].size() == 3); // the ones already made are used again
+    CHECK(doc.undoStack.size() == steps + 4);
+    doc.undo();
+    CHECK(doc.data.slots[0].attachment == "mouth/m1");
+}
+
+TEST(swap_image_in_animate_mode_keys_the_image) {
+    Document doc = swapDoc("osteon_swap_animate");
+    std::string msg;
+    doc.data.animations.push_back({});
+    doc.data.animations[0].name = "talk";
+    doc.setMode(Mode::Animate);
+    doc.setTime(0.5f);
+    doc.updatePose();
+    CHECK(doc.swapImages({0}, 1, msg) == 1);
+    const Timeline* tl = doc.data.animations[0].find(TimelineType::Attachment, 0);
+    CHECK(tl && tl->keys.size() == 1 && tl->keys[0].str == "mouth/m2");
+    CHECK(doc.data.slots[0].attachment == "mouth/m1"); // the setup pose keeps its image
+    doc.undo();
+    CHECK(doc.data.animations[0].timelines.empty());
+}
+
+TEST(swap_image_says_why_when_there_is_nothing_to_swap) {
+    Document doc = swapDoc("osteon_swap_alone");
+    std::string msg;
+    const int eye = doc.createSlot(0, "eye");
+    doc.updatePose();
+    doc.addRegionAttachment(eye, "eye/e1", {0, 0});
+    doc.updatePose();
+    const size_t steps = doc.undoStack.size();
+    CHECK(doc.swapImages({eye}, 1, msg) == 0 && !msg.empty());
+    CHECK(doc.swapImages({}, 1, msg) == 0 && !msg.empty());
+    CHECK(doc.undoStack.size() == steps);
+}
+
+TEST(auto_key_uses_the_default_curve_for_new_keys) {
+    Document doc;
+    doc.newProject();
+    doc.data.animations.push_back({});
+    doc.data.animations[0].name = "a";
+    doc.setMode(Mode::Animate);
+    doc.autoKey = true;
+    Document::newKeyCurve = CurveType::Bezier;
+    for (float t : {0.0f, 1.0f}) {
+        doc.setTime(t);
+        doc.updatePose();
+        Document::LocalPose p = doc.bonePose(0);
+        p.rotation = t * 30;
+        doc.setBonePose(0, p, (int)Channel::Rotate);
+    }
+    Document::newKeyCurve = CurveType::Linear;
+    const Timeline* tl = doc.data.animations[0].find(TimelineType::Rotate, 0);
+    CHECK(tl && tl->keys.size() == 2 && tl->keys[0].curve == CurveType::Bezier);
+    if (tl) CHECK_NEAR(timelineValue(*tl, 0, 0.5f), 15, 0.1);
 }

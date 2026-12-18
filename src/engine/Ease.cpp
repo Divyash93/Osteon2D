@@ -1,6 +1,7 @@
 #include "Ease.h"
 #include "MathUtil.h"
 #include "json.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace osteon {
@@ -81,6 +82,78 @@ bool easeOfKey(const Timeline& tl, int ki, EasePreset& out) {
     out.x2 = (c[2] - k.time) / dt;
     out.y2 = (c[3] - v0) / (v1 - v0);
     return true;
+}
+
+namespace {
+
+// One segment's Bezier handles relative to its two keys, so they can be put back after a key changed.
+struct SegmentShape {
+    struct Value { float x1, y1, x2, y2; bool absolute; };
+    std::vector<Value> values; // empty: not a curved segment
+};
+
+SegmentShape shapeOf(const Timeline& tl, int ki) {
+    SegmentShape s;
+    if (!hasCurves(tl.type) || ki < 0 || ki + 1 >= (int)tl.keys.size()) return s;
+    const Key &k = tl.keys[ki], &n = tl.keys[ki + 1];
+    const bool deform = tl.type == TimelineType::Deform;
+    const int vc = deform ? 1 : std::max(1, timelineValueCount(tl.type));
+    const float dt = n.time - k.time;
+    if (k.curve != CurveType::Bezier || dt <= 0 || (int)k.bezier.size() < vc * 4) return s;
+    for (int v = 0; v < vc; v++) {
+        const float* c = &k.bezier[(size_t)v * 4];
+        const float v0 = deform ? 0 : k.v[v], v1 = deform ? 1 : n.v[v], dv = v1 - v0;
+        SegmentShape::Value q{(c[0] - k.time) / dt, 0, (c[2] - k.time) / dt, 1, false};
+        if (std::fabs(dv) > 1e-4f) { q.y1 = (c[1] - v0) / dv; q.y2 = (c[3] - v0) / dv; }
+        else if (std::fabs(c[1] - v0) > 1e-3f || std::fabs(c[3] - v1) > 1e-3f) { q.y1 = c[1] - v0; q.y2 = c[3] - v1; q.absolute = true; } // a bump between equal keys
+        s.values.push_back(q);
+    }
+    return s;
+}
+
+void setShape(Timeline& tl, int ki, const SegmentShape& s) {
+    if (s.values.empty() || ki < 0 || ki + 1 >= (int)tl.keys.size()) return;
+    Key& k = tl.keys[ki];
+    const Key& n = tl.keys[ki + 1];
+    const bool deform = tl.type == TimelineType::Deform;
+    const float dt = n.time - k.time;
+    k.curve = CurveType::Bezier;
+    k.bezier.clear();
+    for (size_t v = 0; v < s.values.size(); v++) {
+        const SegmentShape::Value& q = s.values[v];
+        const float v0 = deform ? 0 : k.v[v], v1 = deform ? 1 : n.v[v];
+        k.bezier.push_back(k.time + dt * q.x1);
+        k.bezier.push_back(q.absolute ? v0 + q.y1 : v0 + (v1 - v0) * q.y1);
+        k.bezier.push_back(k.time + dt * q.x2);
+        k.bezier.push_back(q.absolute ? v1 + q.y2 : v0 + (v1 - v0) * q.y2);
+    }
+}
+
+} // namespace
+
+void writeKey(Timeline& tl, float time, CurveType curve, const std::function<void(Key&)>& write) {
+    int i = tl.findKey(time);
+    if (i >= 0) {
+        const SegmentShape in = shapeOf(tl, i - 1), out = shapeOf(tl, i);
+        write(tl.keys[i]);
+        setShape(tl, i - 1, in);
+        setShape(tl, i, out);
+        return;
+    }
+    int before = -1;
+    for (int k = 0; k < (int)tl.keys.size() && tl.keys[k].time < time; k++) before = k;
+    const SegmentShape split = shapeOf(tl, before);
+    const bool last = before >= 0 && before + 1 == (int)tl.keys.size();
+    write(tl.setKey(time));
+    if (!hasCurves(tl.type)) return;
+    i = before + 1;
+    auto give = [&](int k) {
+        if (curve == CurveType::Bezier) applyEase(tl, k, {"", 1.0f / 3, 0, 2.0f / 3, 1});
+        else tl.keys[k].curve = curve;
+    };
+    setShape(tl, before, split);
+    if (last && tl.keys[before].curve == CurveType::Linear) give(before);
+    give(i);
 }
 
 std::string easePresetsToJson(const std::vector<EasePreset>& presets) {

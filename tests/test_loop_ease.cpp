@@ -84,3 +84,57 @@ TEST(loop_offset_moves_motion_around_the_loop_exactly) {
         }
     }
 }
+
+// writeKey: the default curve for new keys, and the curves around a key that changes.
+struct TimeValue { float time, value; };
+static Timeline rotateKeys(std::initializer_list<TimeValue> keys, CurveType c) {
+    Timeline tl;
+    tl.type = TimelineType::Rotate;
+    for (const TimeValue& q : keys) writeKey(tl, q.time, c, [&](Key& k) { k.v[0] = q.value; });
+    return tl;
+}
+
+TEST(write_key_gives_new_keys_the_default_curve) {
+    Timeline line = rotateKeys({{0, 0}, {1, 10}, {2, 0}}, CurveType::Linear);
+    CHECK(line.keys.size() == 3 && line.keys[0].curve == CurveType::Linear && line.keys[1].curve == CurveType::Linear);
+    Timeline step = rotateKeys({{0, 0}, {1, 10}, {2, 0}}, CurveType::Stepped);
+    CHECK(step.keys[0].curve == CurveType::Stepped && step.keys[1].curve == CurveType::Stepped);
+    Timeline smooth = rotateKeys({{0, 0}, {1, 10}, {2, 0}}, CurveType::Bezier);
+    CHECK(smooth.keys[0].curve == CurveType::Bezier && smooth.keys[1].curve == CurveType::Bezier);
+    CHECK(smooth.keys[2].curve == CurveType::Linear && smooth.keys[2].bezier.empty()); // nothing after it yet
+    CHECK_NEAR(timelineValue(smooth, 0, 0.5f), 5, 0.05);
+    CHECK(timelineValue(smooth, 0, 0.1f) < 0.8f); // slow at the start
+}
+
+TEST(write_key_between_two_keys_keeps_both_curves_inside_their_segments) {
+    Timeline tl = rotateKeys({{0, 0}, {2, 10}}, CurveType::Bezier);
+    writeKey(tl, 1, CurveType::Bezier, [](Key& k) { k.v[0] = 20; });
+    CHECK(tl.keys.size() == 3);
+    for (int k = 0; k < 2; k++) {
+        const std::vector<float>& b = tl.keys[k].bezier;
+        CHECK(b.size() == 4 && b[0] >= tl.keys[k].time && b[2] <= tl.keys[k + 1].time);
+        CHECK_NEAR(b[1], tl.keys[k].v[0], 1e-4);
+        CHECK_NEAR(b[3], tl.keys[k + 1].v[0], 1e-4);
+    }
+}
+
+TEST(write_key_again_keeps_the_shape_of_the_curves_around_it) {
+    Timeline tl = rotateKeys({{0, 0}, {1, 10}, {2, 0}}, CurveType::Bezier);
+    writeKey(tl, 1, CurveType::Linear, [](Key& k) { k.v[0] = 40; }); // an existing key keeps its own curve
+    CHECK(tl.keys[1].curve == CurveType::Bezier);
+    CHECK_NEAR(tl.keys[0].bezier[3], 40, 1e-3);
+    CHECK_NEAR(tl.keys[1].bezier[1], 40, 1e-3);
+    CHECK_NEAR(timelineValue(tl, 0, 0.5f), 20, 0.2);
+}
+
+TEST(write_key_leaves_older_curves_and_curveless_rows_alone) {
+    Timeline tl = rotateKeys({{0, 0}, {2, 10}}, CurveType::Linear);
+    writeKey(tl, 1, CurveType::Bezier, [](Key& k) { k.v[0] = 3; });
+    CHECK(tl.keys[0].curve == CurveType::Linear); // that segment was linear before
+    CHECK(tl.keys[1].curve == CurveType::Bezier);
+    Timeline att;
+    att.type = TimelineType::Attachment;
+    writeKey(att, 0, CurveType::Bezier, [](Key& k) { k.str = "a"; });
+    writeKey(att, 1, CurveType::Bezier, [](Key& k) { k.str = "b"; });
+    CHECK(att.keys.size() == 2 && att.keys[0].curve == CurveType::Linear && att.keys[0].bezier.empty());
+}

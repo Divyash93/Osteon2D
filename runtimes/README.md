@@ -71,7 +71,7 @@ Left out of the file (a warning is shown in the status bar): slider constraints 
 
 ## Unity quick start
 
-1. Package Manager > + > **Add package from git URL** > `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.1` (or **Add package from tarball** with `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases)). Samples > Basic has a ready character.
+1. Package Manager > + > **Add package from git URL** > `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.4.0` (or **Add package from tarball** with `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases)). Samples > Basic has a ready character.
 2. Export from Osteon2D: File > Export > JSON, and File > Texture Packer (writes `name.atlas` + PNG pages). Put the files in one folder of your project.
 3. Select the skeleton file in the Project window: right click > Create > Osteon2D > Skeleton Data From Selection.
 4. GameObject > Osteon2D > Skeleton Animation, assign the data asset and an animation name. Press Play.

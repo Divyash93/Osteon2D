@@ -188,6 +188,7 @@ struct Editor {
         std::vector<float> startWorld0;                   // the vertices' world positions when the drag began
         std::vector<float> deformBase;
         int grabbed = -1;                                 // the mesh vertex under the mouse when the drag began
+        Tool tool = Tool::Rotate;                         // the tool of a kind 1 drag: the active one, or Translate with Alt
         bool shiftClick = false;                          // Shift was down: a click adds / removes the vertex, a drag moves softly
         std::vector<float> softWorld;                     // every vertex's world position at the start, for the soft radius
     } drag;
@@ -198,6 +199,8 @@ struct Editor {
     // Hover feedback (what the mouse is over) and gizmo state.
     int hoverBone = -1, hoverSlot = -1, hoverHandle = 0;
     float toolbarTop = 0;
+    bool showStartHints = true;   // Settings > General; the x on a hint turns them off
+    int lastSlotClick = -1;       // Animate mode selects the bone of a clicked image; this is the image's slot
     bool lineBonesAll = false;    // the "Lines" toggle in the viewport toolbar: every bone is drawn as a plain line
     bool showBoxes = false;       // the "Boxes" toggle in the viewport toolbar: hitboxes / hurtboxes / pushboxes drawn filled in their colour
     // Settings > User interface > Bone color: bones still at the default grey are drawn in this colour (display only;
@@ -280,6 +283,7 @@ struct Editor {
     bool renaming = false;
     void newAnimation(); // creates an animation, switches to Animate mode and asks for its name
     std::string pendingOpen; // file dropped / passed on command line
+    std::vector<std::string> pendingImages; // several image files dropped at once
 
     // Main loop.
     void init();
@@ -400,6 +404,9 @@ struct Editor {
     bool dopesheetFocused = false; // the dopesheet had keyboard focus last frame: Ctrl+A there selects keys, not bones and slots
     void viewport();
     void viewportToolbar();
+    void startHints();               // a new project: how to add images, then bones
+    void cmdImportImageFiles(const std::vector<std::string>& files);
+    void swapImage(int dir);         // Page Down / Page Up: next / previous image of the same folder
     void viewportToolbarImpl();
     void drawOverlay(ImDrawList* dl);
     void viewportInput();

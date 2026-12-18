@@ -1555,8 +1555,9 @@ void Editor::propertiesView() {
             auto keyIk = [&](const IkConstraint& v) {
                 if (!an) return;
                 doc.checkpoint("Key IK");
-                Key& k = an->get(TimelineType::Ik, p.index).setKey(std::round(doc.time * d.fps) / d.fps);
-                k.v[0] = v.mix; k.v[1] = v.softness; k.flag1 = v.bendDirection > 0; k.flag2 = v.compress; k.flag3 = v.stretch;
+                doc.putKey(TimelineType::Ik, p.index, [&](Key& k) {
+                    k.v[0] = v.mix; k.v[1] = v.softness; k.flag1 = v.bendDirection > 0; k.flag2 = v.compress; k.flag3 = v.stretch;
+                });
             };
             IkConstraint v = rc;
             bool edited = false;

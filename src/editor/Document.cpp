@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Ease.h"
 #include "Geometry.h"
 #include "Gfx.h"
 #include "SizeLimits.h"
@@ -399,6 +400,10 @@ void Document::poseDrag(int bi, const LocalPose& start, Vec2 startOrigin, Vec2 g
 
 static float frameTime(float t, float fps) { return fps > 0 ? std::round(t * fps) / fps : t; }
 
+void Document::putKey(TimelineType type, int target, const std::function<void(Key&)>& write, const std::string& skinName, const std::string& attachment) {
+    if (Animation* an = currentAnimation()) writeKey(an->get(type, target, skinName, attachment), frameTime(time, data.fps), newKeyCurve, write);
+}
+
 void Document::keyBone(int bi, int ch) {
     if (bi < 0 || bi >= (int)data.bones.size()) return;
     if (!currentAnimation()) {
@@ -416,7 +421,6 @@ void Document::keyBone(int bi, int ch) {
         if (pd.channels & (int)Channel::Scale) { p.sx = pd.sx; p.sy = pd.sy; }
         if (pd.channels & (int)Channel::Shear) { p.shx = pd.shx; p.shy = pd.shy; }
     }
-    float t = frameTime(time, data.fps);
     if (adjust && !adjustKeys.empty()) {
         // Adjust: the edit's change (new value minus what the animation gives now) is added to every selected key of that property.
         auto shiftKeys = [&](TimelineType type, int vc, const float* now, bool ratio) {
@@ -442,20 +446,14 @@ void Document::keyBone(int bi, int ch) {
         dirty = true;
         return;
     }
-    if (ch & (int)Channel::Rotate) an.get(TimelineType::Rotate, bi).setKey(t).v[0] = p.rotation - s.rotation;
-    if (ch & (int)Channel::Translate) {
-        Key& k = an.get(TimelineType::Translate, bi).setKey(t);
-        k.v[0] = p.x - s.x; k.v[1] = p.y - s.y;
-    }
-    if (ch & (int)Channel::Scale) {
-        Key& k = an.get(TimelineType::Scale, bi).setKey(t);
-        k.v[0] = s.scaleX != 0 ? p.sx / s.scaleX : 0;
-        k.v[1] = s.scaleY != 0 ? p.sy / s.scaleY : 0;
-    }
-    if (ch & (int)Channel::Shear) {
-        Key& k = an.get(TimelineType::Shear, bi).setKey(t);
-        k.v[0] = p.shx - s.shearX; k.v[1] = p.shy - s.shearY;
-    }
+    if (ch & (int)Channel::Rotate) putKey(TimelineType::Rotate, bi, [&](Key& k) { k.v[0] = p.rotation - s.rotation; });
+    if (ch & (int)Channel::Translate) putKey(TimelineType::Translate, bi, [&](Key& k) { k.v[0] = p.x - s.x; k.v[1] = p.y - s.y; });
+    if (ch & (int)Channel::Scale)
+        putKey(TimelineType::Scale, bi, [&](Key& k) {
+            k.v[0] = s.scaleX != 0 ? p.sx / s.scaleX : 0;
+            k.v[1] = s.scaleY != 0 ? p.sy / s.scaleY : 0;
+        });
+    if (ch & (int)Channel::Shear) putKey(TimelineType::Shear, bi, [&](Key& k) { k.v[0] = p.shx - s.shearX; k.v[1] = p.shy - s.shearY; });
     if (it != pending.end()) {
         it->second.channels &= ~ch;
         if (!it->second.channels) pending.erase(it);
@@ -496,7 +494,7 @@ void Document::setDeform(int slot, const std::string& attachment, const std::vec
     if (!currentAnimation()) return;
     std::string skinName = skinNameFor(slot, attachment);
     if (autoKey) {
-        currentAnimation()->get(TimelineType::Deform, slot, skinName, attachment).setKey(frameTime(time, data.fps)).deform = offsets;
+        putKey(TimelineType::Deform, slot, [&](Key& k) { k.deform = offsets; }, skinName, attachment);
         pendingDeform.erase({slot, attachment});
     } else pendingDeform[{slot, attachment}] = {skinName, offsets};
     dirty = true;
@@ -505,7 +503,7 @@ void Document::setDeform(int slot, const std::string& attachment, const std::vec
 void Document::keyDeform(int slot, const std::string& attachment) {
     auto it = pendingDeform.find({slot, attachment});
     if (it == pendingDeform.end() || !currentAnimation()) return;
-    currentAnimation()->get(TimelineType::Deform, slot, it->second.skin, attachment).setKey(frameTime(time, data.fps)).deform = it->second.offsets;
+    putKey(TimelineType::Deform, slot, [&](Key& k) { k.deform = it->second.offsets; }, it->second.skin, attachment);
     pendingDeform.erase(it);
     dirty = true;
 }
@@ -532,9 +530,8 @@ bool Document::hasKey(int bi, TimelineType t) const {
 
 void Document::keySlotColor(int si) {
     if (!currentAnimation()) return;
-    Key& k = currentAnimation()->get(TimelineType::RGBA, si).setKey(frameTime(time, data.fps));
     const Color& c = sk.slots[si].color;
-    k.v[0] = c.r; k.v[1] = c.g; k.v[2] = c.b; k.v[3] = c.a;
+    putKey(TimelineType::RGBA, si, [&](Key& k) { k.v[0] = c.r; k.v[1] = c.g; k.v[2] = c.b; k.v[3] = c.a; });
     dirty = true;
 }
 
@@ -554,12 +551,92 @@ void Document::setSlotAttachment(int si, const std::string& name) {
     dirty = true;
 }
 
+// "arm2" before "arm10": digits compare as numbers, letters without case.
+static bool naturalLess(const std::string& a, const std::string& b) {
+    size_t i = 0, j = 0;
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    while (i < a.size() && j < b.size()) {
+        if (digit(a[i]) && digit(b[j])) {
+            while (i < a.size() && a[i] == '0') i++;
+            while (j < b.size() && b[j] == '0') j++;
+            size_t ie = i, je = j;
+            while (ie < a.size() && digit(a[ie])) ie++;
+            while (je < b.size() && digit(b[je])) je++;
+            if (ie - i != je - j) return ie - i < je - j;
+            if (int c = a.compare(i, ie - i, b, j, je - j)) return c < 0;
+            i = ie; j = je;
+            continue;
+        }
+        const int ca = std::tolower((unsigned char)a[i]), cb = std::tolower((unsigned char)b[j]);
+        if (ca != cb) return ca < cb;
+        i++; j++;
+    }
+    if ((i < a.size()) != (j < b.size())) return j < b.size();
+    return a < b; // the same but for case or leading zeros
+}
+
+int Document::swapImages(const std::vector<int>& slots, int dir, std::string& message) {
+    message = "Select an image first";
+    if (mode == Mode::Animate && !currentAnimation()) { message = "Create an animation first"; return 0; }
+    scanImages(); // images added to the folder since the last look count too
+    int changed = 0;
+    for (int si : slots) {
+        if (si < 0 || si >= (int)data.slots.size() || si >= (int)sk.slots.size()) continue;
+        const Attachment* shown = sk.attachmentFor(sk.slots[si]);
+        if (!shown || (shown->type != AttachmentType::Region && shown->type != AttachmentType::Mesh && shown->type != AttachmentType::LinkedMesh)) continue;
+        if (shown->seqCount > 0) { if (!changed) message = "This attachment is a frame sequence: key its sequence instead"; continue; }
+        const Attachment cur = *shown;
+        const std::string path = cur.imagePath();
+        auto folderOf = [](const std::string& p) { const size_t s = p.rfind('/'); return s == std::string::npos ? std::string() : p.substr(0, s + 1); };
+        const std::string folder = folderOf(path);
+        std::vector<std::string> list;
+        for (auto& n : imageNames) if (folderOf(n) == folder) list.push_back(n);
+        std::sort(list.begin(), list.end(), naturalLess);
+        list.erase(std::unique(list.begin(), list.end()), list.end()); // arm.png next to arm.jpg
+        const int n = (int)list.size();
+        int at = (int)(std::find(list.begin(), list.end(), path) - list.begin());
+        if (n == 0 || (n == 1 && at == 0)) { if (!changed) message = "No other images in this image's folder"; continue; }
+        at = at == n ? (dir > 0 ? 0 : n - 1) : (at + (dir > 0 ? 1 : n - 1)) % n;
+        const std::string next = list[at];
+
+        // An attachment of this slot that already shows the image, in the active skin or the default one.
+        std::string name;
+        const std::string skinName = skinNameFor(si, cur.name);
+        Skin* home = &data.skins[std::max(0, data.findSkin(skinName))];
+        for (Skin* s : {home, &data.defaultSkin()}) {
+            auto it = s->attachments.find(si);
+            if (it == s->attachments.end() || !name.empty()) continue;
+            for (auto& [an, a] : it->second)
+                if (a.imagePath() == next && a.seqCount == 0 && (a.type == AttachmentType::Region || a.type == AttachmentType::Mesh || a.type == AttachmentType::LinkedMesh)) { name = an; break; }
+        }
+        if (!changed) checkpoint(dir > 0 ? "Next image" : "Previous image");
+        if (name.empty()) { // a copy of the shown attachment with the next image, in the same place
+            Attachment a = cur;
+            name = next;
+            for (int i = 2; home->get(si, name) || data.defaultSkin().get(si, name); i++) name = next + "_" + std::to_string(i);
+            a.name = name;
+            a.path = name == next ? "" : next;
+            int w = 0, h = 0, ow = 0, oh = 0;
+            if (loadImageFileSize(imageFileFor(next), w, h)) {
+                // An image shown at half its pixel size keeps that scale with the next one.
+                const bool known = loadImageFileSize(imageFileFor(path), ow, oh) && ow > 0 && oh > 0;
+                a.width = known ? cur.width * w / ow : (float)w;
+                a.height = known ? cur.height * h / oh : (float)h;
+            }
+            home->set(si, a);
+        }
+        setSlotAttachment(si, name);
+        for (auto& s : selection) if (s.type == SelType::Attachment && s.index == si) s.name = name;
+        message = next + "  (" + std::to_string(at + 1) + " / " + std::to_string(n) + ")";
+        changed++;
+    }
+    if (changed) updatePose();
+    return changed;
+}
+
 void Document::setSlotColor(int si, const Color& c) {
     if (mode == Mode::Setup) data.slots[si].color = c;
-    else if (currentAnimation()) {
-        Key& k = currentAnimation()->get(TimelineType::RGBA, si).setKey(frameTime(time, data.fps));
-        k.v[0] = c.r; k.v[1] = c.g; k.v[2] = c.b; k.v[3] = c.a;
-    }
+    else putKey(TimelineType::RGBA, si, [&](Key& k) { k.v[0] = c.r; k.v[1] = c.g; k.v[2] = c.b; k.v[3] = c.a; });
     dirty = true;
 }
 
@@ -712,7 +789,7 @@ static float frameTime(float t, float fps);
 
 void Document::keyPhysics(TimelineType type, int target, float value) {
     if (!currentAnimation()) return;
-    currentAnimation()->get(type, target).setKey(frameTime(time, data.fps)).v[0] = value;
+    putKey(type, target, [&](Key& k) { k.v[0] = value; });
     dirty = true;
     simInvalid = true;
 }

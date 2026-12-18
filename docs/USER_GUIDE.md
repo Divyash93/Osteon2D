@@ -38,7 +38,7 @@ Draw each body part on its own layer (head, torso, upper arm, lower arm, ...), s
 
 - **File > Import PSD / Aseprite / Krita...**: each layer becomes a slot with its image, in the same place and order. This is the quickest start. It reads Photoshop (`.psd`, `.psb`), Aseprite (`.ase`, `.aseprite`, the first frame), Krita (`.kra`, paint layers) and OpenRaster (`.ora`, from Krita, GIMP or MyPaint). You can also drop the file on the window.
 - **Live reload**: keep painting after the import. When you save the PSD, Aseprite or Krita file again, Osteon updates the images by itself: changed layers get their new pixels, size and place (even on rigged bones), and new layers become new slots. Layers you deleted stay in the project. **File > Reload Linked Images** does it by hand; turn the automatic reload off in **Settings > Files**.
-- **File > Import Image...** or **Import Multiple Images...**: loose PNG files.
+- **File > Import Image...** or **Import Multiple Images...**: loose PNG files. You can also drop one or several on the window.
 - **File > Set Images Folder...**: point the project at a folder of PNGs, then **Create Slots For Unused Images** adds the ones not used yet.
 - **File > Import Data (Spine JSON)...**: opens a skeleton exported from Osteon or from another tool that writes the Spine JSON format.
 
@@ -79,7 +79,7 @@ Build one side, select its top bone (for example `upper_arm_l`) and choose **Edi
 
 1. Press **N** (Create) and drag in the viewport from the joint outward. The new bone becomes a child of the selected bone, so select the parent first.
 2. To attach an image to a bone, select the image, press **P** and click the bone. **P** also re-parents bones.
-3. Move bones with Rotate (C), Translate (V), Scale (X) and Shear (Z); drag in the viewport or on the gizmo. The arrow keys nudge by 10 px, Shift+arrows by 1 px.
+3. Move bones with Rotate (C), Translate (V), Scale (X) and Shear (Z); drag in the viewport or on the gizmo. With any of these tools, **Alt+drag** moves the bone, so you can rotate and move without switching. The arrow keys nudge by 10 px, Shift+arrows by 1 px.
 4. F2 renames, Ctrl+D duplicates, Del deletes. **+** and **-** move a slot up or down in the draw order.
 5. H hides the selection, Ctrl+H shows everything. Ctrl+B and Ctrl+I show or hide all bones or all images.
 
@@ -116,7 +116,7 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 4. Move the playhead by clicking the dopesheet ruler, or with **R** / **F** (next / previous frame, Shift for 10), **W** / **S** (next / previous key) and **Q** / **E** (first / last key).
 5. Press **D** to play and **A** to play backward. **[** and **]** set the loop start and end at the playhead.
 6. In the dopesheet: drag keys to move them, box-select and drag the edges to scale a group, and right-click for **Copy**, **Paste at current frame**, **Delete** and easing (**Linear**, **Stepped**, **Ease In**, **Ease Out**, **Ease In-Out**).
-7. In the **Graph** (Alt+G), drag the Bezier handles for exact easing.
+7. In the **Graph** (Alt+G), drag the Bezier handles for exact easing. **New keys** in the dopesheet toolbar sets the curve every new key gets: **Linear**, **Stepped** or **Smooth**. A curve keeps its shape when you change a key's value or add a key inside it.
 8. **Onion skin** (I, or the onion button in the dopesheet) shows the poses before and after as faint tinted copies. Right-click the button to pick ghosts every few frames or **at keys**, before and/or after, how many, the opacity and the two colours.
 9. **Simplify keys** (the wave button in the dopesheet) replaces dense keys, such as a key on every frame from a baked or generated motion, with the fewest smooth keys that follow the same motion. Pick the rows (selected keys, rows shown, or the whole animation) and a tolerance; it shows how many keys remain before you apply it. One undo step.
 10. **Ease presets** (the curve button in the dopesheet, or **Ease presets** in the key right-click menu) give the selected keys a ready-made curve: Sine, Quad, Cubic and Expo in / out / in-out, and Back curves that overshoot. To keep a curve you shaped in the Graph, select its key, type a name and click **Save the selected key's curve**. It then shows under **My presets**; right-click one of yours to delete it.
@@ -126,6 +126,7 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 14. **Animation layers** (the layers button, or **Window > Animation Layers**) play other animations under the one you edit. Bones you key follow your animation, and the rest of the body follows the layers. For example, use walk as a layer and key only the arm for a wave. Each layer has an amount and an **Add** option for small offsets such as breathing. **Bake to New Animation** turns what you see into one animation, keyed every frame and then simplified.
 15. **Reference layers** (**Window > Reference Layers**) show a picture, a numbered image sequence (`run_001.png`, `run_002.png`...) or a video (MP4, MOV, AVI...) behind or in front of the character to animate over. You can set its position, scale, rotation, opacity and the frame where it starts. Reference layers, the audio track and animation layers are saved with the project and are left out of every export.
 16. **Y** and **T** switch to the next or previous animation.
+17. **Page Down** and **Page Up** show the next or previous image of the same folder, for mouth shapes, blinks or hands. Put them in one folder (`mouth/m1.png`, `mouth/m2.png`, ...) and select the image. Animate mode keys the change; a new image takes the place, angle and scale of the one shown.
 
 ### No time? Use the Motion Library
 
@@ -233,7 +234,7 @@ Download the runtime for your engine from the same [Releases page](https://githu
 
 | Engine | File | Install |
 |---|---|---|
-| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.1` |
+| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.4.0` |
 | **Godot** 4.3+ | `Osteon2D-Godot-<version>.zip` | Unzip into your project, so you have `res://addons/osteon2d/` |
 | **Web** (WebGL, PixiJS 8, Phaser 3) | `Osteon2D-Web-<version>.zip` | Copy the `.js` files into your site; open `player.html` to try it |
 | **C / C++** (SDL 3, raylib, any engine) | `Osteon2D-C-<version>.zip` | Add `osteon.h` (and `osteon_sdl.h` or `osteon_raylib.h`) to your project |

@@ -490,6 +490,26 @@ void Editor::dopesheetToolbar() {
     if (tool("##offset", Icon::Translate, "Offset Keys: dragging a key also moves the keys after it", dopeOffset)) dopeOffset = true;
     if (tool("##adjust", Icon::Adjust, "Adjust: while on, the Rotate, Translate, Scale and Pose tools shift all the selected keys by the same amount", dopeAdjust)) dopeAdjust = !dopeAdjust;
     moveGroup.end();
+    // The curve new keys get: the button shows the current one and opens the choice.
+    {
+        static const Icon icons[] = {Icon::CurveLinear, Icon::CurveStepped, Icon::CurveBezier};
+        const char* names[] = {tr("Linear"), tr("Stepped"), tr("Smooth")};
+        const int cur = std::max(0, std::min(2, (int)Document::newKeyCurve));
+        ButtonGroup newGroup;
+        newGroup.begin();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", tr("New keys"));
+        ImGui::SameLine(0, 4 * uiScale);
+        if (tool("##newkeycurve", icons[cur], "The curve new keys get: Linear, Stepped or Smooth (ease in and out)", false)) ImGui::OpenPopup("##newkeypop");
+        newGroup.end();
+        if (ImGui::BeginPopup("##newkeypop")) {
+            ImGui::TextDisabled("%s", tr("Curve of new keys"));
+            ImGui::Separator();
+            for (int i : {0, 2, 1})
+                if (ImGui::MenuItem(names[i], nullptr, i == cur)) { Document::newKeyCurve = (CurveType)i; saveSettingsFile(); }
+            ImGui::EndPopup();
+        }
+    }
 }
 
 // Mirror: the pose at this frame or the whole animation, sides swapped (and flipped for front-view rigs).

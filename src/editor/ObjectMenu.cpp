@@ -134,6 +134,8 @@ void Editor::objectContextMenu() {
                 }
             ImGui::EndMenu();
         }
+        if (ImGui::MenuItem(tr("Next Image"), "Page Down", false, isRegion || isMesh)) swapImage(1);
+        if (ImGui::MenuItem(tr("Previous Image"), "Page Up", false, isRegion || isMesh)) swapImage(-1);
         ImGui::Separator();
     }
     if (any) {

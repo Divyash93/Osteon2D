@@ -1,6 +1,7 @@
 // Ease presets: named Bezier curves (time and value both 0..1 from one key to the next) applied to keys.
 #pragma once
 #include "Model.h"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,11 @@ bool applyEase(Timeline& tl, int key, const EasePreset& e);
 /** The curve from key `key` to the next one as a preset (from the value that changes most). False when it is not a
  *  Bezier curve or the values do not change. */
 bool easeOfKey(const Timeline& tl, int key, EasePreset& out);
+
+/** Sets the key at `time` (made when there is none) with `write`, and keeps the curves around it right: the curves into and
+ *  out of the key keep their shape when its value or its place between two keys changes. A new key gets `curve` towards the
+ *  next key; a new last key also gives it to the key before, whose curve could not be chosen until now. */
+void writeKey(Timeline& tl, float time, CurveType curve, const std::function<void(Key&)>& write);
 
 /** Saved presets as JSON text, and back (bad entries are skipped). */
 std::string easePresetsToJson(const std::vector<EasePreset>& presets);

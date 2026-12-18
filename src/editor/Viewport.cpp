@@ -191,6 +191,7 @@ void Editor::viewport() {
         ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", msg);
     }
     viewportToolbar();
+    startHints();
     drawHoverChip(dl);
     dl->PopClipRect();
     ImGui::End();
@@ -924,7 +925,7 @@ void Editor::viewportInput() {
 
         // Mesh dots are handles, as in Spine: on the selected mesh, or on the mesh under the cursor (whose dots
         // are showing), dragging a dot moves that vertex. Setup mode edits the mesh; Animate mode keys a deform.
-        if (!meshEditing && !io.KeyCtrl) {
+        if (!meshEditing && !io.KeyCtrl && !io.KeyAlt) {
             int ms = -1;
             const Attachment* ma = nullptr;
             if (selAtt && selAtt->type == AttachmentType::Mesh && selSlot >= 0) { ms = selSlot; ma = selAtt; }
@@ -1207,7 +1208,10 @@ void Editor::viewportInput() {
             return;
         }
 
-        int gh = gizmoHit(mouse); // a gizmo handle wins over picking whatever is underneath
+        // Alt: a drag moves whatever the tool is, so a bone can be rotated and moved without switching.
+        const bool altMove = io.KeyAlt && doc.tool != Tool::Weights && doc.tool != Tool::Create;
+        drag.tool = altMove ? Tool::Translate : doc.tool;
+        int gh = altMove ? 0 : gizmoHit(mouse); // a gizmo handle wins over picking whatever is underneath
         int bone = gh ? -1 : pickBone(mouse);
         int slot = (bone < 0 && !gh) ? pickSlot(mouse) : -1;
         if (gh) {
@@ -1222,6 +1226,7 @@ void Editor::viewportInput() {
             Sel s = doc.mode == Mode::Setup && a ? Sel{SelType::Attachment, slot, a->name} : Sel{SelType::Bone, doc.data.slots[slot].bone, ""};
             if (add) doc.select(s, true);
             else if (!doc.isSelected(s)) doc.select(s);
+            lastSlotClick = slot;
         } else {
             if (!add) doc.clearSelection();
             drag.active = true;
@@ -1266,7 +1271,7 @@ void Editor::viewportInput() {
         }
         if (drag.active) {
             static const char* names[] = {"Pose", "Weights", "Create", "Rotate", "Translate", "Scale", "Shear"};
-            doc.beginEdit(names[(int)doc.tool]);
+            doc.beginEdit(names[(int)drag.tool]);
         }
         return;
     }
@@ -1296,7 +1301,7 @@ void Editor::viewportInput() {
         }
         hoverBone = hoverSlot = -1;
         hoverHandle = 0;
-        if (onMeshDot) { hoverSlot = prevSlot; ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); return; }
+        if (onMeshDot && !io.KeyAlt) { hoverSlot = prevSlot; ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); return; }
         if (vpHovered && !meshEditing && doc.tool != Tool::Weights) {
             hoverHandle = picking() ? 0 : gizmoHit(mouse);
             if (!hoverHandle) {
@@ -1634,11 +1639,11 @@ void Editor::viewportInput() {
     // Tool drag (kind 1).
     if (drag.moved) {
         Vec2 delta = mw - drag.startWorld;
-        if (!drag.bones.empty() && drag.bones.size() > 1 && (doc.tool == Tool::Rotate || doc.tool == Tool::Scale)) {
+        if (!drag.bones.empty() && drag.bones.size() > 1 && (drag.tool == Tool::Rotate || drag.tool == Tool::Scale)) {
             // Group rotate / scale about the pivot: every bone keeps its place relative to the pivot.
             Vec2 pv = drag.pivot;
             float d = 0, r = 1;
-            if (doc.tool == Tool::Rotate) {
+            if (drag.tool == Tool::Rotate) {
                 d = wrapDeg(atan2Deg(mw.y - pv.y, mw.x - pv.x) - atan2Deg(drag.startWorld.y - pv.y, drag.startWorld.x - pv.x));
             } else {
                 float d0 = (drag.startWorld - pv).len(), d1 = (mw - pv).len();
@@ -1649,13 +1654,13 @@ void Editor::viewportInput() {
                 int bi = drag.bones[i];
                 const Bone& b = doc.sk.bones[bi];
                 Vec2 q = drag.startWorldPos[i] - pv;
-                Vec2 np = doc.tool == Tool::Rotate ? pv + Vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y) : pv + q * r;
+                Vec2 np = drag.tool == Tool::Rotate ? pv + Vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y) : pv + q * r;
                 Vec2 l = b.worldToParent(doc.sk, np);
                 Document::LocalPose p = drag.startPose[i];
                 p.x = l.x; p.y = l.y;
                 const WorldMatrix& pm = doc.sk.parentMatrix(bi);
                 bool reflect = pm.a * pm.d - pm.b * pm.c < 0;
-                if (doc.tool == Tool::Rotate) {
+                if (drag.tool == Tool::Rotate) {
                     p.rotation = drag.startPose[i].rotation + (reflect ? -d : d);
                     doc.setBonePose(bi, p, (int)Channel::Rotate | (int)Channel::Translate);
                 } else {
@@ -1671,7 +1676,7 @@ void Editor::viewportInput() {
                 Vec2 origin = drag.startWorldPos[i];
                 const WorldMatrix& pm = doc.sk.parentMatrix(bi);
                 bool reflect = pm.a * pm.d - pm.b * pm.c < 0;
-                switch (doc.tool) {
+                switch (drag.tool) {
                 case Tool::Rotate: {
                     float a0 = atan2Deg(drag.startWorld.y - origin.y, drag.startWorld.x - origin.x);
                     float a1 = atan2Deg(mw.y - origin.y, mw.x - origin.x);
@@ -1737,7 +1742,7 @@ void Editor::viewportInput() {
                 const Attachment& s = drag.startAtt;
                 if (a->type == AttachmentType::Region || a->type == AttachmentType::Point) {
                     Vec2 origin = b.localToWorld({s.x, s.y});
-                    switch (doc.tool) {
+                    switch (drag.tool) {
                     case Tool::Translate: case Tool::Pose: {
                         Vec2 dd = delta;
                         if (drag.handle == 1) dd = drag.axX * delta.dot(drag.axX);
@@ -2098,6 +2103,66 @@ void Editor::drawHoverChip(ImDrawList* dl) {
 }
 
 // ---- toolbar ----
+
+// A new, empty project says how to begin: a card with the first steps, then one line once there are images but no bones (or
+// bones but no images). The x turns the hints off for good; Settings > General has the switch.
+void Editor::startHints() {
+    if (!showStartHints || doc.mode != Mode::Setup || showHome || splash.active()) return;
+    const bool images = !doc.data.slots.empty(), bones = doc.data.bones.size() > 1;
+    if (images && bones) return;
+    const float u = uiScale;
+    const bool card = !images && !bones && doc.tool != Tool::Create;
+    if (vpSize.x < (card ? 380 : 300) * u || vpSize.y < (card ? 420 : 160) * u) return; // no room: it would cover the canvas
+    ImGui::SetNextWindowPos(ImVec2(vpOrigin.x + vpSize.x / 2, vpOrigin.y + (card ? vpSize.y * 0.40f : 14 * u)), ImGuiCond_Always, ImVec2(0.5f, card ? 0.5f : 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, gLightUi ? ImVec4(0.97f, 0.97f, 0.97f, 0.96f) : ImVec4(0.13f, 0.13f, 0.14f, 0.96f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, card ? ImVec2(20 * u, 16 * u) : ImVec2(14 * u, 8 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8 * u);
+    ImGui::Begin(card ? "##tbStartHints" : "##tbNextHint", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                                          ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                                          ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar);
+    auto hide = [&] {
+        if (iconOnlyButton("##hidehints", Icon::Delete, false, 22 * u, tr("Hide the hints. Settings > General turns them back on."))) { showStartHints = false; saveSettingsFile(); }
+    };
+    if (card) {
+        const float w = 320 * u, gap = ImGui::GetStyle().ItemSpacing.x, half = (w - gap) / 2, bh = 28 * u;
+        auto text = [&](const char* s) { ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w); ImGui::TextDisabled("%s", s); ImGui::PopTextWrapPos(); };
+        auto title = [&](const char* s) { ImGui::PushStyleColor(ImGuiCol_Text, gLightUi ? ImVec4(0.07f, 0.30f, 0.68f, 1) : ImVec4(0.38f, 0.66f, 1, 1)); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); };
+        const float x0 = ImGui::GetCursorPosX();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Start your character"));
+        ImGui::SameLine(x0 + w - 22 * u);
+        hide();
+        ImGui::Dummy(ImVec2(w, 4 * u));
+        title(tr("1. Add images"));
+        text(tr("Drag PNG files, a folder or a PSD into this window, or choose them here."));
+        bool pick = iconButton("##hintimg", Icon::ImagesFolder, tr("Images..."), false, ImVec2(half, bh));
+        ImGui::SameLine();
+        bool psd = iconButton("##hintpsd", Icon::Psd, tr("Import PSD..."), false, ImVec2(half, bh));
+        ImGui::Dummy(ImVec2(0, 6 * u));
+        title(tr("2. Add bones"));
+        text(tr("Press N, then drag in the canvas from one joint to the next."));
+        if (iconButton("##hintbone", Icon::Bone, tr("Create bones"), false, ImVec2(half, bh))) doc.tool = Tool::Create;
+        ImGui::Dummy(ImVec2(0, 6 * u));
+        title(tr("3. Animate"));
+        text(tr("Press Ctrl+Tab for Animate mode and add an animation."));
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+        if (pick) cmdImportImages(true);
+        if (psd) cmdImportPsd();
+        return;
+    }
+    const char* msg = doc.tool == Tool::Create ? tr("Drag from one joint to the next. A new bone joins the selected one.")
+                    : images ? tr("Next: press N and drag from joint to joint to add bones")
+                             : tr("Next: drag images or a PSD into this window");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(msg);
+    ImGui::SameLine(0, 10 * u);
+    hide();
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+}
 
 void Editor::viewportToolbar() { viewportToolbarImpl(); }
 

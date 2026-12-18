@@ -130,6 +130,7 @@ void Editor::hotkeysDialog() {
         {"Nudge (10px / 1px)", "Arrows / Shift+Arrows"}, {"Show / hide bones, images", "Ctrl+B / Ctrl+I"},
         {"Deselect", "Space, Esc"}, {"Rename / Duplicate / Delete", "F2 / Ctrl+D / Del"}, {"Visibility / Show all", "H / Ctrl+H"},
         {"Draw order up / down", "+ / -"}, {"Set parent", "P then click bone"}, {"Next / previous skin", ". / ,"},
+        {"Next / previous image in its folder", "Page Down / Page Up"}, {"Move a bone with any tool", "Alt+drag"},
         {"Play / play backward", "D / A"}, {"First / last key", "Q / E"}, {"Next / previous key", "W / S"},
         {"Next / previous frame (x10)", "R / F (Shift)"}, {"Loop start / end", "[ / ]"}, {"Key edited / key active", "K / L"},
         {"Next / previous animation", "Y / T"}, {"Ghosting", "I"}, {"Views", "Alt+T/D/G/A/S/E/W/R/M/O/B"},

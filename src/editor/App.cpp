@@ -394,6 +394,10 @@ void Editor::cmdImportImages(bool multiple) {
     std::vector<std::string> files;
     if (multiple) files = openFilesDialog(hwnd, filter, L"Import Images");
     else { std::string p = openFileDialog(hwnd, filter, L"Import Image"); if (!p.empty()) files.push_back(p); }
+    cmdImportImageFiles(files);
+}
+
+void Editor::cmdImportImageFiles(const std::vector<std::string>& files) {
     if (files.empty()) return;
     std::string err;
     int n = doc.importImageFiles(files, {camX, camY}, err);
@@ -404,6 +408,25 @@ void Editor::cmdImportImages(bool multiple) {
     gfx.reloadImages();
     previewState = AnimationState(&doc.data);
     setStatus(n == 1 ? "Imported " + fileName(files[0]) : "Imported " + std::to_string(n) + " images");
+}
+
+void Editor::swapImage(int dir) {
+    std::vector<int> slots = doc.selectedSlots();
+    if (slots.empty()) { // a bone: its one image, or the image that was clicked to select it
+        for (int b : doc.selectedBones()) {
+            std::vector<int> own;
+            for (int si = 0; si < (int)doc.sk.slots.size() && si < (int)doc.data.slots.size(); si++) {
+                const Attachment* a = doc.data.slots[si].bone == b ? doc.sk.attachmentFor(doc.sk.slots[si]) : nullptr;
+                if (a && (a->type == AttachmentType::Region || a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh)) own.push_back(si);
+            }
+            if (own.size() == 1) slots.push_back(own[0]);
+            else if (std::find(own.begin(), own.end(), lastSlotClick) != own.end()) slots.push_back(lastSlotClick);
+            else if (own.size() > 1) { setStatus("This bone has several images: select one slot in the Tree"); return; }
+        }
+    }
+    std::string msg;
+    if (doc.swapImages(slots, dir, msg)) gfx.reloadImages();
+    setStatus(msg);
 }
 
 void Editor::cmdImportPsd() {
@@ -678,7 +701,7 @@ void Editor::orderToolbarWindows() {
     ImGuiWindow* host = vw->RootWindowDockTree;
     const ImVector<ImGuiWindow*>& all = ImGui::GetCurrentContext()->Windows;
     auto isTool = [](const ImGuiWindow* w) { return std::strncmp(w->Name, "##tb", 4) == 0; };
-    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView"}) {
+    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView", "##tbStartHints", "##tbNextHint"}) {
         ImGuiWindow* tool = ImGui::FindWindowByName(name);
         if (!tool || !tool->Active) continue;
         if (ImGui::FindWindowDisplayIndex(tool) < ImGui::FindWindowDisplayIndex(host)) ImGui::BringWindowToDisplayFront(tool);
@@ -695,6 +718,12 @@ void Editor::orderToolbarWindows() {
 void Editor::frame(float dt) {
     if (!doc.playing && wasPlaying) stopAllAudio();
     wasPlaying = doc.playing;
+    if (!pendingImages.empty()) {
+        const std::vector<std::string> files = std::move(pendingImages);
+        pendingImages.clear();
+        showHome = false;
+        cmdImportImageFiles(files);
+    }
     if (!pendingOpen.empty()) {
         std::string p = pendingOpen;
         pendingOpen.clear();
@@ -1153,6 +1182,8 @@ void Editor::shortcuts() {
         }
     }
     if (pressed(ImGuiKey_I)) ghosting = !ghosting;
+    if (pressed(ImGuiKey_PageDown)) { swapImage(1); return; }
+    if (pressed(ImGuiKey_PageUp)) { swapImage(-1); return; }
     if (pressed(ImGuiKey_Period) || pressed(ImGuiKey_Comma)) {
         int n = (int)doc.data.skins.size();
         if (n) doc.skin = (doc.skin + (pressed(ImGuiKey_Period) ? 1 : n - 1)) % n;
@@ -1214,6 +1245,8 @@ void Editor::shortcuts() {
             doc.checkpoint("Key");
             auto pend = doc.pending;
             for (auto& [b, p] : pend) doc.keyBone(b, p.channels);
+            auto deforms = doc.pendingDeform;
+            for (auto& [at, p] : deforms) doc.keyDeform(at.first, at.second);
         }
         if (pressed(ImGuiKey_L)) { // key active tool channel for selected bones
             int ch = doc.tool == Tool::Translate ? (int)Channel::Translate : doc.tool == Tool::Scale ? (int)Channel::Scale

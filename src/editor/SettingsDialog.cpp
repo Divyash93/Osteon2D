@@ -34,6 +34,8 @@ struct Draft {
     Color ghostBefore{0.55f, 0.75f, 1, 1}, ghostAfter{1, 0.65f, 0.55f, 1};
     int panelOpacity = 80;
     bool autoKeyDefault = false;
+    bool startHints = true;
+    int newKeyCurve = 0;
     bool watchLayered = true;
     ImVec4 meshDot{1.0f, 1.0f, 1.0f, 0.90f}, meshVertex{1.0f, 0.78f, 0.16f, 1.0f};
     Color boneColor{0x98 / 255.0f, 0x98 / 255.0f, 0x98 / 255.0f, 1};
@@ -76,6 +78,8 @@ void Editor::loadSettingsFile() {
     splash.enabled = flag("splash", splash.enabled);
     homeOnStart = flag("home", homeOnStart);
     checkUpdates = flag("updates", checkUpdates);
+    showStartHints = flag("startHints", showStartHints);
+    Document::newKeyCurve = (CurveType)std::max(0, std::min(2, (int)num("newKeyCurve", (float)Document::newKeyCurve)));
     historyKeep = std::max(0, std::min(50, (int)num("historyKeep", (float)historyKeep)));
     Document::defaultFps = std::max(1, std::min(240, (int)num("defaultFps", (float)Document::defaultFps)));
     dopeRowHeight = std::max(14, std::min(60, (int)num("dopeRow", (float)dopeRowHeight)));
@@ -113,7 +117,7 @@ void Editor::saveSettingsFile() const {
       << "\nghostBr " << ghostBefore.r << "\nghostBg " << ghostBefore.g << "\nghostBb " << ghostBefore.b << "\nghostAr " << ghostAfter.r << "\nghostAg " << ghostAfter.g << "\nghostAb " << ghostAfter.b << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
       << "\nbgAr " << bgA.r << "\nbgAg " << bgA.g << "\nbgAb " << bgA.b << "\nbgBr " << bgB.r << "\nbgBg " << bgB.g << "\nbgBb " << bgB.b
       << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nshowBoxes " << showBoxes << "\nwatchLayered " << watchLayered
-      << "\nuiPercent " << uiPercent << "\nmeshSoft " << meshSoft << "\nmeshSoftRadius " << meshSoftRadius << "\n";
+      << "\nstartHints " << showStartHints << "\nnewKeyCurve " << (int)Document::newKeyCurve << "\nuiPercent " << uiPercent << "\nmeshSoft " << meshSoft << "\nmeshSoftRadius " << meshSoftRadius << "\n";
     writeTextFile(joinPath(appDataDir(), "settings.txt"), o.str());
 }
 
@@ -151,7 +155,7 @@ void Editor::settingsDialog() {
         d.defaultFps = Document::defaultFps; d.dopeRow = dopeRowHeight; d.treeIndent = treeIndent; d.gizmoSize = gizmoSize; d.uiPercent = uiPercent; d.bgA = bgA; d.bgB = bgB;
         d.axes = showAxes; d.imageNames = showImageNames; d.rulers = showRulers;
         d.selBones = selectBones; d.selImages = selectImages; d.selOthers = selectOthers;
-        d.ghosting = ghosting; d.ghostFrames = ghostFrames; d.ghostStep = ghostStep; d.ghostAlpha = ghostAlpha; d.ghostAtKeys = ghostAtKeys; d.ghostSides = ghostSides; d.ghostBefore = ghostBefore; d.ghostAfter = ghostAfter; d.panelOpacity = panelOpacity; d.autoKeyDefault = autoKeyDefault; d.watchLayered = watchLayered; d.meshDot = meshDotColor; d.boneColor = boneDefaultColor; d.meshVertex = meshSelColor;
+        d.ghosting = ghosting; d.ghostFrames = ghostFrames; d.ghostStep = ghostStep; d.ghostAlpha = ghostAlpha; d.ghostAtKeys = ghostAtKeys; d.ghostSides = ghostSides; d.ghostBefore = ghostBefore; d.ghostAfter = ghostAfter; d.panelOpacity = panelOpacity; d.autoKeyDefault = autoKeyDefault; d.watchLayered = watchLayered; d.startHints = showStartHints; d.newKeyCurve = (int)Document::newKeyCurve; d.meshDot = meshDotColor; d.boneColor = boneDefaultColor; d.meshVertex = meshSelColor;
     }
     const float u = uiScale;
 
@@ -211,6 +215,7 @@ void Editor::settingsDialog() {
         row(tr("Play event audio"), tr("Play an event's audio file when the playhead passes its key during playback in Animate mode."), [&] { check("##audio", d.audio); });
         row(tr("Splash screen"), tr("Show the Osteon splash screen when the program starts. It closes by itself, or when you click or press a key."), [&] { check("##splash", d.splash); });
         row(tr("Home window"), tr("Open the Home window after the splash, with your recent projects and links to the guide, the source and the docs. You can also open it from Help > Home."), [&] { check("##home", d.home); });
+        row(tr("Start hints"), tr("In an empty project, show how to add images and bones."), [&] { check("##starthints", d.startHints); });
         row(tr("Check for updates"), tr("When Osteon starts, ask GitHub whether a newer version has been released. Only the version number is read; nothing about you or your projects is sent."), [&] { check("##updates", d.updates); });
         row(tr("Window layout"), tr("Puts every panel back where it started for the current mode."), [&] { if (ImGui::Button(tr("Reset layout"), ImVec2(190 * u, 0))) resetLayout = resetToolbarPanels = true; });
         break;
@@ -280,6 +285,10 @@ void Editor::settingsDialog() {
         break;
     case kDopesheet:
         row(tr("Row height"), tr("The height of each row in the dopesheet, in pixels."), [&] { sliderInt("##rowh", &d.dopeRow, 14, 60, "%d"); });
+        row(tr("Curve of new keys"), tr("The curve a new key gets: how the motion runs from that key to the next. You can change any key's curve afterwards."), [&] {
+            const char* curves[] = {tr("Linear"), tr("Stepped"), tr("Smooth")};
+            ImGui::Combo("##newkeycurve", &d.newKeyCurve, curves, 3);
+        });
         break;
     default: break;
     }
@@ -311,7 +320,7 @@ void Editor::settingsDialog() {
         bgA = d.bgA; bgB = d.bgB;
         showAxes = d.axes; showRulers = d.rulers; showImageNames = d.imageNames;
         selectBones = d.selBones; selectImages = d.selImages; selectOthers = d.selOthers;
-        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; ghostAtKeys = d.ghostAtKeys; ghostSides = d.ghostSides; ghostBefore = d.ghostBefore; ghostAfter = d.ghostAfter; panelOpacity = d.panelOpacity; autoKeyDefault = d.autoKeyDefault; watchLayered = d.watchLayered; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
+        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; ghostAtKeys = d.ghostAtKeys; ghostSides = d.ghostSides; ghostBefore = d.ghostBefore; ghostAfter = d.ghostAfter; panelOpacity = d.panelOpacity; autoKeyDefault = d.autoKeyDefault; watchLayered = d.watchLayered; showStartHints = d.startHints; Document::newKeyCurve = (CurveType)d.newKeyCurve; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
         if (themeChanged) {
             gLightUi = d.light;
             applyUiTheme(uiScale, gLightUi);

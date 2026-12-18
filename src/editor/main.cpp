@@ -194,7 +194,15 @@ static LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_DROPFILES: {
         HDROP drop = (HDROP)wParam;
         wchar_t buf[MAX_PATH * 4];
-        if (DragQueryFileW(drop, 0, buf, MAX_PATH * 4) && g_editor) g_editor->pendingOpen = narrow(buf);
+        const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        std::vector<std::string> images; // several images dropped together all come in
+        for (UINT i = 0; i < count && count > 1; i++)
+            if (DragQueryFileW(drop, i, buf, MAX_PATH * 4)) {
+                const std::string e = extension(narrow(buf));
+                for (const char* ok : {".png", ".jpg", ".jpeg", ".bmp"}) if (_stricmp(e.c_str(), ok) == 0) { images.push_back(narrow(buf)); break; }
+            }
+        if (g_editor && images.size() > 1) g_editor->pendingImages = images;
+        else if (DragQueryFileW(drop, 0, buf, MAX_PATH * 4) && g_editor) g_editor->pendingOpen = narrow(buf);
         DragFinish(drop);
         return 0;
     }
