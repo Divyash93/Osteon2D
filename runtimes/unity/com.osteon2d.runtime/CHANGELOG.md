@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Characters exported with Osteon2D's File > Export to Game Engine set themselves up: a Skeleton Data asset and a ready prefab are created next to the files (`OsteonAutoSetup`). Later exports refresh the data asset and keep the prefab.
+
 ## [0.2.3] - 2026-12-18
 
 ### Changed

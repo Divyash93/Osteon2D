@@ -131,6 +131,42 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 - Set **Speed**, **Strength** and **Facing**, and whether **capes, hair and tails follow through**.
 - Click **Add**. Each motion is a normal animation you can change key by key. One Ctrl+Z removes them all.
 
+### State machine and transition blending (for games)
+
+**Window > State Machine** shows how a game switches between animations: idle to walk, any state to jump.
+
+- Right-click the graph to add a state; pick an animation in the menu to name the state after it. Drag boxes to move them. The green bar marks the **entry** state the machine starts in.
+- Right-click a state (or **Any State**) and choose **Add Transition**, then click the state it goes to. Click an arrow to select it. **Delete** removes the selected state or arrow.
+- **Parameters** are the values your game sets: **Bool**, **Trigger**, **Float** and **Int**. A transition is taken when all its conditions pass, for example `speed > 0.1` or `jump triggered`. A trigger is used up by the transition it fires.
+- **Exit time** makes a transition wait until that part of the animation has played (each loop for looping states). **Mix** is the crossfade in seconds. **Interruptible** lets other transitions cut the crossfade short.
+- **Play** runs the machine in the **Preview** panel. Change the parameters while it plays; the current state turns green, and the running transition shows a moving dot.
+- **Blend preview**: with a transition selected, the Preview shows the crossfade. Drag **Blend** to scrub through it, set **From time** (where the first animation is when it starts) and **Mix**, or click **Play Transition** to watch it again and again. **Ghosts** adds faint red and blue copies of the two poses.
+- A state whose animation was deleted shows in red. Renaming an animation updates the states.
+- The machine is saved with the project. **Export JSON** (and binary) also writes `name.states.json` next to the skeleton, with the states, transitions, parameters and a table of mix times for each pair of animations.
+
+### Root motion (for games)
+
+A walk or run that moves the character forward can play **in place**, and the game moves the character by the same amount. Open **Window > Root Motion** (or the arrows button in the dopesheet).
+
+- **Bone** is the bone that carries the body. The default is the first child of the root that moves, usually **hips**. If the feet IK targets hang from the root, pick **root**.
+- Tick the **Axes** to use: **X** for walking and running, **Y** too for climbing or jumping forward.
+- **Linear (keep bob)** takes out only the steady travel from start to end; the bob and the push of each step stay. **All motion** takes out all of the bone's motion on those axes.
+- The window shows the **Distance per loop** and the **Speed** in units per second. Use the speed to set how fast the game moves the character.
+- **Make In Place** changes the current animation and any other selected animations. It is one undo step. **Restore Travel** puts the travel back.
+- **Preview travel** plays the animation in the **Preview** view, moving forward over several loops above a ground line with marks. Feet that slide on the ground show up at once.
+- The chosen bone, axes and mode are saved with the project. The runtimes can also read the travel from any exported animation (see the runtime guide, "Root motion").
+
+### Hitboxes and hurtboxes (for fighting and action games)
+
+A **hitbox** deals damage and a **hurtbox** takes it. Both are bounding boxes with a name prefix: `hit_` for a hitbox (red), `hurt_` for a hurtbox (blue) and `push_` for a pushbox that keeps bodies apart (yellow).
+
+- Select a bone and choose **Edit > Add Hitbox** or **Edit > Add Hurtbox**. The bone's **New** menu in the tree also has **Hitbox**, **Hurtbox** and **Pushbox**. You get a new slot with a box that fits the bone's images, named after the bone, for example `hit_hand`. It is one undo step.
+- Shape the box like any bounding box (**Edit vertices**). Rename a box to change its kind; any bounding box whose name (or slot name) starts with `hit_`, `hurt_` or `push_` counts.
+- Turn on **Boxes** in the viewport toolbar to see the boxes filled in their colour, also while you animate. A box only shows on the frames where its slot shows it.
+- **Active frames**: in Animate mode, select a box and set the first and last frame, then click **Set active frames**. The box is keyed on at the first frame and off after the last. It is one undo step. Set another range to add a second hit. **From playhead** starts the range at the current frame.
+- A hitbox you key in animations should usually be off in the setup pose: untick **Shown in setup pose** in its Properties. Otherwise it is active in every animation that does not key it.
+- The export keeps the names, and the colours too when **Nonessential** is ticked. In the game, read the boxes each frame and test them against each other: `skeleton.getBoxes("hit_")` and `overlaps(a, b)` in the web runtime, `OsteonBoxes.get_boxes()` in Godot, `Boxes.GetBoxes()` / `GetWorldBoxes()` in Unity, `osteon_skeleton_slot_box()` in C (see the runtime guide, "Hitboxes and hurtboxes").
+
 ## 8. Skins and events
 
 - **Skins** let one skeleton wear different outfits. Add a skin in the Skins panel, select it, then add attachments for it. **.** and **,** switch skins in the viewport.
@@ -166,6 +202,18 @@ The image and video types export the **Current pose**, the **Animation**, or **A
 **Sprite sheet** options: **Pack** in a **Grid** or **Tight** (frames of different sizes fitted together), **Trim** empty space around each frame, **Remove duplicates**, **Extrude** edge pixels (stops thin lines at frame edges in games), a **Max size** with extra pages when frames do not fit, **Power of two** sizes, **JSON Hash** or **JSON Array** format, and **All in one sheet** for every animation together.
 
 Then pack the images: **File > Texture Packer...** (Ctrl+P) writes `name.atlas` plus its PNG pages from your images folder. Give the atlas the same name as the skeleton (`hero.json` and `hero.atlas`). **Texture Unpacker...** turns an atlas back into single images.
+
+### Export to Unity or Godot in one click
+
+**File > Export to Game Engine...** puts the character straight into your game project.
+
+1. Pick **Unity** or **Godot**, and your **Game project** folder with **...** (the folder with `Assets` and `ProjectSettings` for Unity, or with `project.godot` for Godot). Other folders are refused.
+2. Check the **Name**, the **Target folder** (empty means `Assets/Osteon2D/<name>` for Unity, `res://osteon2d/<name>` for Godot), the **Start animation** and the **Scale**.
+3. Click **Export**. Osteon writes `<name>.json`, `<name>.atlas` and its PNG pages. With **Install the runtime if missing**, it also copies the Osteon2D runtime into the project when it is not there.
+   - **Godot:** the addon goes into `res://addons/osteon2d` and is enabled in `project.godot`. A ready scene `<name>.tscn` plays the start animation: open it, or drag it into your level.
+   - **Unity:** the package goes into `Packages/com.osteon2d.runtime`. When you switch to Unity, it makes `<name>_SkeletonData.asset` and `<name>.prefab` in the target folder: drag the prefab into a scene.
+
+The project remembers its game folder, so the next time it is one click. Exporting again only rewrites Osteon's own files; your scene and prefab changes are kept, and nothing is deleted. **Open folder** shows the files.
 
 ### Share as a link
 

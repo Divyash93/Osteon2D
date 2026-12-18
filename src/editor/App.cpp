@@ -683,9 +683,13 @@ void Editor::frame(float dt) {
     if (showMotionLibrary) motionLibraryDialog();
     if (showReferences) referencesWindow();
     if (showRigTemplate) rigTemplateDialog();
+    if (showStateMachine) stateMachineWindow();
+    else smGraphFocused = false;
+    if (showGameExport) gameExportDialog();
     if (showMirrorBones) mirrorBonesDialog();
     if (showShareLink) shareLinkDialog();
     if (showAnimLayers) layersWindow();
+    if (showRootMotion) rootMotionWindow();
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
     deleteDialog();
@@ -795,6 +799,7 @@ void Editor::menuBar() {
         }
         ImGui::Separator();
         if (iconMenuItem(Icon::Export, tr("Export..."), "Ctrl+E")) showExport = true;
+        if (iconMenuItem(Icon::Export, tr("Export to Game Engine..."))) showGameExport = true;
         if (iconMenuItem(Icon::Globe, tr("Share Link..."))) { showShareLink = true; shareLink.clear(); }
         if (iconMenuItem(Icon::Atlas, tr("Texture Packer..."), "Ctrl+P")) showPacker = true;
         if (iconMenuItem(Icon::Atlas, tr("Texture Unpacker..."))) showUnpacker = true;
@@ -820,6 +825,8 @@ void Editor::menuBar() {
         if (iconMenuItem(Icon::Skeleton, tr("Rig Template..."))) showRigTemplate = true;
         if (iconMenuItem(Icon::Mirror, tr("Mirror Bones..."), nullptr, false, !doc.selectedBones().empty())) showMirrorBones = true;
         if (iconMenuItem(Icon::Animations, tr("Motion Library..."))) showMotionLibrary = true;
+        ImGui::Separator();
+        hitboxMenuItems(); // Add Hitbox / Add Hurtbox (Hitboxes.cpp)
         headerMenuEnd();
     }
     if (headerMenu(tr("Window"))) {
@@ -838,6 +845,8 @@ void Editor::menuBar() {
         ImGui::MenuItem(tr("Problems"), "Alt+B", &showProblems);
         ImGui::MenuItem(tr("Reference Layers"), nullptr, &showReferences);
         ImGui::MenuItem(tr("Animation Layers"), nullptr, &showAnimLayers);
+        ImGui::MenuItem(tr("State Machine"), nullptr, &showStateMachine);
+        ImGui::MenuItem(tr("Root Motion"), nullptr, &showRootMotion);
         ImGui::Separator();
         ImGui::MenuItem(tr("Line Bones"), nullptr, &lineBonesAll);
         ImGui::MenuItem(tr("Ghosting"), "I", &ghosting);
@@ -1002,6 +1011,7 @@ void Editor::shortcuts() {
     if (ctrl && pressed(ImGuiKey_I)) { showImages = !showImages; return; }
     if (ctrl) return;
 
+    if (smGraphFocused && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace))) return; // the State Machine graph deletes its own selection
     if (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace)) {
         if (doc.mode == Mode::Animate && !selKeys.empty()) {
             // Handled by the dopesheet when it has focus; here delete selected keys too.

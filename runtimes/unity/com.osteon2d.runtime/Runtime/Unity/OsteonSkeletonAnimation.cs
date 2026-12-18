@@ -39,6 +39,8 @@ namespace Osteon2D
         public event Action<int, FiredEvent> AnimationEvent;
         /// <summary>Called after the pose and world transforms were updated, before the mesh is built. Use it to move bones.</summary>
         public event Action<OsteonSkeletonAnimation> UpdateWorld;
+        /// <summary>Called after the animations were applied, before the world transforms: change local bone transforms here (OsteonRootMotion does).</summary>
+        public event Action<OsteonSkeletonAnimation> UpdateLocal;
         /// <summary>Called after the mesh was rebuilt.</summary>
         public event Action<OsteonSkeletonAnimation> MeshRebuilt;
 
@@ -115,6 +117,7 @@ namespace Osteon2D
             Skeleton.SetBonesToSetupPose();
             Skeleton.SetSlotsToSetupPose();
             State.Apply(Skeleton);
+            if (UpdateLocal != null) UpdateLocal(this);
             foreach (var kv in attachmentOverrides) Skeleton.slots[kv.Key].attachment = kv.Value;
             Skeleton.UpdateWorldTransform();
             if (UpdateWorld != null) UpdateWorld(this);

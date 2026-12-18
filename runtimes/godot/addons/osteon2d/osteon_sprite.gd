@@ -15,6 +15,9 @@ signal animation_event(track: int, event_name: String, int_value: int, float_val
 signal animation_completed(track: int, animation_name: String)
 ## Emitted after the pose and world transforms were updated, before drawing. Use it to move bones.
 signal world_updated
+## Emitted after the animations were applied, before the world transforms: change local bone transforms here
+## (OsteonRootMotion does).
+signal local_updated
 ## Emitted after the skeleton was (re)loaded.
 signal skeleton_loaded
 
@@ -124,6 +127,7 @@ func advance(delta: float) -> void:
 	_skeleton.set_bones_to_setup_pose()
 	_skeleton.set_slots_to_setup_pose()
 	_state.apply(_skeleton)
+	local_updated.emit()
 	for slot_index in _overrides:
 		_skeleton.slots[slot_index].attachment = _overrides[slot_index]
 	_skeleton.update_world_transform()
@@ -143,6 +147,10 @@ func _check_completed() -> void:
 
 
 # ---- API ----
+
+## The animation state (tracks, mixes), or null before a skeleton is loaded.
+func get_state() -> OsteonState:
+	return _state
 
 ## Plays an animation on a track, crossfading from what was playing there.
 func play(animation_name: String, loop_animation := true, track := 0) -> OsteonState.Entry:

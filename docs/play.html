@@ -1071,6 +1071,12 @@ class Skeleton {
     if (att.type !== AttachmentType.MESH && att.type !== AttachmentType.LINKED_MESH) return [];
     const geom = this.geometry(slot, att);
     if (!geom) return [];
+    return this._vertexWorld(slot, att, geom);
+  }
+
+  /** World vertices of a vertex attachment `att` whose geometry is `geom` (weighted or not, with the slot's deform). */
+  _vertexWorld(slot, att, geom) {
+    const bone = this.bones[slot.bone];
     const useDeform = slot.deform.length > 0 && slot.deformFor === att.name && slot.deform.length === geom.deformLength();
     const count = geom.worldVerticesLength, out = new Array(count).fill(0);
     if (!geom.isWeighted()) {
@@ -1114,6 +1120,54 @@ class Skeleton {
     }
     return x0 > x1 ? null : { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
+
+  // ---- hitboxes / hurtboxes ----
+
+  /**
+   * The bounding boxes the slots show right now, in world space (call after updateWorldTransform). With a prefix such as
+   * "hit_", only boxes whose attachment or slot name starts with it (case-insensitive). Each is
+   * {name, slot, kind, polygon: [x, y, ...]}; kind is "hit", "hurt", "push" (from the "hit_", "hurt_", "push_" name prefix,
+   * attachment first, then slot) or "" for a box without one.
+   */
+  getBoxes(prefix = "") {
+    const out = [], pre = prefix.toLowerCase();
+    for (const slot of this.slots) {
+      if (slot.attachment === "" || !this.bones[slot.bone].active) continue;
+      const att = this.attachmentFor(slot);
+      if (!att || att.type !== AttachmentType.BOUNDING_BOX) continue;
+      const slotName = this.data.slots[slot.index].name;
+      if (pre !== "" && !att.name.toLowerCase().startsWith(pre) && !slotName.toLowerCase().startsWith(pre)) continue;
+      const polygon = this._vertexWorld(slot, att, att);
+      if (polygon.length < 6) continue;
+      out.push({ name: att.name, slot: slot.index, kind: boxKind(att.name) || boxKind(slotName), polygon });
+    }
+    return out;
+  }
+}
+
+/** "hit", "hurt" or "push" from a name's prefix ("hit_", "hurt_", "push_", any case), or "". */
+function boxKind(name) {
+  const n = name.toLowerCase();
+  for (const k of ["hit", "hurt", "push"]) if (n.startsWith(k + "_")) return k;
+  return "";
+}
+
+/** True when two polygons ([x, y, ...]) overlap or touch: the separating axis test (exact for convex polygons). */
+function overlaps(a, b) {
+  if (a.length < 6 || b.length < 6) return false;
+  const separated = (p) => {
+    const n = p.length >> 1;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ax = -(p[j * 2 + 1] - p[i * 2 + 1]), ay = p[j * 2] - p[i * 2];
+      if (ax === 0 && ay === 0) continue;
+      let amn = Infinity, amx = -Infinity, bmn = Infinity, bmx = -Infinity;
+      for (let k = 0; k + 1 < a.length; k += 2) { const d = a[k] * ax + a[k + 1] * ay; amn = Math.min(amn, d); amx = Math.max(amx, d); }
+      for (let k = 0; k + 1 < b.length; k += 2) { const d = b[k] * ax + b[k + 1] * ay; bmn = Math.min(bmn, d); bmx = Math.max(bmx, d); }
+      if (amx < bmn || bmx < amn) return true;
+    }
+    return false;
+  };
+  return !separated(a) && !separated(b);
 }
 
 // ---------------------------------------------------------------- animation
@@ -1510,6 +1564,125 @@ class AnimationState {
       if (this.onEvent) for (let i = before; i < events.length; i++) this.onEvent(ti, events[i]);
     }
   }
+}
+
+// ---------------------------------------------------------------- root motion
+
+/**
+ * Root motion: lets a walk or run that moves forward play in place while the game moves the object instead.
+ * It reads the travel of one bone (its translate keys) from the exported animation, so it works for any animation.
+ *   const rm = new RootMotion(state, skeleton, "hips", { x: true, y: false });
+ *   // each frame: state.update(dt); skeleton.setToSetupPose(); state.apply(skeleton);
+ *   const d = rm.update();               // before skeleton.updateWorldTransform()
+ *   skeleton.updateWorldTransform();
+ *   player.x += d.x; player.y += d.y;    // skeleton units, y up (multiply by your own scale)
+ * Options: x, y (axes, default x only), track (default 0), mode: "linear" (default: only the steady travel moves the
+ * object, the bob and the push of each step stay in the pose) or "all" (all of the bone's motion on those axes).
+ * A null bone name picks, per animation, the first child of the root whose translate keys move (else the root).
+ */
+class RootMotion {
+  constructor(state, skeleton, boneName = null, options = {}) {
+    this.state = state; this.skeleton = skeleton; this.data = state.data;
+    this.x = options.x !== undefined ? !!options.x : true;
+    this.y = options.y !== undefined ? !!options.y : false;
+    this.track = options.track !== undefined ? options.track : 0;
+    this.mode = options.mode === "all" ? "all" : "linear";
+    this.boneName = boneName;
+    this.fixedBone = -1;
+    if (boneName != null) {
+      this.fixedBone = this.data.findBone(boneName);
+      if (this.fixedBone < 0) throw new Error("Osteon2D: bone not found: " + boneName);
+    }
+    this.delta = { x: 0, y: 0 };      // last update, in the bone's parent space
+    this.worldDelta = { x: 0, y: 0 }; // last update, in skeleton units
+    this.pending = { x: 0, y: 0 };    // summed since the last take()
+    this._entry = null; this._pos = [0, 0];
+  }
+
+  /** The bone used for animation `anim` (an index or a name), or -1. */
+  boneFor(anim) {
+    if (this.fixedBone >= 0) return this.fixedBone;
+    const a = typeof anim === "string" ? this.data.animations[this.data.findAnimation(anim)] : this.data.animations[anim];
+    return a ? RootMotion.defaultBone(this.data, a) : -1;
+  }
+
+  static defaultBone(data, anim) {
+    const moves = (bone) => anim.timelines.some((tl) => tl.target === bone && tl.keys.length > 0 &&
+      (tl.type === TimelineType.TRANSLATE || tl.type === TimelineType.TRANSLATE_X || tl.type === TimelineType.TRANSLATE_Y) &&
+      tl.keys.some((k) => Math.abs(k.v[0] - tl.keys[0].v[0]) > 1e-3 || Math.abs(k.v[1] - tl.keys[0].v[1]) > 1e-3));
+    for (let i = 1; i < data.bones.length; i++) if (data.bones[i].parent === 0 && moves(i)) return i;
+    return data.bones.length > 0 && moves(0) ? 0 : -1;
+  }
+
+  /** The bone's translate offset at `t` minus the one at 0: [x, y], in its parent's space. */
+  static travel(anim, bone, t) {
+    const out = [0, 0];
+    for (let axis = 0; axis < 2; axis++) {
+      let src = null, vi = 0;
+      for (const tl of anim.timelines) {
+        if (tl.target !== bone || tl.keys.length === 0) continue;
+        if (tl.type === TimelineType.TRANSLATE) { src = tl; vi = axis; }
+        else if (tl.type === (axis === 0 ? TimelineType.TRANSLATE_X : TimelineType.TRANSLATE_Y)) { src = tl; vi = 0; }
+      }
+      if (src) out[axis] = value(src, vi, t) - value(src, vi, 0);
+    }
+    return out;
+  }
+
+  /** Travel over one loop of an animation (name or index): { x, y }, with the axes this helper uses. */
+  distance(anim) {
+    const ai = typeof anim === "string" ? this.data.findAnimation(anim) : anim;
+    const a = this.data.animations[ai], bone = this.boneFor(ai);
+    if (!a || bone < 0) return { x: 0, y: 0 };
+    const d = RootMotion.travel(a, bone, a.duration);
+    return { x: this.x ? d[0] : 0, y: this.y ? d[1] : 0 };
+  }
+
+  /** Units per second over one loop. */
+  speed(anim) {
+    const ai = typeof anim === "string" ? this.data.findAnimation(anim) : anim, a = this.data.animations[ai];
+    if (!a || a.duration <= 0) return 0;
+    const d = this.distance(ai);
+    return Math.hypot(d.x, d.y) / a.duration;
+  }
+
+  // Where the bone has got to on the track (loops played included), and the travel inside the current loop to cancel.
+  _sample(e) {
+    const a = this.data.animations[e.animation], bone = this.boneFor(e.animation), D = a.duration;
+    if (bone < 0) return null;
+    const dist = RootMotion.travel(a, bone, D);
+    let t = e.trackTime, loops = 0;
+    if (e.loop && D > 0) { loops = Math.floor(t / D); t -= loops * D; } else t = Math.min(t, D);
+    const inLoop = this.mode === "linear" ? (D > 0 ? [dist[0] * t / D, dist[1] * t / D] : [0, 0]) : RootMotion.travel(a, bone, t);
+    return { bone, pos: [loops * dist[0] + inLoop[0], loops * dist[1] + inLoop[1]], inLoop };
+  }
+
+  /** Call after state.apply(skeleton), before skeleton.updateWorldTransform(). Keeps the bone in place on the chosen
+   *  axes and returns how far it moved since the last call, in skeleton units: { x, y }. */
+  update() {
+    this.delta = { x: 0, y: 0 }; this.worldDelta = { x: 0, y: 0 };
+    const e = this.state.tracks[this.track];
+    if (!e || e.animation < 0 || e.animation >= this.data.animations.length) { this._entry = null; return this.worldDelta; }
+    const s = this._sample(e);
+    if (!s) { this._entry = null; return this.worldDelta; }
+    if (e !== this._entry) { this._entry = e; this._pos = [0, 0]; } // a new animation starts from its own beginning
+    let dx = s.pos[0] - this._pos[0], dy = s.pos[1] - this._pos[1];
+    this._pos = s.pos;
+    if (!this.x) dx = 0;
+    if (!this.y) dy = 0;
+    const b = this.skeleton.bones[s.bone];
+    if (this.x) b.x -= s.inLoop[0];
+    if (this.y) b.y -= s.inLoop[1];
+    const p = b.parent >= 0 ? this.skeleton.bones[b.parent] : null;
+    const pa = p ? p.a : this.skeleton.scaleX, pb = p ? p.b : 0, pc = p ? p.c : 0, pd = p ? p.d : this.skeleton.scaleY;
+    this.delta = { x: dx, y: dy };
+    this.worldDelta = { x: pa * dx + pb * dy, y: pc * dx + pd * dy };
+    this.pending.x += this.worldDelta.x; this.pending.y += this.worldDelta.y;
+    return this.worldDelta;
+  }
+
+  /** The movement summed since the last take() (skeleton units), and starts the sum again. */
+  take() { const p = this.pending; this.pending = { x: 0, y: 0 }; return p; }
 }
 
 // ---------------------------------------------------------------- atlas

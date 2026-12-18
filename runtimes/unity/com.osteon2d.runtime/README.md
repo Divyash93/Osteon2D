@@ -14,6 +14,10 @@ Any one of:
 
 Then **Package Manager > Osteon2D Runtime > Samples > Basic > Import** for a ready-to-play character.
 
+## One click from Osteon2D
+
+In Osteon2D, **File > Export to Game Engine...**, pick **Unity** and your project folder, and press **Export**. Osteon2D copies this package into `Packages/` if the project does not have it, and writes the character into `Assets/Osteon2D/<name>/`. When Unity imports it, a `<name>.prefab` appears in that folder: drag it into a scene and press Play.
+
 ## Use
 
 1. In Osteon2D: File > Export > JSON, and File > Texture Packer (same name), into one folder of your project.

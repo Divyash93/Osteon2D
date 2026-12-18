@@ -177,6 +177,7 @@ struct Editor {
     int hoverBone = -1, hoverSlot = -1, hoverHandle = 0;
     float toolbarTop = 0;
     bool lineBonesAll = false;    // the "Lines" toggle in the viewport toolbar: every bone is drawn as a plain line
+    bool showBoxes = false;       // the "Boxes" toggle in the viewport toolbar: hitboxes / hurtboxes / pushboxes drawn filled in their colour
     // Settings > User interface > Bone color: bones still at the default grey are drawn in this colour (display only;
     // a bone given its own colour keeps it, and exported files are unchanged).
     Color boneDefaultColor{0x98 / 255.0f, 0x98 / 255.0f, 0x98 / 255.0f, 1};
@@ -401,6 +402,33 @@ struct Editor {
     float rigHeight = 400;
     Document::MirrorBonesOptions mirrorBonesOpt;
     void rigTemplateDialog();
+    // Window > State Machine (StateMachineWindow.cpp)
+    bool showStateMachine = false, smPlaying = false, smPlayTransition = false, smGhosts = false;
+    bool smLinking = false, smSelAny = false, smPanning = false, smGraphFocused = false;
+    int smSelState = -1, smSelTrans = -1, smLastSelTrans = -1, smLinkFrom = -2, smDragNode = -2, smCtxNode = -2;
+    int smBlendFrame = -10; // the frame the Blend preview section was last shown: the Preview panel then shows the blend
+    float smBlendT = 0, smFromTime = 0, smPanX = 0, smPanY = 0, smCtxX = 0, smCtxY = 0;
+    StateMachineRunner smRunner;
+    Skeleton smGhostFrom, smGhostTo;
+    void stateMachineWindow();
+    /** Poses previewSk from the running machine or the selected transition's blend (with its own header row);
+     *  false when neither is on and the Preview plays its animation choice. */
+    bool stateMachinePreview(float dt);
+    /** The Blend preview's faint from and to poses (inside gfx.begin/end). */
+    void stateMachineGhosts(const RenderOptions& opt);
+    // File > Export to Game Engine (GameExportDialog.cpp)
+    bool showGameExport = false;
+    void gameExportDialog();
+    // Root motion (RootMotionWindow.cpp): Window > Root Motion, and the travel shown in the Preview view.
+    bool showRootMotion = false, rootMotionPreview = false;
+    void rootMotionWindow();
+    ImVec2 previewTravel(); // how far the Preview character has walked (0 with Preview travel off)
+    void drawTravelGround(ImVec2 origin, ImVec2 size, float camX, float camY, float zoom);
+    // Hitboxes and hurtboxes (Hitboxes.cpp): Edit menu items, and the box section of Properties.
+    void hitboxMenuItems();
+    void hitboxProperties(int slot, Attachment& a);
+    int boxFrames[2] = {0, 2}, boxFramesSlot = -1, boxFramesAnim = -1;
+    std::string boxFramesAtt;
     // File > Share Link
     bool showShareLink = false;
     ShareLinkOptions shareOpt;

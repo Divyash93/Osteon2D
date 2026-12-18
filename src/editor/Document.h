@@ -1,6 +1,7 @@
 // Editor document: skeleton data, runtime pose, selection, modes, undo history, project I/O.
 #pragma once
 #include "Animation.h"
+#include "StateMachine.h"
 #include "AutoRig.h"
 #include "Mirror.h"
 #include "RigTemplates.h"
@@ -9,6 +10,7 @@
 #include "LottieExport.h"
 #include "WebExport.h"
 #include "ShareLink.h"
+#include "RootMotion.h"
 #include <deque>
 #include <map>
 #include <optional>
@@ -338,7 +340,17 @@ struct Document {
         bool mute = false;
     };
     std::map<std::string, AudioTrack> audioTracks; // by animation name
+    /** File > Export to Game Engine settings for this project (engine, game folder, subfolder, scale...) as a JSON object
+     *  text; empty = never exported. Saved in the project (editor block key "gameExport"). */
+    std::string gameExport;
     AudioTrack* audioTrack() { auto* a = currentAnimation(); if (!a) return nullptr; auto it = audioTracks.find(a->name); return it == audioTracks.end() ? nullptr : &it->second; }
+    /** The project's animation state machine (Window > State Machine). Saved in the project (editor block key
+     *  "stateMachine"); not part of the exported skeleton. States keep animation names: renames follow, deletes leave
+     *  the name (the editor flags it). */
+    StateMachine stateMachine;
+    /** Writes `<skeleton path without extension>.states.json` (with a mix table) when the project has a state machine.
+     *  Returns the written path, or "" when there is none or it cannot be written. */
+    std::string exportStateMachine(const std::string& skeletonPath) const;
 
     /** Animation layers: other animations played under the one being edited, in Animate mode. The edited animation
      *  replaces what they do for the bones it keys; the rest of the body follows the layers. Saved in the project. */
@@ -349,6 +361,21 @@ struct Document {
         bool on = true;
     };
     std::vector<PreviewLayer> previewLayers;
+    /** Root motion settings of an animation (Animate > Root Motion). Saved in the project. */
+    struct RootMotionSetting {
+        std::string bone;        // empty: the default bone (defaultRootMotionBone)
+        bool x = true, y = false;
+        bool allMotion = false;  // false: linear, the bob stays
+        RootMotionCurve removed; // what Make In Place took out last: Preview travel and Restore Travel use it
+    };
+    std::map<std::string, RootMotionSetting> rootMotion; // by animation name
+    /** The bone root motion is taken from in animation `anim`: the chosen one, else the default; -1 for none. */
+    int rootMotionBone(int anim) const;
+    /** Takes the travel out of each animation in `anims` with its settings (RootMotion.h), as one undo step. Returns
+     *  how many animations changed. */
+    int makeRootMotionInPlace(const std::vector<int>& anims);
+    /** Puts the travel Make In Place took out back into `anim` (one undo step). False with nothing stored. */
+    bool restoreRootMotion(int anim);
     /** Poses sk with the layers and the current animation at `t` (the setup pose first). */
     void applyLayered(Skeleton& s, float t);
     /** A new animation with what the layers and the current animation show together: bone keys every frame, then

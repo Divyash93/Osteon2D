@@ -60,6 +60,9 @@ if(EDITOR_SRC)
   add_executable(Osteon WIN32 ${EDITOR_SRC} src/editor/app.rc)
   set_source_files_properties(src/editor/app.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_SOURCE_DIR}/assets/splash/splash.pak;${CMAKE_SOURCE_DIR}/runtimes/web/osteon.js;${CMAKE_SOURCE_DIR}/runtimes/web/osteon-webgl.js")
+  # File > Export to Game Engine embeds the Unity package and the Godot addon (src/editor/runtime_files.rc).
+  file(GLOB_RECURSE OSTEON_GAME_RUNTIME CONFIGURE_DEPENDS runtimes/unity/com.osteon2d.runtime/* runtimes/godot/addons/osteon2d/*)
+  set_property(SOURCE src/editor/app.rc APPEND PROPERTY OBJECT_DEPENDS ${OSTEON_GAME_RUNTIME} "${CMAKE_SOURCE_DIR}/src/editor/runtime_files.rc")
   target_link_libraries(Osteon PRIVATE osteon_engine imgui d3d11 d3dcompiler dxgi windowscodecs ole32 shell32 comdlg32 dwmapi dbghelp winmm winhttp mfplat mfreadwrite mfuuid propsys)
   target_include_directories(Osteon PRIVATE src/editor)
   osteon_strict(Osteon)
@@ -70,7 +73,7 @@ if(EDITOR_SRC)
 
   # Editor-layer tests (document model, undo, keying) without the UI.
   file(GLOB EDITOR_TEST_SRC CONFIGURE_DEPENDS tests/editor/*.cpp)
-  add_executable(osteon_editor_tests ${EDITOR_TEST_SRC} tests/main.cpp src/editor/Document.cpp src/editor/DocumentObjects.cpp src/editor/Util.cpp src/editor/Gfx.cpp src/editor/VideoWriter.cpp src/editor/SplashData.cpp src/editor/Layouts.cpp src/editor/Update.cpp src/editor/CrashReport.cpp src/editor/History.cpp src/editor/WebExport.cpp src/editor/ShareLink.cpp src/editor/AnimExport.cpp src/editor/LottieExport.cpp src/editor/MediaReader.cpp src/editor/Mp4Writer.cpp)
+  add_executable(osteon_editor_tests ${EDITOR_TEST_SRC} tests/main.cpp src/editor/RootMotionDoc.cpp src/editor/StateMachineDoc.cpp src/editor/HitboxOps.cpp src/editor/Document.cpp src/editor/DocumentObjects.cpp src/editor/Util.cpp src/editor/Gfx.cpp src/editor/VideoWriter.cpp src/editor/SplashData.cpp src/editor/Layouts.cpp src/editor/Update.cpp src/editor/CrashReport.cpp src/editor/History.cpp src/editor/WebExport.cpp src/editor/ShareLink.cpp src/editor/AnimExport.cpp src/editor/LottieExport.cpp src/editor/MediaReader.cpp src/editor/Mp4Writer.cpp src/editor/GameExport.cpp)
   target_link_libraries(osteon_editor_tests PRIVATE osteon_engine d3d11 d3dcompiler windowscodecs ole32 shell32 comdlg32 winhttp winmm mfplat mfreadwrite mfuuid propsys)
   target_include_directories(osteon_editor_tests PRIVATE src/editor tests)
   target_include_directories(osteon_editor_tests SYSTEM PRIVATE third_party/imgui)

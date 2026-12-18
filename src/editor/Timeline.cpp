@@ -482,6 +482,7 @@ void Editor::dopesheetToolbar() {
     if (tool("##audiotrack", Icon::Audio, "Audio track: a sound file played with this animation, drawn as a waveform", doc.audioTrack() != nullptr)) ImGui::OpenPopup("##audiopop");
     if (ImGui::BeginPopup("##audiopop")) { audioPopup(); ImGui::EndPopup(); }
     if (tool("##animlayers", Icon::Skins, "Animation layers: play other animations under this one, and bake them together", showAnimLayers)) showAnimLayers = !showAnimLayers;
+    if (tool("##rootmotion", Icon::Translate, "Root motion: how far this animation travels, make it play in place for a game", showRootMotion)) showRootMotion = !showRootMotion;
     curveGroup.end();
     ButtonGroup moveGroup;
     moveGroup.begin();
@@ -1763,6 +1764,8 @@ void Editor::previewView(float dt) {
     SkeletonData& d = doc.data;
     if (previewSk.needsRebuild(d)) { previewSk.build(d); previewState = AnimationState(&d); previewAnim = -1; }
     previewState.data = &d;
+    const bool machinePlays = stateMachinePreview(dt);
+    if (!machinePlays) { // the State Machine window can play the machine or a transition blend here instead
     ImGui::SetNextItemWidth(160);
     if (ImGui::BeginCombo(tr("Animation"), previewAnim >= 0 && previewAnim < (int)d.animations.size() ? d.animations[previewAnim].name.c_str() : "(setup pose)")) {
         for (size_t i = 0; i < d.animations.size(); i++)
@@ -1781,6 +1784,10 @@ void Editor::previewView(float dt) {
     previewState.update(dt);
     previewSk.setToSetupPose();
     previewState.apply(previewSk);
+    }
+    const ImVec2 travel = machinePlays ? ImVec2(0, 0) : previewTravel(); // Root Motion > Preview travel: the character walks on (RootMotionWindow.cpp)
+    previewSk.x = travel.x;
+    previewSk.y = travel.y;
     previewSk.update(dt * previewSpeed);
     previewSk.updateWorldTransform(Physics::Update);
     ImVec2 size = ImGui::GetContentRegionAvail();
@@ -1793,10 +1800,12 @@ void Editor::previewView(float dt) {
         float z = std::min(size.x / std::max(1.0f, x1 - x0), size.y / std::max(1.0f, y1 - y0)) * 0.8f;
         RenderOptions opt = renderOptions();
         opt.slotVisible = nullptr;
-        gfx.begin(previewRT, (x0 + x1) / 2, (y0 + y1) / 2, z, opt);
+        gfx.begin(previewRT, (x0 + x1) / 2 + travel.x, (y0 + y1) / 2 + travel.y, z, opt);
+        stateMachineGhosts(opt);
         gfx.drawSkeleton(previewSk, [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); }, opt);
         gfx.end();
         ImGui::Image((ImTextureID)previewRT.srv, size);
+        drawTravelGround(ImGui::GetItemRectMin(), size, (x0 + x1) / 2 + travel.x, (y0 + y1) / 2 + travel.y, z);
     }
     ImGui::End();
 }

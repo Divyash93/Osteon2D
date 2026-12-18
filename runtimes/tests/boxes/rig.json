@@ -1,0 +1,113 @@
+{
+ "skeleton": {
+  "spine": "4.2.00"
+ },
+ "bones": [
+  {
+   "name": "root",
+   "x": 100
+  },
+  {
+   "name": "arm",
+   "parent": "root",
+   "rotation": 90,
+   "length": 50
+  }
+ ],
+ "slots": [
+  {
+   "name": "fist",
+   "bone": "arm",
+   "attachment": "hit_fist"
+  },
+  {
+   "name": "hurt_body",
+   "bone": "root",
+   "attachment": "body"
+  },
+  {
+   "name": "plain",
+   "bone": "root",
+   "attachment": "plain"
+  }
+ ],
+ "skins": [
+  {
+   "name": "default",
+   "attachments": {
+    "fist": {
+     "hit_fist": {
+      "type": "boundingbox",
+      "vertexCount": 4,
+      "vertices": [
+       40,
+       -5,
+       40,
+       5,
+       60,
+       5,
+       60,
+       -5
+      ],
+      "color": "ff3333ff"
+     }
+    },
+    "hurt_body": {
+     "body": {
+      "type": "boundingbox",
+      "vertexCount": 4,
+      "vertices": [
+       -20,
+       -20,
+       -20,
+       60,
+       20,
+       60,
+       20,
+       -20
+      ],
+      "color": "3399ffff"
+     }
+    },
+    "plain": {
+     "plain": {
+      "type": "boundingbox",
+      "vertexCount": 4,
+      "vertices": [
+       0,
+       0,
+       0,
+       1,
+       1,
+       1,
+       1,
+       0
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "animations": {
+  "punch": {
+   "slots": {
+    "fist": {
+     "attachment": [
+      {
+       "time": 0,
+       "name": null
+      },
+      {
+       "time": 0.0666,
+       "name": "hit_fist"
+      },
+      {
+       "time": 0.1333,
+       "name": null
+      }
+     ]
+    }
+   }
+  }
+ }
+}

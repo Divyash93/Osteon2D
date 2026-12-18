@@ -2,6 +2,7 @@
 #include "App.h"
 #include "Geometry.h"
 #include "Icons.h"
+#include "HitboxOps.h"
 #include "RigTemplates.h"
 #include "imgui_internal.h"
 #include <set>
@@ -1194,6 +1195,9 @@ void Editor::propertiesView() {
                     doc.createPlaceholder(ps);
                 }
                 if (newMenuItem(Icon::BoundingBox, tr("Bounding Box"), true, "A new slot on this bone with a bounding box")) newSlotWith(AttachmentType::BoundingBox, "boundingbox");
+                if (newMenuItem(Icon::BoundingBox, tr("Hitbox"), true, "A red box that deals damage (hit_), sized to this bone's images")) addBoxOnBone(doc, p.index, BoxKind::Hit);
+                if (newMenuItem(Icon::BoundingBox, tr("Hurtbox"), true, "A blue box that takes damage (hurt_), sized to this bone's images")) addBoxOnBone(doc, p.index, BoxKind::Hurt);
+                if (newMenuItem(Icon::BoundingBox, tr("Pushbox"), true, "A yellow box that keeps bodies apart (push_), sized to this bone's images")) addBoxOnBone(doc, p.index, BoxKind::Push);
                 if (newMenuItem(Icon::Clipping, tr("Clipping"), true, "A new slot on this bone with a clipping polygon")) newSlotWith(AttachmentType::Clipping, "clipping");
                 if (newMenuItem(Icon::Path, tr("Path"), true, "A new slot on this bone with a path")) newSlotWith(AttachmentType::Path, "path");
                 if (newMenuItem(Icon::Point, tr("Point"), true, "A new slot on this bone with a point")) newSlotWith(AttachmentType::Point, "point");
@@ -1468,6 +1472,7 @@ void Editor::propertiesView() {
         default: break;
         }
         ImGui::EndDisabled();
+        if (a->type == AttachmentType::BoundingBox) hitboxProperties(si, *a); // kind, setup visibility, active frames
         if (actionButton("##aparent2", Icon::Parent, tr("Parent"), setup, "Pick a new parent bone (P)")) { pickParent = true; setStatus("Click the new parent bone (Esc cancels)"); }
         ImGui::NewLine();
         break;

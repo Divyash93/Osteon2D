@@ -699,6 +699,7 @@ void Editor::exportDialog() {
         } else
         if (doc.exportJson(path, st.pretty, st.nonessential, err, st.v43 ? std::string(st.version43) : std::string("4.2.00"), st.jsonScale, st.cleanUp)) setStatus("Exported " + path);
         else setStatus(err);
+        doc.exportStateMachine(path); // <name>.states.json next to it when the project has a state machine
         if (st.openAfter) openInExplorer(st.folder);
         return;
     }

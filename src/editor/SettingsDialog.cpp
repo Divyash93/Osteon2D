@@ -95,6 +95,7 @@ void Editor::loadSettingsFile() {
     watchLayered = flag("watchLayered", watchLayered);
     if (kv.count("boneR")) boneDefaultColor = Color(num("boneR", boneDefaultColor.r), num("boneG", boneDefaultColor.g), num("boneB", boneDefaultColor.b), 1);
     lineBonesAll = flag("lineBones", lineBonesAll);
+    showBoxes = flag("showBoxes", showBoxes);
     if (kv.count("bgAr")) bgA = Color(num("bgAr", bgA.r), num("bgAg", bgA.g), num("bgAb", bgA.b), 1);
     if (kv.count("bgBr")) bgB = Color(num("bgBr", bgB.r), num("bgBg", bgB.g), num("bgBb", bgB.b), 1);
 }
@@ -107,7 +108,7 @@ void Editor::saveSettingsFile() const {
       << "\nghostFrames " << ghostFrames << "\nghostStep " << ghostStep << "\nghostAlpha " << ghostAlpha << "\nghostAtKeys " << ghostAtKeys << "\nghostSides " << ghostSides
       << "\nghostBr " << ghostBefore.r << "\nghostBg " << ghostBefore.g << "\nghostBb " << ghostBefore.b << "\nghostAr " << ghostAfter.r << "\nghostAg " << ghostAfter.g << "\nghostAb " << ghostAfter.b << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
       << "\nbgAr " << bgA.r << "\nbgAg " << bgA.g << "\nbgAb " << bgA.b << "\nbgBr " << bgB.r << "\nbgBg " << bgB.g << "\nbgBb " << bgB.b
-      << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nwatchLayered " << watchLayered << "\n";
+      << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nshowBoxes " << showBoxes << "\nwatchLayered " << watchLayered << "\n";
     writeTextFile(joinPath(appDataDir(), "settings.txt"), o.str());
 }
 

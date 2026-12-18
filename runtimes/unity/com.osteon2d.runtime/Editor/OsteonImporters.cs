@@ -92,6 +92,67 @@ namespace Osteon2D.Editor
             return true;
         }
 
+        /// <summary>
+        /// Points a saved data asset at a skeleton and atlas: finds the page textures next to the atlas (and gives them atlas
+        /// import settings), and keeps one material per page and blend mode inside the asset. Used when the asset is created
+        /// and again when a later export changed the files (existing materials are kept when the page count is unchanged, so
+        /// tweaks to them survive). Returns the page images that were not found.
+        /// </summary>
+        public static List<string> FillSkeletonData(OsteonSkeletonDataAsset asset, TextAsset skeleton, TextAsset atlas, Shader shader, Shader tintShader,
+                                                    string baseName, out int fixedTextures)
+        {
+            var parsed = Atlas.Parse(atlas.text);
+            string atlasDir = Path.GetDirectoryName(AssetDatabase.GetAssetPath(atlas)).Replace('\\', '/');
+            var textures = new Texture2D[parsed.pages.Count];
+            var missing = new List<string>();
+            fixedTextures = 0;
+            for (int i = 0; i < textures.Length; i++)
+            {
+                string tp = atlasDir + "/" + parsed.pages[i].file;
+                if (ConfigurePageTexture(tp)) fixedTextures++;
+                textures[i] = AssetDatabase.LoadAssetAtPath<Texture2D>(tp);
+                if (textures[i] == null) missing.Add(parsed.pages[i].file);
+            }
+
+            asset.skeletonJson = skeleton;
+            asset.atlasText = atlas;
+            asset.pageTextures = textures;
+            asset.shader = shader;
+            asset.tintBlackShader = tintShader;
+
+            // One material per page and blend mode, stored inside the data asset so they can be tweaked or shared.
+            bool keep = asset.materials != null && asset.materials.Length == textures.Length * 4;
+            if (keep)
+                foreach (var m in asset.materials) if (m == null) keep = false;
+            if (keep)
+            {
+                for (int p = 0; p < textures.Length; p++)
+                    for (int b = 0; b < 4; b++) asset.materials[p * 4 + b].mainTexture = textures[p];
+            }
+            else
+            {
+                if (asset.materials != null)
+                    foreach (var old in asset.materials)
+                        if (old != null) { AssetDatabase.RemoveObjectFromAsset(old); Object.DestroyImmediate(old, true); }
+                var materials = new Material[textures.Length * 4];
+                for (int p = 0; p < textures.Length; p++)
+                    for (int b = 0; b < 4; b++)
+                    {
+                        var m = new Material(shader) { name = baseName + "_page" + p + "_" + (BlendMode)b };
+                        m.mainTexture = textures[p];
+                        OsteonSkeletonDataAsset.ApplyBlend(m, (BlendMode)b);
+                        AssetDatabase.AddObjectToAsset(m, asset);
+                        materials[p * 4 + b] = m;
+                    }
+                asset.materials = materials;
+            }
+            asset.GetSkeletonData(true);
+            asset.GetAtlas(true);
+            EditorUtility.SetDirty(asset);
+            AssetDatabase.SaveAssets();
+            return missing;
+        }
+
         [MenuItem("Assets/Create/Osteon2D/Skeleton Data From Selection")]
         static void Create()
         {
@@ -112,42 +173,12 @@ namespace Osteon2D.Editor
                 return;
             }
 
-            var parsed = Atlas.Parse(atlas.text);
-            string atlasDir = Path.GetDirectoryName(AssetDatabase.GetAssetPath(atlas)).Replace('\\', '/');
-            var textures = new Texture2D[parsed.pages.Count];
-            var missing = new List<string>();
-            int fixedTextures = 0;
-            for (int i = 0; i < textures.Length; i++)
-            {
-                string tp = atlasDir + "/" + parsed.pages[i].file;
-                if (ConfigurePageTexture(tp)) fixedTextures++;
-                textures[i] = AssetDatabase.LoadAssetAtPath<Texture2D>(tp);
-                if (textures[i] == null) missing.Add(parsed.pages[i].file);
-            }
-
             var asset = ScriptableObject.CreateInstance<OsteonSkeletonDataAsset>();
-            asset.skeletonJson = skeleton;
-            asset.atlasText = atlas;
-            asset.pageTextures = textures;
-            asset.shader = shader;
-            asset.tintBlackShader = tintShader;
             string assetPath = AssetDatabase.GenerateUniqueAssetPath(dir + "/" + baseName + "_SkeletonData.asset");
             AssetDatabase.CreateAsset(asset, assetPath);
-
-            // One material per page and blend mode, stored inside the data asset so they can be tweaked or shared.
-            var materials = new Material[textures.Length * 4];
-            for (int p = 0; p < textures.Length; p++)
-                for (int b = 0; b < 4; b++)
-                {
-                    var m = new Material(shader) { name = baseName + "_page" + p + "_" + (BlendMode)b };
-                    m.mainTexture = textures[p];
-                    OsteonSkeletonDataAsset.ApplyBlend(m, (BlendMode)b);
-                    AssetDatabase.AddObjectToAsset(m, asset);
-                    materials[p * 4 + b] = m;
-                }
-            asset.materials = materials;
-            EditorUtility.SetDirty(asset);
-            AssetDatabase.SaveAssets();
+            int fixedTextures;
+            var missing = FillSkeletonData(asset, skeleton, atlas, shader, tintShader, baseName, out fixedTextures);
+            string atlasDir = Path.GetDirectoryName(AssetDatabase.GetAssetPath(atlas)).Replace('\\', '/');
             Selection.activeObject = asset;
 
             if (fixedTextures > 0) Debug.Log("[Osteon2D] Set " + fixedTextures + " atlas page texture(s) to atlas import settings (no mipmaps, no compression, Clamp, alpha is transparency).");

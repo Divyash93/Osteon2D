@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 namespace UnityEngine
 {
-    public class Object { public string name; public HideFlags hideFlags; public static void Destroy(Object o) { } public static void DestroyImmediate(Object o) { } public static implicit operator bool(Object o) { return !ReferenceEquals(o, null); } }
+    public class Object { public string name; public HideFlags hideFlags; public static void Destroy(Object o) { } public static void DestroyImmediate(Object o) { } public static void DestroyImmediate(Object o, bool allowDestroyingAssets) { } public static T[] FindObjectsOfType<T>() where T : Object { return new T[0]; } public static implicit operator bool(Object o) { return !ReferenceEquals(o, null); } }
     public enum HideFlags { None, DontSave }
     public class Component : Object { public Transform transform; public T GetComponent<T>() where T : class { return null; } public T AddComponent<T>() where T : Component, new() { return new T(); } }
     public class Behaviour : Component { }
@@ -54,6 +54,7 @@ namespace UnityEditor
         public static string[] FindAssets(string f, string[] d) { return new string[0]; } public static string GUIDToAssetPath(string g) { return ""; }
         public static void CreateAsset(UnityEngine.Object o, string p) { } public static string GenerateUniqueAssetPath(string p) { return p; }
         public static void AddObjectToAsset(UnityEngine.Object o, UnityEngine.Object a) { } public static void SaveAssets() { }
+        public static void RemoveObjectFromAsset(UnityEngine.Object o) { }
     }
     public class AssetImporter : UnityEngine.Object { public static AssetImporter GetAtPath(string p) { return null; } public void SaveAndReimport() { } }
     public enum TextureImporterType { Default, NormalMap, GUI, Sprite }
@@ -64,6 +65,9 @@ namespace UnityEditor
     public static class Selection { public static UnityEngine.Object activeObject; public static UnityEngine.GameObject activeGameObject; }
     public static class EditorUtility { public static bool DisplayDialog(string a, string b, string c) { return true; } public static void SetDirty(UnityEngine.Object o) { } }
     public static class Undo { public static void RegisterCreatedObjectUndo(UnityEngine.Object o, string n) { } }
+    public class AssetPostprocessor { }
+    public static class EditorApplication { public delegate void CallbackFunction(); public static CallbackFunction delayCall; }
+    public static class PrefabUtility { public static UnityEngine.GameObject SaveAsPrefabAsset(UnityEngine.GameObject root, string path) { return root; } }
 }
 namespace UnityEditor.AssetImporters
 {

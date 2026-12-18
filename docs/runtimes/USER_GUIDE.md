@@ -15,6 +15,15 @@ All of them are covered by the [Osteon 2D Community License](../../LICENSE), lik
 
 ---
 
+## One click: File > Export to Game Engine
+
+The quickest way: in Osteon2D choose **File > Export to Game Engine...**, pick **Unity** or **Godot** and your game project folder, and click **Export**. Osteon writes the skeleton, the atlas and its pages into the project (`Assets/Osteon2D/<name>/` or `res://osteon2d/<name>/`) and installs the runtime if the project does not have it:
+
+- **Godot:** the addon is copied to `res://addons/osteon2d` and enabled in `project.godot` (other plugins stay enabled). A ready scene `<name>.tscn` with an **Osteon2DSprite** plays the start animation. Still add the export filters described in [Exporting your game](#exporting-your-game).
+- **Unity:** the package is copied to `Packages/com.osteon2d.runtime` (Unity loads it by itself). Osteon also writes a small `<name>.osteonexport` file; when Unity imports it, the package creates `<name>_SkeletonData.asset` and `<name>.prefab` next to it. Drag the prefab into a scene and press Play. If the package was installed another way and is older, use the manual steps under [Show a character](#show-a-character-1).
+
+Exporting again updates the files in place (the prefab and the scene are kept), so you can keep animating and re-export. The steps below do the same by hand.
+
 ## 1. Export from Osteon2D
 
 Every runtime needs three things from the editor: the skeleton, the atlas and its page images.
@@ -217,6 +226,60 @@ Events: `AnimationEvent` (each event key the playhead passes; `e.name`, `e.intVa
 Add the **Osteon2D/Bone Follower** component to a GameObject, set **Skeleton Animation** and **Bone Name**. Use `followPosition`, `followRotation`, `followScale`, `localOffset` and `rotationOffset` to fine-tune.
 
 ---
+
+## Root motion
+
+A walk or run whose hips (or root) move forward can play in place while your game moves the object by the same amount, so the feet do not slide. The runtimes read the bone's travel from its translate keys in the exported animation, so this works with every animation, made in place or not. Call the helper every frame after the animation is applied: it keeps the bone in place and returns how far it moved.
+
+- **Bone**: the bone that carries the body. Leave it empty to use the first child of the root that moves.
+- **Axes**: X only by default; add Y for climbing or jumps that travel.
+- **Mode**: linear (default) moves the object at the steady speed of the loop and leaves the bob and the push of each step in the pose; all moves the object by all of the bone's motion.
+
+Web:
+
+```js
+import { RootMotion } from "./osteon.js";
+const rm = new RootMotion(state, skeleton, "hips", { x: true, y: false, mode: "linear" });
+// each frame, after state.apply(skeleton) and before skeleton.updateWorldTransform():
+const d = rm.update();          // { x, y } in skeleton units, y up
+player.x += d.x * scale;
+console.log(rm.speed("walk"));  // units per second over one loop
+```
+
+Godot:
+
+```gdscript
+@onready var hero: Osteon2DSprite = $Hero
+var root_motion: OsteonRootMotion
+
+func _ready() -> void:
+    root_motion = OsteonRootMotion.new(hero, "hips")   # x only, linear
+    hero.play("walk")
+
+func _physics_process(delta: float) -> void:
+    velocity = root_motion.take() / delta   # pixels, already flipped and scaled like the sprite
+    move_and_slide()
+```
+
+Unity: add **Osteon Root Motion** next to the **Osteon Skeleton Animation** component. It moves the GameObject by default. Turn **Move Transform** off and call `Take()` to move a Rigidbody2D or a character controller yourself. From code without the component: `var rm = new RootMotion(anim.State, anim.Skeleton, "hips"); anim.UpdateLocal += a => rm.Update();`.
+
+---
+
+## Hitboxes and hurtboxes
+
+A box is a bounding box attachment. Its kind is its name prefix, on the attachment name first, then the slot name (any case): `hit_` deals damage, `hurt_` takes damage, `push_` keeps bodies apart. The editor colours them red (`ff3333ff`), blue (`3399ffff`) and yellow (`ffcc33ff`); the colour is exported as nonessential data, so read the kind from the name. A box is active while its slot shows it, so animations turn hitboxes on and off with attachment keys. Each runtime returns the boxes the current pose shows, in skeleton world space, and has a separating axis overlap test (exact for convex polygons):
+
+```js
+// Web (osteon.js): after skeleton.updateWorldTransform()
+import { overlaps } from "./osteon.js";
+for (const hit of attacker.getBoxes("hit_"))          // {name, slot, kind: "hit", polygon: [x, y, ...]}
+  for (const hurt of defender.getBoxes("hurt_"))
+    if (overlaps(hit.polygon, hurt.polygon)) onHit(hit.name, hurt.name);
+```
+
+- **Godot**: `OsteonBoxes.get_boxes(sprite.skeleton, "hit_")` returns dictionaries `{name, slot, kind, polygon}`; `OsteonBoxes.to_global_polygon(sprite, polygon)` moves a polygon to canvas space (flips included); `OsteonBoxes.overlaps(a, b)`.
+- **Unity**: `Boxes.GetBoxes(skeleton, "hit_")` and `Boxes.Overlaps(a, b)` in the core; `skeletonAnimation.GetWorldBoxes("hit_")` gives the polygons in Unity world space, and `OsteonHitboxes.Hits(a, "hit_", b, "hurt_")` tests two characters.
+- **C**: `osteon_skeleton_slot_box(sk, slot)` gives a slot's box kind (`OSTEON_BOX_HIT`, ...) or -1, `osteon_skeleton_box_vertices()` its world polygon, and `osteon_polygons_overlap()` the test.
 
 ## 4. Updating art or animation
 

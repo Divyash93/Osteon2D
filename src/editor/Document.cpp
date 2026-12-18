@@ -9,6 +9,7 @@
 #include "Update.h"
 #include "Util.h"
 #include "json.hpp"
+#include "RootMotionDoc.h"
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -992,6 +993,8 @@ bool Document::renameSelection(const std::string& n) {
         for (auto& sl : data.sliders) if (sl.animation == old) sl.animation = n;
         for (auto& l : previewLayers) if (l.animation == old) l.animation = n;
         if (auto it = audioTracks.find(old); it != audioTracks.end()) { AudioTrack t = it->second; audioTracks.erase(it); audioTracks[n] = t; }
+        stateMachine.renameAnimation(old, n);
+        if (auto it = rootMotion.find(old); it != rootMotion.end()) { RootMotionSetting s = it->second; rootMotion.erase(it); rootMotion[n] = s; }
         data.animations[p.index].name = n;
         return true;
     }
@@ -1755,6 +1758,9 @@ void Document::newProject() {
     layeredSources.clear();
     references.clear();
     audioTracks.clear();
+    stateMachine = StateMachine();
+    gameExport.clear();
+    rootMotion.clear();
     previewLayers.clear();
     undoStack.clear(); redoStack.clear(); openEdit.reset();
     selection.clear(); clearPending();
@@ -1865,8 +1871,14 @@ std::string Document::editorState(const std::string& projectDir) const {
         if (!rel(t.path).empty()) ja["relPath"] = rel(t.path);
         j["audioTracks"].push_back(ja);
     }
+    if (!gameExport.empty()) {
+        auto ge = nlohmann::json::parse(gameExport, nullptr, false);
+        if (ge.is_object()) j["gameExport"] = ge;
+    }
     for (const PreviewLayer& l : previewLayers)
         j["previewLayers"].push_back({{"animation", l.animation}, {"alpha", l.alpha}, {"additive", l.additive}, {"on", l.on}});
+    if (!rootMotion.empty()) j["rootMotion"] = rootMotionToJson(rootMotion);
+    if (!stateMachine.empty()) j["stateMachine"] = nlohmann::json::parse(writeStateMachine(stateMachine, false));
     return j.dump();
 }
 
@@ -1951,6 +1963,8 @@ void Document::applyEditorState(const std::string& text) {
                 t.mute = flag(ja, "mute", false);
                 if (!t.path.empty() && std::isfinite(t.offset)) audioTracks[text(ja, "animation")] = t;
             }
+        gameExport.clear();
+        if (j.contains("gameExport") && j["gameExport"].is_object()) gameExport = j["gameExport"].dump();
         previewLayers.clear();
         if (j.contains("previewLayers") && j["previewLayers"].is_array())
             for (auto& jl : j["previewLayers"]) {
@@ -1962,6 +1976,12 @@ void Document::applyEditorState(const std::string& text) {
                 l.on = flag(jl, "on", true);
                 previewLayers.push_back(l);
             }
+        rootMotion = j.contains("rootMotion") ? rootMotionFromJson(j["rootMotion"]) : std::map<std::string, RootMotionSetting>();
+        stateMachine = StateMachine();
+        if (j.contains("stateMachine") && j["stateMachine"].is_object()) {
+            std::string err;
+            readStateMachine(j["stateMachine"].dump(), stateMachine, err); // damaged data: no state machine
+        }
     } catch (...) {}
 }
 

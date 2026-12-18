@@ -3,6 +3,7 @@
 #include "Geometry.h"
 #include "Icons.h"
 #include "OnionSkin.h"
+#include "Hitboxes.h"
 #include "RigTemplates.h"
 #include "imgui_internal.h"
 
@@ -415,6 +416,13 @@ void Editor::drawOverlay(ImDrawList* dl) {
         case AttachmentType::BoundingBox:
         case AttachmentType::Clipping:
             if (showOthers) poly(slotSel ? kSelect : toU32(a->color), slotSel ? 2.0f : 1.0f);
+            // Boxes overlay: hitboxes / hurtboxes / pushboxes filled in their colour, whenever the slot shows them (any mode).
+            if (showBoxes && a->type == AttachmentType::BoundingBox && v.size() >= 6 && boxKindOf(a->name, d.slots[si].name) != BoxKind::None) {
+                std::vector<ImVec2> pts;
+                for (size_t i = 0; i + 1 < v.size(); i += 2) pts.push_back(toScreen({v[i], v[i + 1]}));
+                dl->AddConcavePolyFilled(pts.data(), (int)pts.size(), toU32(a->color, 0.28f));
+                if (!showOthers) dl->AddPolyline(pts.data(), (int)pts.size(), toU32(a->color, 0.9f), ImDrawFlags_Closed, 1.5f);
+            }
             break;
         case AttachmentType::Path:
             if (showOthers) {
@@ -2049,7 +2057,7 @@ void Editor::viewportToolbarImpl() {
     const float fw = 62 * u, tw = 100 * u, labelW = 52 * u, cellW = 24 * u;
     const float panelPadX = 2 * st.WindowPadding.x;
     const float panelH = 4 * rowH + 3 * st.ItemSpacing.y + 2 * st.WindowPadding.y;
-    const float panelW[4] = {92 * u + panelPadX, tw + 4 * u + fw * 2 + st.ItemSpacing.x + 4 * u + 20 * u + panelPadX, 82 * u + panelPadX, labelW + 3 * (2 * u + cellW) + panelPadX};
+    const float panelW[4] = {92 * u + panelPadX, tw + 4 * u + fw * 2 + st.ItemSpacing.x + 4 * u + 20 * u + panelPadX, 82 * u + panelPadX, labelW + 3 * (2 * u + cellW) + 2 * u + 46 * u + panelPadX}; // 46: the Boxes toggle
     const float gap = 8 * u;
     if (resetToolbarPanels) { resetToolbarPanels = false; toolbarLocked = true; tbCustom = false; }
     static int dragPanel = -1;
@@ -2308,6 +2316,15 @@ void Editor::viewportToolbarImpl() {
             cdl->AddConvexPolyFilled(d, 4, uiG(theme::hex(theme::kTextSecondary)));
             cdl->AddCircleFilled(ImVec2(cc.x - 2 * u, cc.y), 1.2f * u, uiG(theme::hex(theme::kPanel)));
         }
+    }
+    {   // Top-right of the grid: the Boxes toggle (hitboxes / hurtboxes / pushboxes drawn filled in their colour), remembered between sessions.
+        ImGui::SameLine(0, 2 * u);
+        ImGui::PushStyleColor(ImGuiCol_Button, showBoxes ? ImVec4(0.16f, 0.52f, 0.75f, 1) : uiRaised());
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2 * u, ImGui::GetStyle().FramePadding.y));
+        if (ImGui::Button(tr("Boxes##showboxes"), ImVec2(46 * u, rowH))) { showBoxes = !showBoxes; saveSettingsFile(); }
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", tr("Boxes: fill hitboxes, hurtboxes and pushboxes with their colour"), showBoxes ? tr("on") : tr("off"));
     }
     gridLabel(tr("Bones"));
     cell("##bs", selectBones, "Select bones"); cell("##bv", showBones, "Show bones"); cell("##bn", showBoneNames, "Bone names");

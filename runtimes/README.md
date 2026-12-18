@@ -138,6 +138,24 @@ Without WebGL (or in Node), use `osteon.js` alone: `SkeletonData.fromJson`, `Ske
 
 Copy `runtimes/c/osteon.h` (plus `osteon_sdl.h` or `osteon_raylib.h`) into your project, define `OSTEON_IMPLEMENTATION` (and `OSTEON_SDL_IMPLEMENTATION` / `OSTEON_RAYLIB_IMPLEMENTATION`) in one file, and follow [`c/README.md`](c/README.md). `c/examples` has a complete SDL3 and raylib program. With another renderer, `osteon.h` alone gives triangles, UVs and colours per atlas page and blend mode.
 
+## Hitboxes and hurtboxes
+
+A box is a bounding box attachment. Its kind is its name prefix, on the attachment name first, then the slot name (any case): `hit_` deals damage, `hurt_` takes damage, `push_` keeps bodies apart. The editor colours them red (`ff3333ff`), blue (`3399ffff`) and yellow (`ffcc33ff`); the colour is exported as nonessential data, so read the kind from the name. A box is active while its slot shows it, so animations turn hitboxes on and off with attachment keys. Each runtime returns the boxes the current pose shows, in skeleton world space, and has a separating axis overlap test (exact for convex polygons):
+
+```js
+// Web (osteon.js): after skeleton.updateWorldTransform()
+import { overlaps } from "./osteon.js";
+for (const hit of attacker.getBoxes("hit_"))          // {name, slot, kind: "hit", polygon: [x, y, ...]}
+  for (const hurt of defender.getBoxes("hurt_"))
+    if (overlaps(hit.polygon, hurt.polygon)) onHit(hit.name, hurt.name);
+```
+
+- **Godot**: `OsteonBoxes.get_boxes(sprite.skeleton, "hit_")` returns dictionaries `{name, slot, kind, polygon}`; `OsteonBoxes.to_global_polygon(sprite, polygon)` moves a polygon to canvas space (flips included); `OsteonBoxes.overlaps(a, b)`.
+- **Unity**: `Boxes.GetBoxes(skeleton, "hit_")` and `Boxes.Overlaps(a, b)` in the core; `skeletonAnimation.GetWorldBoxes("hit_")` gives the polygons in Unity world space, and `OsteonHitboxes.Hits(a, "hit_", b, "hurt_")` tests two characters.
+- **C**: `osteon_skeleton_slot_box(sk, slot)` gives a slot's box kind (`OSTEON_BOX_HIT`, ...) or -1, `osteon_skeleton_box_vertices()` its world polygon, and `osteon_polygons_overlap()` the test.
+
+Tests: `node runtimes/web/tests/test_boxes.mjs`, `runtimes/godot/tests/test_boxes.gd`, `runtimes/tests/BoxesTest.cs` and `runtimes/c/tests/test_boxes.c`, all on `runtimes/tests/boxes/rig.json`.
+
 ## Licence
 
 The runtimes are part of Osteon2D and are covered by the [Osteon 2D Community License (OCL) 1.0](../LICENSE), a copy of which ships inside each runtime folder. You may include them in games you sell; you may not sell the runtimes themselves. "Spine" is a trademark of Esoteric Software LLC; Osteon2D is not affiliated with it.

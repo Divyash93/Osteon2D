@@ -177,6 +177,17 @@ int osteon_skeleton_world_vertices(const osteon_skeleton* sk, const osteon_slot*
 /* Bounds of everything drawn; returns 0 when nothing is. */
 int osteon_skeleton_bounds(const osteon_skeleton* sk, float* x, float* y, float* width, float* height);
 
+/* Hitboxes and hurtboxes: bounding boxes whose attachment (or slot) name starts with "hit_", "hurt_" or "push_". */
+enum { OSTEON_BOX_NONE, OSTEON_BOX_HIT, OSTEON_BOX_HURT, OSTEON_BOX_PUSH };
+/* The kind a name's prefix gives (any case). */
+int osteon_box_kind(const char* name);
+/* The kind of the bounding box a slot shows now (attachment name first, then slot name), or -1 when the slot shows none. */
+int osteon_skeleton_slot_box(const osteon_skeleton* sk, const osteon_slot* slot);
+/* World x,y pairs of a bounding box on a slot (att->world_vertices_length floats). Returns the number written, 0 if not a box. */
+int osteon_skeleton_box_vertices(const osteon_skeleton* sk, const osteon_slot* slot, const osteon_attachment* att, float* out);
+/* 1 when two polygons (x,y pairs; counts in floats) overlap or touch: the separating axis test (exact for convex polygons). */
+int osteon_polygons_overlap(const float* a, int a_count, const float* b, int b_count);
+
 /* ------------------------------------------------------------------ animation */
 
 typedef struct osteon_event {
@@ -1693,6 +1704,60 @@ int osteon_skeleton_world_vertices(const osteon_skeleton* sk, const osteon_slot*
         out[w] = wx; out[w + 1] = wy;
     }
     return count;
+}
+
+static int osteon__prefix_nocase(const char* s, const char* pre) {
+    for (; *pre; s++, pre++) {
+        char c = *s, p = *pre;
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != p) return 0;
+    }
+    return 1;
+}
+
+int osteon_box_kind(const char* name) {
+    if (!name) return OSTEON_BOX_NONE;
+    if (osteon__prefix_nocase(name, "hit_")) return OSTEON_BOX_HIT;
+    if (osteon__prefix_nocase(name, "hurt_")) return OSTEON_BOX_HURT;
+    if (osteon__prefix_nocase(name, "push_")) return OSTEON_BOX_PUSH;
+    return OSTEON_BOX_NONE;
+}
+
+int osteon_skeleton_slot_box(const osteon_skeleton* sk, const osteon_slot* slot) {
+    const osteon_attachment* att;
+    int k;
+    if (!slot->attachment || !slot->attachment[0] || !sk->bones[slot->bone].active) return -1;
+    att = osteon_skeleton_attachment_for(sk, slot);
+    if (!att || att->type != OSTEON_ATTACHMENT_BOUNDING_BOX) return -1;
+    k = osteon_box_kind(att->name);
+    return k != OSTEON_BOX_NONE ? k : osteon_box_kind(sk->data->slots[slot->index].name);
+}
+
+int osteon_skeleton_box_vertices(const osteon_skeleton* sk, const osteon_slot* slot, const osteon_attachment* att, float* out) {
+    osteon_attachment geom;
+    if (!att || att->type != OSTEON_ATTACHMENT_BOUNDING_BOX) return 0;
+    geom = *att; /* the same vertex layout as an unlinked mesh */
+    geom.type = OSTEON_ATTACHMENT_MESH;
+    return osteon_skeleton_world_vertices(sk, slot, &geom, out);
+}
+
+static int osteon__separated(const float* p, int pn, const float* a, int an, const float* b, int bn) {
+    int i, k, n = pn / 2;
+    for (i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        float ax = -(p[j * 2 + 1] - p[i * 2 + 1]), ay = p[j * 2] - p[i * 2];
+        float amn = 1e30f, amx = -1e30f, bmn = 1e30f, bmx = -1e30f;
+        if (ax == 0 && ay == 0) continue;
+        for (k = 0; k + 1 < an; k += 2) { float d = a[k] * ax + a[k + 1] * ay; if (d < amn) amn = d; if (d > amx) amx = d; }
+        for (k = 0; k + 1 < bn; k += 2) { float d = b[k] * ax + b[k + 1] * ay; if (d < bmn) bmn = d; if (d > bmx) bmx = d; }
+        if (amx < bmn || bmx < amn) return 1;
+    }
+    return 0;
+}
+
+int osteon_polygons_overlap(const float* a, int a_count, const float* b, int b_count) {
+    if (!a || !b || a_count < 6 || b_count < 6) return 0;
+    return !osteon__separated(a, a_count, a, a_count, b, b_count) && !osteon__separated(b, b_count, a, a_count, b, b_count);
 }
 
 int osteon_skeleton_bounds(const osteon_skeleton* sk, float* x, float* y, float* width, float* height) {
