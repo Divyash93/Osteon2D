@@ -16,7 +16,7 @@ Osteon2D एक नेटिव डेस्कटॉप एडिटर है 
 
 ## डाउनलोड
 
-नवीनतम इंस्टॉलर **[Releases पेज](https://github.com/Divyash93/Osteon2D/releases/latest)** से लें: `OsteonSetup.exe` (इंस्टॉलर, एडमिन अधिकार नहीं चाहिए) या `Osteon-0.4.0-win64.zip` (पोर्टेबल)। ज़रूरत: Windows 10/11 (x64) और Direct3D 11 GPU। यह अभी शुरुआती (early alpha) संस्करण 0.4.0 है।
+नवीनतम इंस्टॉलर **[Releases पेज](https://github.com/Divyash93/Osteon2D/releases/latest)** से लें: `OsteonSetup.exe` (इंस्टॉलर, एडमिन अधिकार नहीं चाहिए) या `Osteon-0.3.0-win64.zip` (पोर्टेबल)। ज़रूरत: Windows 10/11 (x64) और Direct3D 11 GPU। यह अभी शुरुआती (early alpha) संस्करण 0.3.0 है।
 
 Osteon2D उपयोग गाइड (अंग्रेज़ी में): [docs/USER_GUIDE.md](../USER_GUIDE.md)।
 
@@ -32,7 +32,7 @@ Osteon2D उपयोग गाइड (अंग्रेज़ी में): [
 
 ## रनटाइम (शामिल)
 
-**Unity** (C#), **Godot 4** (GDScript), **वेब** (WebGL, PixiJS 8, Phaser 3) और **C / C++** (SDL 3, raylib) के रनटाइम उपलब्ध हैं। इन्हें Releases पेज से डाउनलोड करें: `com.osteon2d.runtime-<संस्करण>.tgz` (Unity: Package Manager > + > Add package from tarball, या Add package from git URL में `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.4.0`), `Osteon2D-Godot-<संस्करण>.zip`, `Osteon2D-Web-<संस्करण>.zip` और `Osteon2D-C-<संस्करण>.zip`। Unity वाला अभी असली Unity में चलाकर जाँचा नहीं गया है। बाइनरी `.skel` निर्यात प्रायोगिक है। उपयोग गाइड (अंग्रेज़ी में): [docs/runtimes/USER_GUIDE.md](../runtimes/USER_GUIDE.md)।
+**Unity** (C#), **Godot 4** (GDScript), **वेब** (WebGL, PixiJS 8, Phaser 3) और **C / C++** (SDL 3, raylib) के रनटाइम उपलब्ध हैं। इन्हें Releases पेज से डाउनलोड करें: `com.osteon2d.runtime-<संस्करण>.tgz` (Unity: Package Manager > + > Add package from tarball, या Add package from git URL में `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0`), `Osteon2D-Godot-<संस्करण>.zip`, `Osteon2D-Web-<संस्करण>.zip` और `Osteon2D-C-<संस्करण>.zip`। Unity वाला अभी असली Unity में चलाकर जाँचा नहीं गया है। बाइनरी `.skel` निर्यात प्रायोगिक है। उपयोग गाइड (अंग्रेज़ी में): [docs/runtimes/USER_GUIDE.md](../runtimes/USER_GUIDE.md)।
 
 ## भाषाएँ
 

@@ -423,20 +423,31 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         dl->AddLine(P(c, s, -0.08f, -0.2f), P(c, s, -0.08f, 0.04f), col, th);
         break;
     }
-    case Icon::FirstKey: tri(dl, c, s, -0.32f, 0.4f, 0.36f, col); dl->AddLine(P(c, s, -0.42f, -0.36f), P(c, s, -0.42f, 0.36f), col, th * 1.6f); break;
-    case Icon::LastKey: tri(dl, c, s, 0.32f, -0.4f, 0.36f, col); dl->AddLine(P(c, s, 0.42f, -0.36f), P(c, s, 0.42f, 0.36f), col, th * 1.6f); break;
-    case Icon::PrevKey: tri(dl, c, s, -0.42f, 0.0f, 0.36f, col); tri(dl, c, s, -0.02f, 0.42f, 0.36f, col); break;
-    case Icon::NextKey: tri(dl, c, s, 0.42f, 0.0f, 0.36f, col); tri(dl, c, s, 0.02f, -0.42f, 0.36f, col); break;
-    case Icon::PrevFrame: tri(dl, c, s, -0.38f, 0.36f, 0.36f, col); break;
-    case Icon::NextFrame: tri(dl, c, s, 0.38f, -0.36f, 0.36f, col); break;
-    case Icon::PlayBack: tri(dl, c, s, -0.4f, 0.4f, 0.4f, col); break;
-    case Icon::Play: tri(dl, c, s, 0.4f, -0.4f, 0.4f, col); break;
+    // The transport: every glyph has the same height and fills the same box; the left ones mirror the right ones.
+    case Icon::FirstKey: case Icon::LastKey: case Icon::PrevFrame: case Icon::NextFrame: case Icon::PrevKey: case Icon::NextKey: {
+        const bool back = icon == Icon::FirstKey || icon == Icon::PrevFrame || icon == Icon::PrevKey;
+        const float m = back ? -1.0f : 1.0f, hh = 0.34f;
+        auto bar = [&](float x) { dl->AddRectFilled(P(c, s, std::min(m * x, m * (x + 0.12f)), -hh), P(c, s, std::max(m * x, m * (x + 0.12f)), hh), col); };
+        if (icon == Icon::FirstKey || icon == Icon::LastKey) { // to the end: triangle against a bar
+            tri(dl, c, s, m * 0.26f, m * -0.36f, hh, col);
+            bar(0.28f);
+        } else if (icon == Icon::PrevFrame || icon == Icon::NextFrame) { // one step: a bar, then the triangle
+            bar(-0.4f);
+            tri(dl, c, s, m * 0.4f, m * -0.16f, hh, col);
+        } else { // to a key: triangle and a key diamond
+            tri(dl, c, s, m * 0.06f, m * -0.44f, hh, col);
+            dl->AddQuadFilled(P(c, s, m * 0.26f, -0.22f), P(c, s, m * 0.26f + 0.2f, 0), P(c, s, m * 0.26f, 0.22f), P(c, s, m * 0.26f - 0.2f, 0), col);
+        }
+        break;
+    }
+    case Icon::PlayBack: tri(dl, c, s, -0.38f, 0.32f, 0.4f, col); break;
+    case Icon::Play: tri(dl, c, s, 0.38f, -0.32f, 0.4f, col); break;
     case Icon::Pause:
         dl->AddRectFilled(P(c, s, -0.3f, -0.4f), P(c, s, -0.08f, 0.4f), col);
         dl->AddRectFilled(P(c, s, 0.08f, -0.4f), P(c, s, 0.3f, 0.4f), col);
         break;
     case Icon::Loop: case Icon::Sync: {
-        ImU32 b = icon == Icon::Loop ? IM_COL32(110, 190, 240, 255) : col;
+        const ImU32 b = col;
         dl->PathArcTo(c, s * 0.34f, -0.3f, 4.4f, 20);
         dl->PathStroke(b, 0, th * 1.4f);
         ImVec2 tip = P(c, s, std::cos(-0.3f) * 0.34f, std::sin(-0.3f) * 0.34f);
@@ -739,12 +750,14 @@ void ButtonGroup::begin() {
 }
 
 void ButtonGroup::end(float pad) {
+    const float u = ImGui::GetStyle().FrameRounding / 5.0f; // the UI scale
+    pad *= u;
     ImGui::EndGroup();
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     split.SetCurrentChannel(ImGui::GetWindowDrawList(), 0);
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(mn.x - pad, mn.y - pad), ImVec2(mx.x + pad, mx.y + pad), uiG(theme::hex(theme::kField)), 7.0f * ImGui::GetStyle().FrameRounding / 5.0f); // a recessed plate behind a group of tools
     split.Merge(ImGui::GetWindowDrawList());
-    ImGui::SameLine(0, pad * 2 + 4);
+    ImGui::SameLine(0, pad * 2 + 4 * u);
 }
 
 

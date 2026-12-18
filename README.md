@@ -44,7 +44,6 @@ What keeps the quality up:
 
 - **Automated tests:** the animation engine and the editor's document model are covered by more than 200 tests that run on every build.
 - **Runtimes checked against the editor:** the Godot and Unity runtimes are compared pose by pose with the editor's own engine (thousands of checks, no mismatches).
-- **Honest status:** [`PROGRESS.md`](PROGRESS.md) lists what is done, what is verified and what is still missing, including what has *not* been tested yet (such as the Unity runtime inside a real Unity editor).
 
 Bug reports and suggestions are very welcome. Every one helps make Osteon2D better.
 
@@ -77,16 +76,16 @@ Get the latest installer from the **[Releases page](https://github.com/Divyash93
 | File | What it is |
 |---|---|
 | `OsteonSetup.exe` | Installer. Installs for the current user (no admin rights), adds Start Menu and Desktop shortcuts, a `.ost` file association and an uninstall entry. |
-| `Osteon-0.4.0-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
-| `com.osteon2d.runtime-0.4.0.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
-| `Osteon2D-Godot-0.4.0.zip` | Godot 4 runtime: unzip into your project. |
-| `Osteon2D-Web-0.4.0.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
-| `Osteon2D-C-0.4.0.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
+| `Osteon-0.3.0-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
+| `com.osteon2d.runtime-0.3.0.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
+| `Osteon2D-Godot-0.3.0.zip` | Godot 4 runtime: unzip into your project. |
+| `Osteon2D-Web-0.3.0.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
+| `Osteon2D-C-0.3.0.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
 | `SHA256SUMS.txt` | Checksums of all the files above. |
 
 **Requirements:** Windows 10 or 11 (x64) and a Direct3D 11 GPU. Without a suitable GPU it falls back to the WARP software renderer.
 
-Osteon2D is early software (**version 0.4.0**). It is already usable for real rigs, but expect rough edges and please report anything you find. [`PROGRESS.md`](PROGRESS.md) lists honestly what is done, what is checked and what is still missing.
+Osteon2D is early software (**version 0.3.0**). It is already usable for real rigs, but expect rough edges and please report anything you find.
 
 ## Features
 
@@ -149,7 +148,7 @@ A runtime is the small library a game uses to load and play your animations. **O
 | Engine / platform | Install | Status |
 |---|---|---|
 | Godot 4.3+ | Unzip `Osteon2D-Godot-<version>.zip` into your project | GDScript core checked against the C++ engine with headless Godot; the `Osteon2DSprite` node is checked picture by picture |
-| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.4.0` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
+| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
 | Web: WebGL, PixiJS 8, Phaser 3 | `Osteon2D-Web-<version>.zip` | JavaScript core checked in Node; pictures checked against the editor in Edge |
 | C / C++: SDL 3, raylib, any engine | `Osteon2D-C-<version>.zip` | C99 single header checked against the C++ engine; SDL 3 and raylib pictures checked against the editor |
 | libGDX, Cocos | Planned | |
@@ -202,7 +201,7 @@ powershell -ExecutionPolicy Bypass -File package.ps1
 | `third_party/` | Dear ImGui and nlohmann/json (both MIT), see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) |
 | `installer/` | Per-user installer and uninstaller |
 | `docs/translations/` | Translated READMEs |
-| `ARCHITECTURE.md`, `PROGRESS.md`, `SPINE_CHECKLIST.md` | Design, status and the comparison checklist |
+| `ARCHITECTURE.md` | How the engine and editor fit together |
 
 ## Contributing
 

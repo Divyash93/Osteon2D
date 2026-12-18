@@ -651,6 +651,17 @@ ImVec2 dockNeed(const ImGuiDockNode* n, ImVec2 leaf) {
     return r;
 }
 
+// The Tree and Properties column: a list needs no more than about a third of the window, the rest belongs to the canvas.
+bool holdsSidePanel(const ImGuiDockNode* n) {
+    if (!n || !n->IsVisible) return false;
+    if (!n->IsLeafNode()) return holdsSidePanel(n->ChildNodes[0]) || holdsSidePanel(n->ChildNodes[1]);
+    for (const char* name : {"Tree", "Properties"})
+        if (const ImGuiWindow* w = ImGui::FindWindowByName(trWindow(name)); w && n->Windows.contains(const_cast<ImGuiWindow*>(w))) return true;
+    return false;
+}
+// While its splitter is dragged, the mouse is read as if it stopped at the limit: [min, max] of the mouse x.
+struct SplitterStop { bool on = false; float lo = 0, hi = 0; } splitterStop;
+
 void keepDockNode(ImGuiDockNode* n, ImVec2 size, ImVec2 leaf) {
     if (n->IsLeafNode()) return;
     ImGuiDockNode *a = n->ChildNodes[0], *b = n->ChildNodes[1];
@@ -667,7 +678,19 @@ void keepDockNode(ImGuiDockNode* n, ImVec2 size, ImVec2 leaf) {
         const float sum = a->SizeRef[ax] + b->SizeRef[ax];
         sa = sum > 0 ? avail * a->SizeRef[ax] / sum : avail / 2;
     }
-    const float fixed = std::floor(std::clamp(sa, needA, avail - needB));
+    float lo = needA, hi = avail - needB;
+    if (ax == ImGuiAxis_X && a->HasCentralNodeChild != b->HasCentralNodeChild) {
+        const float widest = std::max(480 * leaf.x / kPanelMinW, avail * 0.34f);
+        if (b->HasCentralNodeChild && holdsSidePanel(a)) hi = std::clamp(widest, lo, hi);
+        if (a->HasCentralNodeChild && holdsSidePanel(b)) lo = std::clamp(avail - widest, lo, hi);
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        const int key = (int)n->ID;
+        if (n->HostWindow && g.ActiveId && g.ActiveId == ImHashStr("##Splitter", 0, ImHashData(&key, sizeof key, n->HostWindow->ID))) {
+            const float grip = g.ActiveIdClickOffset.x - g.WindowsBorderHoverPadding;
+            splitterStop = {true, n->Pos.x + std::floor(lo) + grip, n->Pos.x + std::floor(hi) + grip};
+        }
+    }
+    const float fixed = std::floor(std::clamp(sa, lo, hi));
     if (std::fabs(fixed - sa) >= 1) { a->SizeRef[ax] = fixed; b->SizeRef[ax] = avail - fixed; }
     ImVec2 as = size, bs = size;
     as[ax] = fixed;
@@ -765,10 +788,15 @@ void Editor::frame(float dt) {
 
     menuBar();
     // Panels never get squeezed to a sliver: the splitters stop at a readable size, and a saved layout that is too narrow is widened.
+    splitterStop.on = false;
     keepDockSizes();
+    ImVec2& mouse = ImGui::GetIO().MousePos;
+    const ImVec2 mouseWas = mouse;
+    if (splitterStop.on) mouse.x = std::clamp(mouse.x, splitterStop.lo, splitterStop.hi);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(kPanelMinW * uiScale, kPanelMinH * uiScale));
     ImGuiID dockId = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
     ImGui::PopStyleVar();
+    mouse = mouseWas;
     static int focusDefaults = 0;
     if (resetLayout || !ImGui::DockBuilderGetNode(dockId)->IsSplitNode()) {
         dockLayout(dockId);
@@ -830,6 +858,7 @@ void Editor::frame(float dt) {
     if (showAbout) aboutDialog();
     if (showHistory) historyDialog();
     if (showHotkeys) hotkeysDialog();
+    panelHeaderMenu();
     if (focusDefaults > 0 && --focusDefaults == 0) { // bring the primary tab of each dock area to the front
         ImGui::SetWindowFocus(trWindow("Tree"));
         ImGui::SetWindowFocus(trWindow("Properties"));
@@ -984,6 +1013,7 @@ void Editor::menuBar() {
         if (ImGui::MenuItem(tr("Zoom To Fit"), "Ctrl+Shift+F")) zoomToFit();
         if (ImGui::MenuItem("Zoom To 100%", "Ctrl+F")) zoom100();
         ImGui::Separator();
+        if (ImGui::MenuItem(tr("Show Hidden Tab Bars"), nullptr, false, anyHiddenTabBar())) showHiddenTabBars();
         if (ImGui::MenuItem(tr("Reset Layout"))) resetLayout = resetToolbarPanels = true;
         if (ImGui::BeginMenu(tr("Layouts"))) {
             std::vector<std::string> saved = listLayouts(layoutsDir());

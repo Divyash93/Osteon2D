@@ -4,6 +4,7 @@
 #include "KeyReduce.h"
 #include "LoopTools.h"
 #include "imgui_internal.h"
+#include <functional>
 #include <set>
 
 namespace osteon {
@@ -156,105 +157,192 @@ std::vector<int> Editor::visibleTimelines() {
     return out;
 }
 
+// The bar above the ruler: playback in the middle, the animation and key tools on the left, the rest of the tools and
+// the frame fields on the right, all on one line. Every block has the same height and the same gap. A panel too narrow
+// for that gets the tools on a line of their own, and a very narrow one wraps block by block.
 void Editor::playbackBar() {
     const float u = uiScale, fps = doc.data.fps;
+    const float h = 23 * u, gap = 8 * u, seam = 1 * u; // seam: between the cells of one block
     Animation* an = doc.currentAnimation();
-    const float h = 26 * u;
-    // Animation chooser.
-    ImGui::SetNextItemWidth(150 * u);
-    if (ImGui::BeginCombo("##anim", an ? an->name.c_str() : "(no animation)")) {
-        for (size_t i = 0; i < doc.data.animations.size(); i++)
-            if (ImGui::Selectable(doc.data.animations[i].name.c_str(), (int)i == doc.animation)) { doc.animation = (int)i; doc.setTime(0); }
-        ImGui::Separator();
-        if (ImGui::Selectable(tr("+ New animation"))) newAnimation();
-        if (ImGui::Selectable(tr("+ From Motion Library..."))) showMotionLibrary = true;
-        ImGui::EndCombo();
-    }
-    ImGui::SameLine(0, 10 * u);
-    auto ibtn = [&](const char* id, Icon ic, const char* tip, bool active = false) {
-        bool r = iconOnlyButton(id, ic, active, h, tip);
-        ImGui::SameLine(0, 1 * u);
-        return r;
+    const int total = (int)std::round(doc.animationDuration() * fps);
+
+    struct Block { float w; std::function<void()> draw; };
+    // A run of joined cells on one plate.
+    auto plate = [&](float w) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w, p.y + h), uiG(theme::hex(theme::kField)), ImGui::GetStyle().FrameRounding);
     };
-    std::vector<float> keys;
-    if (an) for (auto& t : an->timelines) for (auto& k : t.keys) keys.push_back(k.time);
-    std::sort(keys.begin(), keys.end());
+    auto cell = [&](const char* id, Icon ic, const char* tip, bool active = false, ImU32 color = 0) { return iconOnlyButton(id, ic, active, h, tip, color); };
+    auto next = [&]() { ImGui::SameLine(0, seam); };
+    // "Start 12": a number with its name inside the field, as wide as the name needs.
+    auto fieldWidth = [&](const char* name) { return ImGui::CalcTextSize(name).x + ImGui::CalcTextSize(" 0000").x + 12 * u; };
+    auto field = [&](const char* id, const char* name, int& v, int lo, int hi, const char* suffix, float w, const char* tip) {
+        std::string fmt = std::string(name) + "  %d" + suffix;
+        ImGui::SetNextItemWidth(w);
+        bool changed = ImGui::DragInt(id, &v, 0.2f, lo, hi, fmt.c_str(), ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered() && !ImGui::IsItemActive()) ImGui::SetTooltip("%s", tip);
+        return changed;
+    };
 
-    // Transport: jump / step buttons either side of one round play button.
-    ButtonGroup transport;
-    transport.begin();
-    if (ibtn("##first", Icon::FirstKey, "First key (Q)")) doc.setTime(keys.empty() ? 0 : keys.front());
-    if (ibtn("##prevkey", Icon::PrevKey, "Previous key (S)")) for (auto it = keys.rbegin(); it != keys.rend(); ++it) if (*it < doc.time - 1e-4f) { doc.setTime(*it); break; }
-    if (ibtn("##prevframe", Icon::PrevFrame, "Previous frame (F)")) doc.setTime(std::max(0.0f, std::round(doc.time * fps) - 1) / fps);
-    if (ibtn("##pb", Icon::PlayBack, "Play backward (A)", doc.playing && doc.playBackward)) { doc.playBackward = true; doc.playing = !(doc.playing && doc.playBackward); }
-    bool fwd = doc.playing && !doc.playBackward;
-    if (roundIconButton("##pf", fwd ? Icon::Pause : Icon::Play, fwd, h + 4 * u, fwd ? "Pause (D)" : "Play (D)", fwd ? IM_COL32(222, 120, 50, 255) : IM_COL32(18, 77, 173, 255))) {
-        doc.playBackward = false;
-        doc.playing = !(doc.playing && !doc.playBackward);
-    }
-    ImGui::SameLine(0, 3 * u);
-    if (ibtn("##nextframe", Icon::NextFrame, "Next frame (R)")) doc.setTime(std::round(doc.time * fps + 1) / fps);
-    if (ibtn("##nextkey", Icon::NextKey, "Next key (W)")) for (float t : keys) if (t > doc.time + 1e-4f) { doc.setTime(t); break; }
-    if (ibtn("##last", Icon::LastKey, "Last key (E)")) doc.setTime(keys.empty() ? 0 : keys.back());
-    transport.end();
+    // Left: which animation, and how fast it plays.
+    Block chooser{120 * u, [&] {
+        ImGui::SetNextItemWidth(120 * u);
+        if (ImGui::BeginCombo("##anim", an ? an->name.c_str() : "(no animation)")) {
+            for (size_t i = 0; i < doc.data.animations.size(); i++)
+                if (ImGui::Selectable(doc.data.animations[i].name.c_str(), (int)i == doc.animation)) { doc.animation = (int)i; doc.setTime(0); }
+            ImGui::Separator();
+            if (ImGui::Selectable(tr("+ New animation"))) newAnimation();
+            if (ImGui::Selectable(tr("+ From Motion Library..."))) showMotionLibrary = true;
+            ImGui::EndCombo();
+        }
+    }};
+    Block speed{50 * u, [&] {
+        ImGui::SetNextItemWidth(50 * u);
+        ImGui::DragFloat("##speed", &doc.speed, 0.01f, 0.1f, 4, "%.2fx");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Playback speed (drag or double-click to type)"));
+    }};
 
-    // Options: repeat and speed.
-    ButtonGroup options;
-    options.begin();
-    if (ibtn("##loop", Icon::Loop, "Repeat playback", doc.loop)) doc.loop = !doc.loop;
-    ImGui::SetNextItemWidth(78 * u);
-    ImGui::DragFloat("##speed", &doc.speed, 0.01f, 0.1f, 4, "%.2fx");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Playback speed (drag or double-click to type)"));
-    options.end();
+    // Middle: record (Auto Key), the transport, repeat.
+    Block record{h, [&] {
+        plate(h);
+        const bool on = doc.autoKey;
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        if (on) ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + h, p.y + h), IM_COL32(199, 61, 69, 255), ImGui::GetStyle().FrameRounding);
+        ImGui::InvisibleButton("##autokey", ImVec2(h, h));
+        if (ImGui::IsItemClicked()) doc.autoKey = !doc.autoKey;
+        const bool hot = ImGui::IsItemHovered();
+        if (hot && !on) ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + h, p.y + h), ImGui::GetColorU32(uiRaisedHi()), ImGui::GetStyle().FrameRounding);
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + h / 2, p.y + h / 2), 4 * u, on ? IM_COL32(255, 255, 255, 255) : IM_COL32(222, 80, 80, 255), 20);
+        if (hot) ImGui::SetTooltip(tr("Auto Key (Ctrl+Shift+A): record changes as keys automatically"));
+    }};
+    const float transportW = 8 * h + 7 * seam;
+    Block transport{transportW, [&] {
+        std::vector<float> keys;
+        if (an) for (auto& t : an->timelines) for (auto& k : t.keys) keys.push_back(k.time);
+        std::sort(keys.begin(), keys.end());
+        plate(transportW);
+        if (cell("##first", Icon::FirstKey, "First key (Q)")) doc.setTime(keys.empty() ? 0 : keys.front());
+        next();
+        if (cell("##prevkey", Icon::PrevKey, "Previous key (S)")) for (auto it = keys.rbegin(); it != keys.rend(); ++it) if (*it < doc.time - 1e-4f) { doc.setTime(*it); break; }
+        next();
+        if (cell("##prevframe", Icon::PrevFrame, "Previous frame (F)")) doc.setTime(std::max(0.0f, std::round(doc.time * fps) - 1) / fps);
+        next();
+        if (cell("##pb", Icon::PlayBack, "Play backward (A)", doc.playing && doc.playBackward)) { doc.playing = !(doc.playing && doc.playBackward); doc.playBackward = true; }
+        next();
+        const bool fwd = doc.playing && !doc.playBackward;
+        if (roundIconButton("##pf", fwd ? Icon::Pause : Icon::Play, fwd, h, fwd ? "Pause (D)" : "Play (D)", fwd ? IM_COL32(222, 120, 50, 255) : IM_COL32(18, 77, 173, 255))) {
+            doc.playBackward = false;
+            doc.playing = !fwd;
+        }
+        next();
+        if (cell("##nextframe", Icon::NextFrame, "Next frame (R)")) doc.setTime(std::round(doc.time * fps + 1) / fps);
+        next();
+        if (cell("##nextkey", Icon::NextKey, "Next key (W)")) for (float t : keys) if (t > doc.time + 1e-4f) { doc.setTime(t); break; }
+        next();
+        if (cell("##last", Icon::LastKey, "Last key (E)")) doc.setTime(keys.empty() ? 0 : keys.back());
+    }};
+    Block repeat{h, [&] {
+        plate(h);
+        if (cell("##loop", Icon::Loop, "Repeat playback", doc.loop)) doc.loop = !doc.loop;
+    }};
 
-    // Auto Key as a record toggle: red dot, red plate when on.
-    {
-        bool on = doc.autoKey;
-        ImGui::PushStyleColor(ImGuiCol_Button, on ? ImVec4(0.78f, 0.24f, 0.27f, 1) : uiRaised());
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? ImVec4(0.88f, 0.32f, 0.35f, 1) : uiRaisedHi());
-        if (ImGui::Button(tr("Auto Key"), ImVec2(88 * u, h))) doc.autoKey = !doc.autoKey;
-        ImGui::PopStyleColor(2);
-        ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(mn.x + 11 * u, (mn.y + mx.y) / 2), 4 * u, on ? IM_COL32(255, 255, 255, 255) : IM_COL32(222, 80, 80, 255));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Auto Key (Ctrl+Shift+A): record changes as keys automatically"));
-    }
-    ImGui::SameLine(0, 12 * u);
+    // Right: the current frame of the length, the loop range, the view options.
+    const std::string ofTotal = " / " + std::to_string(total);
+    const float frameW = fieldWidth(tr("Frame")) + ImGui::CalcTextSize(ofTotal.c_str()).x;
+    Block frame{frameW, [&] {
+        int cur = (int)std::round(doc.time * fps);
+        if (field("##cur", tr("Frame"), cur, 0, 100000, ofTotal.c_str(), frameW, tr("Current frame (drag, or double-click to type)"))) doc.setTime(cur / fps);
+    }};
+    const float startW = fieldWidth(tr("Start")), endW = fieldWidth(tr("End"));
+    Block range{startW + endW + h + 2 * seam, [&] {
+        plate(startW + endW + h + 2 * seam);
+        int ls = doc.loopStart >= 0 ? (int)std::round(doc.loopStart * fps) : 0;
+        int le = doc.loopEnd >= 0 ? (int)std::round(doc.loopEnd * fps) : total;
+        if (field("##ls", tr("Start"), ls, 0, std::max(le, 0), "", startW, tr("Loop start frame ([ sets it at the playhead)"))) doc.loopStart = ls / fps;
+        next();
+        if (field("##le", tr("End"), le, std::max(ls, 0), 100000, "", endW, tr("Loop end frame (] sets it at the playhead)"))) doc.loopEnd = le / fps;
+        next();
+        ImGui::BeginDisabled(doc.loopStart < 0 && doc.loopEnd < 0);
+        if (cell("##clearloop", Icon::Trash, "Clear the loop range")) doc.loopStart = doc.loopEnd = -1;
+        ImGui::EndDisabled();
+    }};
+    Block view{h, [&] {
+        plate(h);
+        if (cell("##dopeset", Icon::Gear, "Dopesheet view settings")) ImGui::OpenPopup("##dopesettings");
+        if (timelinePopup("##dopesettings")) {
+            ImGui::Checkbox(tr("Toolbar"), &dopeShowToolbar);
+            ImGui::Checkbox(tr("Rows"), &dopeShowRows);
+            ImGui::EndPopup();
+        }
+    }};
 
-    // Frame fields: current frame of the length, and the loop range.
-    int cur = (int)std::round(doc.time * fps);
-    int total = (int)std::round(doc.animationDuration() * fps);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("Frame"));
-    ImGui::SameLine(0, 5 * u);
-    ImGui::SetNextItemWidth(54 * u);
-    if (ImGui::InputInt("##cur", &cur, 0)) doc.setTime(std::max(0, cur) / fps);
-    ImGui::SameLine(0, 4 * u);
-    ImGui::TextDisabled("/ %d", total);
-    ImGui::SameLine(0, 12 * u);
-    ImGui::TextDisabled(tr("Loop"));
-    ImGui::SameLine(0, 5 * u);
-    ImGui::SetNextItemWidth(46 * u);
-    int ls = doc.loopStart >= 0 ? (int)std::round(doc.loopStart * fps) : 0;
-    if (ImGui::InputInt("##ls", &ls, 0)) doc.loopStart = std::max(0, ls) / fps;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Loop start frame ([ sets it at the playhead)"));
-    ImGui::SameLine(0, 3 * u);
-    ImGui::TextDisabled("-");
-    ImGui::SameLine(0, 3 * u);
-    ImGui::SetNextItemWidth(46 * u);
-    int le = doc.loopEnd >= 0 ? (int)std::round(doc.loopEnd * fps) : total;
-    if (ImGui::InputInt("##le", &le, 0)) doc.loopEnd = std::max(0, le) / fps;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Loop end frame (] sets it at the playhead)"));
-    if (doc.loopStart >= 0 || doc.loopEnd >= 0) {
-        ImGui::SameLine(0, 4 * u);
-        if (iconOnlyButton("##clearloop", Icon::Delete, false, h, "Clear the loop range")) doc.loopStart = doc.loopEnd = -1;
+    using Blocks = std::vector<const Block*>;
+    std::vector<Block> tools;
+    if (dopeShowToolbar)
+        for (DopeTools g : {DopeTools::View, DopeTools::Key, DopeTools::Edit, DopeTools::Curve, DopeTools::Animation, DopeTools::Move, DopeTools::NewKeys})
+            tools.push_back({dopesheetToolWidth(g, h), [this, g, h] { dopesheetTools(g, h); }});
+    Blocks left{&chooser, &speed}, middle{&record, &transport, &repeat}, right{&frame, &range, &view};
+    auto width = [&](const Blocks& bs) {
+        float w = bs.empty() ? 0 : gap * (bs.size() - 1);
+        for (const Block* b : bs) w += b->w;
+        return w;
+    };
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float W = ImGui::GetContentRegionAvail().x, rowH = h + 6 * u;
+    float y = at.y;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, (h - ImGui::GetFontSize()) / 2)); // fields as high as the buttons
+    auto put = [&](const Blocks& bs, float x) {
+        for (const Block* b : bs) {
+            ImGui::SetCursorScreenPos(ImVec2(std::floor(at.x + x), y));
+            ImGui::BeginGroup(); // a block may end with SameLine(): keep that from pulling the next one onto its line
+            b->draw();
+            ImGui::EndGroup();
+            x += b->w + gap;
+        }
+    };
+    auto flow = [&](const Blocks& bs) { // left to right, on as many lines as it takes
+        float x = 0;
+        for (const Block* b : bs) {
+            if (x > 0 && x + b->w > W) { x = 0; y += rowH; }
+            put({b}, x);
+            x += b->w + gap;
+        }
+    };
+    // All on one line: the first four groups of tools go left of playback, the others right of it.
+    Blocks lineLeft = left, lineRight, toolLine;
+    for (size_t i = 0; i < tools.size(); i++) {
+        (i < 4 ? lineLeft : lineRight).push_back(&tools[i]);
+        toolLine.push_back(&tools[i]);
     }
-    ImGui::SameLine(0, 10 * u);
-    if (iconOnlyButton("##dopeset", Icon::Chevron, false, h, "Dopesheet view settings")) ImGui::OpenPopup("##dopesettings");
-    if (ImGui::BeginPopup("##dopesettings")) {
-        ImGui::Checkbox(tr("Toolbar"), &dopeShowToolbar);
-        ImGui::Checkbox(tr("Rows"), &dopeShowRows);
-        ImGui::EndPopup();
+    lineRight.insert(lineRight.end(), right.begin(), right.end());
+    if (width(lineLeft) + width(middle) + width(lineRight) + 2 * gap <= W) {
+        left = lineLeft;
+        right = lineRight;
+    } else if (!toolLine.empty()) {
+        flow(toolLine);
+        y += rowH;
     }
+    const float L = width(left), R = width(right);
+    if (L + width(middle) + R + 2 * gap <= W) {
+        const float C = width(middle);
+        put(left, 0);
+        put(middle, std::max(L + gap, std::min((W - C) / 2, W - R - gap - C)));
+        put(right, W - R);
+    } else {
+        Blocks rest = left;
+        if (width(middle) > W) { middle = {&transport}; rest.insert(rest.begin(), {&record, &repeat}); }
+        put(middle, std::max(0.0f, (W - width(middle)) / 2));
+        y += rowH;
+        if (width(rest) + gap + R <= W) {
+            put(rest, 0);
+            put(right, W - R);
+        } else {
+            rest.insert(rest.end(), right.begin(), right.end());
+            flow(rest);
+        }
+    }
+    ImGui::PopStyleVar();
+    ImGui::SetCursorScreenPos(ImVec2(at.x, y + h + ImGui::GetStyle().ItemSpacing.y));
 }
 
 // Sets curve type for a key; Bezier presets use handles at 1/3 and 2/3 of the segment.
@@ -332,25 +420,42 @@ static void timelineZoomControls(Editor& ed, bool graph) {
     }
 }
 
-// Top row of the dopesheet (Spine's Sync / Filter / Lock / Ghosting / Shift group and the frame fields).
-void Editor::dopesheetToolbar() {
+// The width of a group of dopesheet tools, with cells `h` wide.
+float Editor::dopesheetToolWidth(DopeTools group, float h) const {
+    int n = 5;
+    switch (group) {
+    case DopeTools::View: n = dopeSync ? 2 : dopeLocked ? 6 : 4; break;
+    case DopeTools::Key: n = 1; break;
+    case DopeTools::Edit: n = 4; break;
+    case DopeTools::Move: n = 3; break;
+    case DopeTools::NewKeys: return ImGui::CalcTextSize(tr("New keys")).x + 10 * uiScale + h;
+    default: break; // Curve, Animation
+    }
+    return n * h + (n - 1) * uiScale;
+}
+
+// One group of dopesheet tools (Sync / Filter / Lock / Onion skin, key editing, curves...), drawn at the cursor.
+void Editor::dopesheetTools(DopeTools group, float h) {
     const float fps = doc.data.fps;
     auto tool = [&](const char* id, Icon ic, const char* tip, bool active) {
-        bool r = iconOnlyButton(id, ic, active, 26 * uiScale, tip);
+        bool r = iconOnlyButton(id, ic, active, h, tip);
         ImGui::SameLine(0, 1 * uiScale);
         return r;
     };
-    ButtonGroup viewGroup;
-    viewGroup.begin();
+    {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + dopesheetToolWidth(group, h), p.y + h), uiG(theme::hex(theme::kField)), ImGui::GetStyle().FrameRounding);
+    }
+    if (group == DopeTools::View) {
     ImGuiIO& tio = ImGui::GetIO();
     if (tool("##sync", Icon::Sync, "Sync: show the rows of the curves in the Graph (hides Lock and Filter)", dopeSync)) dopeSync = !dopeSync;
     if (!dopeSync) {
         bool filtersOn = !dopeFilters.empty() && !dopeFiltersOff;
-        if (iconOnlyButton("##filter", Icon::Filter, false, 26 * uiScale, "Filter: choose the kinds of rows shown (right-click switches the filters on and off). Red when a filter is on",
+        if (iconOnlyButton("##filter", Icon::Filter, false, h, "Filter: choose the kinds of rows shown (right-click switches the filters on and off). Red when a filter is on",
                            filtersOn ? IM_COL32(240, 84, 84, 255) : 0)) ImGui::OpenPopup("##dopefilter");
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) dopeFiltersOff = !dopeFiltersOff;
         ImGui::SameLine(0, 1 * uiScale);
-        if (ImGui::BeginPopup("##dopefilter")) {
+        if (timelinePopup("##dopefilter")) {
             for (int f = 0; f < FilterCount; f++) {
                 bool on = dopeFilters.count(f) > 0;
                 if (ImGui::Selectable(dopeFilterName(f), on, ImGuiSelectableFlags_NoAutoClosePopups)) {
@@ -380,8 +485,8 @@ void Editor::dopesheetToolbar() {
     }
     if (tool("##ghost", Icon::Onion, "Onion skin (I): faded copies of the poses before and after. Right-click for its settings", ghosting)) ghosting = !ghosting;
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##ghostmenu");
-    if (ImGui::BeginPopup("##ghostmenu")) { ghostMenu(); ImGui::EndPopup(); }
-    viewGroup.end();
+    if (timelinePopup("##ghostmenu")) { ghostMenu(); ImGui::EndPopup(); }
+    }
 
     // Key tools on the selected keys: copy, cut, paste, delete, and the curve type.
     Animation* an = doc.currentAnimation();
@@ -405,8 +510,7 @@ void Editor::dopesheetToolbar() {
         an->timelines.erase(std::remove_if(an->timelines.begin(), an->timelines.end(), [](const Timeline& t) { return t.keys.empty(); }), an->timelines.end());
         selKeys.clear();
     };
-    ButtonGroup keyGroup;
-    keyGroup.begin();
+    if (group == DopeTools::Key) {
     if (tool("##keyshown", Icon::Key, "Key shown: key every bone property the dopesheet shows, at the current frame", false) && an) {
         doc.checkpoint("Key shown");
         std::set<std::pair<int, int>> done;
@@ -423,9 +527,8 @@ void Editor::dopesheetToolbar() {
             if (ch && done.insert({tl.target, ch}).second) doc.keyBone(tl.target, ch);
         }
     }
-    keyGroup.end();
-    ButtonGroup editGroup;
-    editGroup.begin();
+    }
+    if (group == DopeTools::Edit) {
     ImGui::BeginDisabled(!hasSel);
     if (tool("##copy", Icon::Copy, "Copy the selected keys (Ctrl+C)", false)) copyKeys();
     if (tool("##cut", Icon::Cut, "Cut the selected keys", false)) { copyKeys(); deleteKeys(); }
@@ -447,11 +550,10 @@ void Editor::dopesheetToolbar() {
     }
     ImGui::EndDisabled();
     ImGui::BeginDisabled(!hasSel);
-    if (tool("##delkeys", Icon::Delete, "Delete the selected keys (Del)", false)) deleteKeys();
+    if (tool("##delkeys", Icon::Trash, "Delete the selected keys (Del)", false)) deleteKeys();
     ImGui::EndDisabled();
-    editGroup.end();
-    ButtonGroup curveGroup;
-    curveGroup.begin();
+    }
+    if (group == DopeTools::Curve) {
     auto curveButton = [&](const char* id, Icon ic, const char* tip, CurveType type) {
         ImGui::BeginDisabled(!hasSel);
         if (tool(id, ic, tip, false)) {
@@ -465,44 +567,43 @@ void Editor::dopesheetToolbar() {
     curveButton("##cbez", Icon::CurveBezier, "Bezier curve for the selected keys", CurveType::Bezier);
     curveButton("##cstep", Icon::CurveStepped, "Stepped curve for the selected keys", CurveType::Stepped);
     if (tool("##easepresets", Icon::Ease, "Ease presets: ready-made curves (sine, cubic, back...) and your own, for the selected keys", false)) ImGui::OpenPopup("##easepop");
-    if (ImGui::BeginPopup("##easepop")) { easePopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##easepop")) { easePopup(); ImGui::EndPopup(); }
     ImGui::BeginDisabled(!an);
     if (tool("##simplify", Icon::Simplify, "Simplify keys: replace dense keys with a few smooth keys that follow the same motion", false))
         ImGui::OpenPopup("##simplifykeys");
     ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##simplifykeys")) { simplifyKeysPopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##simplifykeys")) { simplifyKeysPopup(); ImGui::EndPopup(); }
+    }
+    if (group == DopeTools::Animation) {
     ImGui::BeginDisabled(!an);
     if (tool("##mirror", Icon::Mirror, "Mirror: the opposite pose or animation (left and right, front and back swapped)", false)) ImGui::OpenPopup("##mirrorpop");
     ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##mirrorpop")) { mirrorPopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##mirrorpop")) { mirrorPopup(); ImGui::EndPopup(); }
     ImGui::BeginDisabled(!an);
     if (tool("##loophelp", Icon::LoopTool, "Loop helper: make the end meet the start, and offset rows around the loop", false)) ImGui::OpenPopup("##looppop");
     ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##looppop")) { loopPopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##looppop")) { loopPopup(); ImGui::EndPopup(); }
     if (tool("##audiotrack", Icon::Audio, "Audio track: a sound file played with this animation, drawn as a waveform", doc.audioTrack() != nullptr)) ImGui::OpenPopup("##audiopop");
-    if (ImGui::BeginPopup("##audiopop")) { audioPopup(); ImGui::EndPopup(); }
-    if (tool("##animlayers", Icon::Skins, "Animation layers: play other animations under this one, and bake them together", showAnimLayers)) showAnimLayers = !showAnimLayers;
-    if (tool("##rootmotion", Icon::Translate, "Root motion: how far this animation travels, make it play in place for a game", showRootMotion)) showRootMotion = !showRootMotion;
-    curveGroup.end();
-    ButtonGroup moveGroup;
-    moveGroup.begin();
+    if (timelinePopup("##audiopop")) { audioPopup(); ImGui::EndPopup(); }
+    if (tool("##animlayers", Icon::Skins, "Animation layers: play other animations under this one, and bake them together", showAnimLayers)) { showAnimLayers = !showAnimLayers; openFromTimeline("Animation Layers"); }
+    if (tool("##rootmotion", Icon::Translate, "Root motion: how far this animation travels, make it play in place for a game", showRootMotion)) { showRootMotion = !showRootMotion; openFromTimeline("Root Motion"); }
+    }
+    if (group == DopeTools::Move) {
     if (tool("##shift", Icon::Shift, "Shift Keys: drag the selected keys in time", !dopeOffset)) dopeOffset = false;
     if (tool("##offset", Icon::Translate, "Offset Keys: dragging a key also moves the keys after it", dopeOffset)) dopeOffset = true;
     if (tool("##adjust", Icon::Adjust, "Adjust: while on, the Rotate, Translate, Scale and Pose tools shift all the selected keys by the same amount", dopeAdjust)) dopeAdjust = !dopeAdjust;
-    moveGroup.end();
+    }
     // The curve new keys get: the button shows the current one and opens the choice.
-    {
+    if (group == DopeTools::NewKeys) {
         static const Icon icons[] = {Icon::CurveLinear, Icon::CurveStepped, Icon::CurveBezier};
         const char* names[] = {tr("Linear"), tr("Stepped"), tr("Smooth")};
         const int cur = std::max(0, std::min(2, (int)Document::newKeyCurve));
-        ButtonGroup newGroup;
-        newGroup.begin();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", tr("New keys"));
-        ImGui::SameLine(0, 4 * uiScale);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        const float tw = ImGui::CalcTextSize(tr("New keys")).x + 10 * uiScale;
+        ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 6 * uiScale, p.y + (h - ImGui::GetFontSize()) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), tr("New keys"));
+        ImGui::SetCursorScreenPos(ImVec2(p.x + tw, p.y));
         if (tool("##newkeycurve", icons[cur], "The curve new keys get: Linear, Stepped or Smooth (ease in and out)", false)) ImGui::OpenPopup("##newkeypop");
-        newGroup.end();
-        if (ImGui::BeginPopup("##newkeypop")) {
+        if (timelinePopup("##newkeypop")) {
             ImGui::TextDisabled("%s", tr("Curve of new keys"));
             ImGui::Separator();
             for (int i : {0, 2, 1})
@@ -517,7 +618,7 @@ void Editor::mirrorPopup() {
     ImGui::TextUnformatted(tr("Mirror"));
     const MirrorMap map = mirrorMap(doc.data);
     if (map.pairs == 0) {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340 * uiScale);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 320 * uiScale);
         ImGui::TextDisabled("%s", tr("No bone pairs found. Name the sides left/right, front/back, or end them in _l/_r (arm_l, arm_r)."));
         ImGui::PopTextWrapPos();
     } else {
@@ -575,14 +676,20 @@ void Editor::easePopup() {
         if (readTextFile(file, text)) userEases = easePresetsFromJson(text);
         userEasesLoaded = true;
     }
-    const float u = uiScale, w = 74 * u, h = 52 * u;
+    const float u = uiScale, w = 74 * u, h = 44 * u;
+    // Slim when there is room beside the viewport's tool panels, wide and low when it has to go above them.
+    const ImGuiWindow* tools = ImGui::FindWindowByName("##tbTools");
+    const int columns = tools && tools->WasActive && tools->Pos.x - vpOrigin.x > 3 * w + 130 * u ? 3 : 6;
+    const float textW = columns == 3 ? 240 * u : 480 * u;
     ImGui::TextUnformatted(tr("Ease presets"));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textW);
     if (selKeys.empty()) ImGui::TextDisabled("%s", tr("Select keys in the dopesheet first; the curve goes from each key to the next."));
+    ImGui::PopTextWrapPos();
     int deleteAt = -1;
     auto grid = [&](const std::vector<EasePreset>& list, bool mine) {
         for (size_t i = 0; i < list.size(); i++) {
             const EasePreset& e = list[i];
-            if (i % 5) ImGui::SameLine();
+            if (i % columns) ImGui::SameLine();
             ImGui::PushID((int)i + (mine ? 1000 : 0));
             ImGui::BeginGroup();
             const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -617,6 +724,7 @@ void Editor::easePopup() {
     ImGui::EndDisabled();
     ImGui::Separator();
     ImGui::TextUnformatted(tr("My presets"));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textW);
     if (userEases.empty()) ImGui::TextDisabled("%s", tr("None yet: shape a key's curve in the Graph, select the key and save it here."));
     else {
         ImGui::BeginDisabled(selKeys.empty());
@@ -624,6 +732,7 @@ void Editor::easePopup() {
         ImGui::EndDisabled();
         ImGui::TextDisabled("%s", tr("Right-click one of yours to delete it."));
     }
+    ImGui::PopTextWrapPos();
     if (deleteAt >= 0) {
         userEases.erase(userEases.begin() + deleteAt);
         writeTextFile(file, easePresetsToJson(userEases));
@@ -636,7 +745,7 @@ void Editor::easePopup() {
     }
     ImGui::SetNextItemWidth(180 * u);
     ImGui::InputTextWithHint("##easename", tr("Name"), easeName, sizeof easeName);
-    ImGui::SameLine();
+    if (columns > 3) ImGui::SameLine();
     ImGui::BeginDisabled(!canSave || !easeName[0]);
     if (ImGui::Button(tr("Save the selected key's curve"))) {
         mine.name = easeName;
@@ -686,7 +795,9 @@ void Editor::loopPopup() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Copies each row's start to the end of the animation, so it loops without a jump."));
     ImGui::Separator();
     ImGui::TextUnformatted(tr("Offset rows around the loop"));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 320 * uiScale);
     ImGui::TextDisabled("%s", tr("Makes parts follow later (or earlier): hair, tails, capes, a second arm."));
+    ImGui::PopTextWrapPos();
     ImGui::SetNextItemWidth(120 * uiScale);
     ImGui::InputInt(tr("frames"), &loopOffsetFrames);
     ImGui::BeginDisabled(selRows.empty() || loopOffsetFrames == 0);
@@ -736,7 +847,7 @@ void Editor::simplifyKeysPopup() {
     Animation* an = doc.currentAnimation();
     if (!an) { ImGui::CloseCurrentPopup(); return; }
     ImGui::TextUnformatted(tr("Simplify keys"));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340 * uiScale);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 240 * uiScale);
     ImGui::TextDisabled("%s", tr("Replaces dense keys with the fewest smooth keys that follow the same motion. Stepped keys stay."));
     ImGui::PopTextWrapPos();
     ImGui::Separator();
@@ -748,9 +859,11 @@ void Editor::simplifyKeysPopup() {
     ImGui::EndDisabled();
     ImGui::RadioButton(tr("Rows shown in the dopesheet"), &simplifyScope, 1);
     ImGui::RadioButton(tr("Whole animation"), &simplifyScope, 2);
-    ImGui::SetNextItemWidth(220 * uiScale);
+    ImGui::SetNextItemWidth(160 * uiScale);
     ImGui::SliderFloat(tr("Tolerance"), &simplifyTolerance, 0.25f, 8, "%.2fx", ImGuiSliderFlags_Logarithmic);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 240 * uiScale);
     ImGui::TextDisabled("%s", tr("Lower follows the motion more closely, higher keeps fewer keys."));
+    ImGui::PopTextWrapPos();
 
     std::set<int> rows;
     if (simplifyScope == 0) rows = selRows;
@@ -835,12 +948,6 @@ void Editor::dopesheetView() {
         if (ImGui::Button(tr("Animate mode"))) doc.setMode(Mode::Animate);
         ImGui::End();
         return;
-    }
-    if (dopeShowToolbar) {
-        dopesheetToolbar();
-        // The tools and the playback bar share one line when the panel is wide enough.
-        if (ImGui::GetContentRegionAvail().x > 900 * uiScale) ImGui::SameLine(0, 14 * uiScale);
-        else ImGui::NewLine();
     }
     playbackBar();
     ImGui::Dummy(ImVec2(0, 2 * uiScale));

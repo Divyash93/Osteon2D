@@ -1,4 +1,4 @@
-// Lossless WebP writer: container structure (pixel-exact decoding was checked against libwebp through Pillow, see PROGRESS.md).
+// Lossless WebP writer: container structure (pixel-exact decoding was checked against libwebp through Pillow).
 #include "Test.h"
 #include "WebP.h"
 #include <cstring>

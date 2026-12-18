@@ -101,6 +101,7 @@ struct Editor {
     int trackAnim = -1;
     void audioTrackTick(float newTime);                    // the quick onion skin settings (right-click on the ghosting button)
     bool autoKeyDefault = false;              // Auto Key state for new and opened projects (Settings > User interface)
+    int toolPanelSize = 2;                     // 1 small, 2 medium, 3 large: the floating toolbar (Settings > User interface)
     int panelOpacity = 80;                     // percent: the floating toolbar's background (Settings > User interface)
 
     // Panels (View menu).
@@ -415,7 +416,9 @@ struct Editor {
     void animationsView();
     void skinsView();
     void eventsView();
-    void dopesheetToolbar();
+    enum class DopeTools { View, Key, Edit, Curve, Animation, Move, NewKeys }; // the groups of tools in the dopesheet bar
+    float dopesheetToolWidth(DopeTools group, float h) const;
+    void dopesheetTools(DopeTools group, float h);
     void dopesheetView();
     void graphView();
     void playbackBar();
@@ -454,6 +457,17 @@ struct Editor {
     float smSpeed = 1;
     PreviewCam smCam, previewCam;
     void previewPanZoom(PreviewCam& cam, ImVec2 p0, ImVec2 size, float baseZoom); // mouse control of a preview drawn at p0
+    // Panel headers and the small panels of the timeline (PanelMenus.cpp)
+    std::vector<std::pair<const char*, bool*>> closablePanels();
+    bool anyHiddenTabBar() const;
+    void showHiddenTabBars();
+    void panelHeaderMenu();
+    bool placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVec2& pos) const;
+    bool timelinePopup(const char* id);
+    std::string placeWindow; // a window just opened from the timeline, put in place when it begins
+    ImVec2 placeAt;
+    void openFromTimeline(const char* window);
+    void placeOpenedWindow(const char* window, ImVec2 size);
     void orderToolbarWindows(); // the viewport's tool panels stay above the viewport and below every floating window
     void redockLeftovers(); // panels the other mode's layout does not know stay docked
     std::vector<std::pair<std::string, bool>> redock; // window name, true = beside the viewport (else with Properties)

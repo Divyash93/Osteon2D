@@ -1,5 +1,5 @@
 // Robustness: mutated skeleton JSON must load or be rejected, and whatever loads must pose without crashing.
-// Run under AddressSanitizer (see PROGRESS.md) to catch out-of-range reads that do not crash a normal build.
+// Run under AddressSanitizer to catch out-of-range reads that do not crash a normal build.
 #include "Test.h"
 #include "Animation.h"
 #include "Skeleton.h"

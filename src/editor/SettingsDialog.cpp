@@ -33,6 +33,7 @@ struct Draft {
     int ghostSides = 0;
     Color ghostBefore{0.55f, 0.75f, 1, 1}, ghostAfter{1, 0.65f, 0.55f, 1};
     int panelOpacity = 80;
+    int toolPanelSize = 2;
     bool autoKeyDefault = false;
     bool startHints = true;
     int newKeyCurve = 0;
@@ -85,7 +86,7 @@ void Editor::loadSettingsFile() {
     dopeRowHeight = std::max(14, std::min(60, (int)num("dopeRow", (float)dopeRowHeight)));
     treeIndent = std::max(4, std::min(40, (int)num("treeIndent", (float)treeIndent)));
     gizmoSize = std::max(1, std::min(4, (int)num("gizmoSize", (float)gizmoSize)));
-    uiPercent = std::max(75, std::min(200, (int)num("uiPercent", (float)uiPercent)));
+    uiPercent = std::max(75, std::min(150, (int)num("uiPercent", (float)uiPercent)));
     meshSoft = flag("meshSoft", meshSoft);
     meshSoftRadius = std::max(2.0f, std::min(150.0f, num("meshSoftRadius", meshSoftRadius)));
     showAxes = flag("axes", showAxes); showImageNames = flag("imageNames", showImageNames); showRulers = flag("rulers", showRulers);
@@ -98,6 +99,7 @@ void Editor::loadSettingsFile() {
     ghostSides = std::max(0, std::min(2, (int)num("ghostSides", (float)ghostSides)));
     if (kv.count("ghostBr")) ghostBefore = Color(num("ghostBr", ghostBefore.r), num("ghostBg", ghostBefore.g), num("ghostBb", ghostBefore.b), 1);
     if (kv.count("ghostAr")) ghostAfter = Color(num("ghostAr", ghostAfter.r), num("ghostAg", ghostAfter.g), num("ghostAb", ghostAfter.b), 1);
+    toolPanelSize = std::max(1, std::min(3, (int)num("toolPanelSize", (float)toolPanelSize)));
     panelOpacity = std::max(20, std::min(100, (int)num("panelOpacity", (float)panelOpacity)));
     autoKeyDefault = num("autoKeyDefault", autoKeyDefault ? 1.f : 0.f) != 0;
     watchLayered = flag("watchLayered", watchLayered);
@@ -117,7 +119,7 @@ void Editor::saveSettingsFile() const {
       << "\nghostBr " << ghostBefore.r << "\nghostBg " << ghostBefore.g << "\nghostBb " << ghostBefore.b << "\nghostAr " << ghostAfter.r << "\nghostAg " << ghostAfter.g << "\nghostAb " << ghostAfter.b << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
       << "\nbgAr " << bgA.r << "\nbgAg " << bgA.g << "\nbgAb " << bgA.b << "\nbgBr " << bgB.r << "\nbgBg " << bgB.g << "\nbgBb " << bgB.b
       << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nshowBoxes " << showBoxes << "\nwatchLayered " << watchLayered
-      << "\nstartHints " << showStartHints << "\nnewKeyCurve " << (int)Document::newKeyCurve << "\nuiPercent " << uiPercent << "\nmeshSoft " << meshSoft << "\nmeshSoftRadius " << meshSoftRadius << "\n";
+      << "\nstartHints " << showStartHints << "\nnewKeyCurve " << (int)Document::newKeyCurve << "\nuiPercent " << uiPercent << "\ntoolPanelSize " << toolPanelSize << "\nmeshSoft " << meshSoft << "\nmeshSoftRadius " << meshSoftRadius << "\n";
     writeTextFile(joinPath(appDataDir(), "settings.txt"), o.str());
 }
 
@@ -155,7 +157,7 @@ void Editor::settingsDialog() {
         d.defaultFps = Document::defaultFps; d.dopeRow = dopeRowHeight; d.treeIndent = treeIndent; d.gizmoSize = gizmoSize; d.uiPercent = uiPercent; d.bgA = bgA; d.bgB = bgB;
         d.axes = showAxes; d.imageNames = showImageNames; d.rulers = showRulers;
         d.selBones = selectBones; d.selImages = selectImages; d.selOthers = selectOthers;
-        d.ghosting = ghosting; d.ghostFrames = ghostFrames; d.ghostStep = ghostStep; d.ghostAlpha = ghostAlpha; d.ghostAtKeys = ghostAtKeys; d.ghostSides = ghostSides; d.ghostBefore = ghostBefore; d.ghostAfter = ghostAfter; d.panelOpacity = panelOpacity; d.autoKeyDefault = autoKeyDefault; d.watchLayered = watchLayered; d.startHints = showStartHints; d.newKeyCurve = (int)Document::newKeyCurve; d.meshDot = meshDotColor; d.boneColor = boneDefaultColor; d.meshVertex = meshSelColor;
+        d.ghosting = ghosting; d.ghostFrames = ghostFrames; d.ghostStep = ghostStep; d.ghostAlpha = ghostAlpha; d.ghostAtKeys = ghostAtKeys; d.ghostSides = ghostSides; d.ghostBefore = ghostBefore; d.ghostAfter = ghostAfter; d.panelOpacity = panelOpacity; d.toolPanelSize = toolPanelSize; d.autoKeyDefault = autoKeyDefault; d.watchLayered = watchLayered; d.startHints = showStartHints; d.newKeyCurve = (int)Document::newKeyCurve; d.meshDot = meshDotColor; d.boneColor = boneDefaultColor; d.meshVertex = meshSelColor;
     }
     const float u = uiScale;
 
@@ -230,7 +232,7 @@ void Editor::settingsDialog() {
         });
         row(tr("UI scale"), tr("The size of text, buttons and panels. 100% follows the display scale set in Windows."), [&] {
             if (ImGui::BeginCombo("##uiscale", (std::to_string(d.uiPercent) + "%").c_str())) {
-                for (int p : {75, 90, 100, 110, 125, 150, 175, 200})
+                for (int p : {75, 90, 100, 110, 125, 150})
                     if (ImGui::Selectable((std::to_string(p) + "%").c_str(), d.uiPercent == p)) d.uiPercent = p;
                 ImGui::EndCombo();
             }
@@ -246,6 +248,7 @@ void Editor::settingsDialog() {
         });
         row(tr("Default timeline FPS"), tr("The timeline frames per second to use for new projects."), [&] { sliderInt("##fps", &d.defaultFps, 1, 120, "%d"); });
         row(tr("Auto Key on by default"), tr("Whether Auto Key is on when a project is created or opened. Off by default; you can still switch it on or off any time from the timeline."), [&] { check("##autokeydef", d.autoKeyDefault); });
+        row(tr("Tool panel size"), tr("The size of the tool panels at the bottom of the viewport (Pose, Rotate, Local...): 1 small, 2 medium, 3 large. 2 is the default."), [&] { sliderInt("##toolpanelsize", &d.toolPanelSize, 1, 3, "%d"); });
         row(tr("Panel opacity"), tr("How opaque the floating toolbar at the bottom of the viewport is, in percent."), [&] { sliderInt("##panelop", &d.panelOpacity, 20, 100, "%d%%"); });
         row(tr("Mesh dots"), tr("The colour of a mesh's dots in the viewport."), [&] { ImGui::ColorEdit4("##meshdot", &d.meshDot.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf); });
         row(tr("Mesh vertices"), tr("The colour of the selected vertices while editing a mesh."), [&] { ImGui::ColorEdit4("##meshvtx", &d.meshVertex.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf); });
@@ -320,7 +323,7 @@ void Editor::settingsDialog() {
         bgA = d.bgA; bgB = d.bgB;
         showAxes = d.axes; showRulers = d.rulers; showImageNames = d.imageNames;
         selectBones = d.selBones; selectImages = d.selImages; selectOthers = d.selOthers;
-        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; ghostAtKeys = d.ghostAtKeys; ghostSides = d.ghostSides; ghostBefore = d.ghostBefore; ghostAfter = d.ghostAfter; panelOpacity = d.panelOpacity; autoKeyDefault = d.autoKeyDefault; watchLayered = d.watchLayered; showStartHints = d.startHints; Document::newKeyCurve = (CurveType)d.newKeyCurve; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
+        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; ghostAtKeys = d.ghostAtKeys; ghostSides = d.ghostSides; ghostBefore = d.ghostBefore; ghostAfter = d.ghostAfter; panelOpacity = d.panelOpacity; toolPanelSize = d.toolPanelSize; autoKeyDefault = d.autoKeyDefault; watchLayered = d.watchLayered; showStartHints = d.startHints; Document::newKeyCurve = (CurveType)d.newKeyCurve; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
         if (themeChanged) {
             gLightUi = d.light;
             applyUiTheme(uiScale, gLightUi);

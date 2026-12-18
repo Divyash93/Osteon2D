@@ -156,6 +156,7 @@ void Editor::referencesWindow() {
 void Editor::layersWindow() {
     ImGui::SetNextWindowSize(ImVec2(420 * uiScale, 360 * uiScale), ImGuiCond_FirstUseEver);
     minPanelSize(uiScale);
+    placeOpenedWindow("Animation Layers", ImVec2(350 * uiScale, 260 * uiScale));
     if (!ImGui::Begin(trWindow("Animation Layers"), &showAnimLayers, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     Animation* an = doc.currentAnimation();
     ImGui::TextWrapped("%s", tr("Other animations played under the one you edit (Animate mode): the bones you key follow your animation, the rest follow the layers. Example: walk as a layer, wave on top."));
@@ -167,14 +168,14 @@ void Editor::layersWindow() {
         ImGui::PushID(i);
         changed |= ImGui::Checkbox("##on", &l.on);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(140 * uiScale);
+        ImGui::SetNextItemWidth(110 * uiScale);
         if (ImGui::BeginCombo("##anim", l.animation.c_str())) {
             for (auto& a : doc.data.animations)
                 if (&a != an && ImGui::Selectable(a.name.c_str(), a.name == l.animation)) { l.animation = a.name; changed = true; }
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(90 * uiScale);
+        ImGui::SetNextItemWidth(70 * uiScale);
         changed |= ImGui::SliderFloat("##alpha", &l.alpha, 0, 1, "%.2f");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How much of the layer shows"));
         ImGui::SameLine();
@@ -200,11 +201,13 @@ void Editor::layersWindow() {
     }
     ImGui::EndDisabled();
     ImGui::Separator();
+    ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", tr("Bake: a new animation with what you see, keyed every frame and then simplified."));
+    ImGui::PopTextWrapPos();
     if (!bakeName[0] && an) snprintf(bakeName, sizeof bakeName, "%s baked", an->name.c_str());
-    ImGui::SetNextItemWidth(200 * uiScale);
+    ImGui::SetNextItemWidth(150 * uiScale);
     ImGui::InputText("##bakename", bakeName, sizeof bakeName);
-    ImGui::SameLine();
+    sameLineIfFits(ImGui::CalcTextSize(tr("Bake to New Animation")).x + 2 * ImGui::GetStyle().FramePadding.x);
     bool anyOn = false;
     for (auto& l : layers) anyOn |= l.on && doc.data.findAnimation(l.animation) >= 0;
     ImGui::BeginDisabled(!an || !anyOn || !bakeName[0]);
@@ -258,7 +261,9 @@ void Editor::audioPopup() {
     Animation* an = doc.currentAnimation();
     if (!an) { ImGui::CloseCurrentPopup(); return; }
     ImGui::TextUnformatted(tr("Audio track"));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 300 * uiScale);
     ImGui::TextDisabled("%s", tr("Plays with this animation and shows as a waveform behind the keys, for lip sync and timing to music."));
+    ImGui::PopTextWrapPos();
     Document::AudioTrack* t = doc.audioTrack();
     if (!t) {
         if (ImGui::Button(tr("Choose Audio File..."))) { ImGui::CloseCurrentPopup(); chooseAudioTrack(); }

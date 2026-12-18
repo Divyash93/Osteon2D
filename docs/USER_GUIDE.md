@@ -30,7 +30,7 @@ This guide takes you from a picture to an animated character playing in your gam
 | **Preview** (Alt+R) | Plays any animation, or two mixed together, without touching your keys. |
 | **Problems** (Alt+B) | Anything in the project that would break an export or look wrong in a game. |
 
-All panels dock: drag a panel's title onto another to move it. **Window > Layouts** saves and restores arrangements; **Window > Reset Layout** brings back the default. The top right switches between **Setup** and **Animate** mode (Ctrl+Tab).
+All panels dock: drag a panel's title onto another to move it. Right-click a panel's dark header (or click the small triangle at its left) for **Close tab**, **Close other tabs** and **Hide tab bar**; a hidden bar comes back with a click on the small triangle in the panel's corner, or all at once with **Window > Show Hidden Tab Bars**. **Window > Layouts** saves and restores arrangements; **Window > Reset Layout** brings back the default. The top right switches between **Setup** and **Animate** mode (Ctrl+Tab).
 
 ## 3. Bring in your art
 
@@ -112,7 +112,7 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 
 1. Press **Ctrl+Tab** for **Animate** mode.
 2. Click **+ New animation** in the dopesheet (or in the Animations panel) and name it, for example `walk`.
-3. Turn on **Auto Key**: every change you make is keyed at the current frame. Without it, press **K** (key edited) or **L** (key active) after a change.
+3. Turn on **Auto Key** (the red dot beside the play buttons): every change you make is keyed at the current frame. Without it, press **K** (key edited) or **L** (key active) after a change.
 4. Move the playhead by clicking the dopesheet ruler, or with **R** / **F** (next / previous frame, Shift for 10), **W** / **S** (next / previous key) and **Q** / **E** (first / last key).
 5. Press **D** to play and **A** to play backward. **[** and **]** set the loop start and end at the playhead.
 6. In the dopesheet: drag keys to move them, box-select and drag the edges to scale a group, and right-click for **Copy**, **Paste at current frame**, **Delete** and easing (**Linear**, **Stepped**, **Ease In**, **Ease Out**, **Ease In-Out**).
@@ -181,7 +181,7 @@ A **hitbox** deals damage and a **hurtbox** takes it. Both are bounding boxes wi
 ## 9. Save and stay safe
 
 - **Ctrl+S** saves an `.ost` project, **Ctrl+Shift+S** saves a copy under a new name.
-- **UI scale** (Settings > User interface) makes text, buttons and panels smaller or larger, from 75% to 200%.
+- **UI scale** (Settings > User interface) makes text, buttons and panels smaller or larger, from 75% to 150%. **Tool panel size**, on the same page, sets only the tool panels at the bottom of the viewport: 1 small, 2 medium (the default), 3 large.
 - **Auto-save** writes a recovery copy every 30 seconds while there are unsaved changes (Settings > Files). If Osteon closes unexpectedly, it offers that copy the next time it starts, and writes a crash report you can attach to a bug report.
 - **File > Project History...** lists the copies kept by each save. **Restore this version** opens one as unsaved changes; your file only changes when you save.
 - Every edit can be undone: Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y to redo.
@@ -234,7 +234,7 @@ Download the runtime for your engine from the same [Releases page](https://githu
 
 | Engine | File | Install |
 |---|---|---|
-| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.4.0` |
+| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0` |
 | **Godot** 4.3+ | `Osteon2D-Godot-<version>.zip` | Unzip into your project, so you have `res://addons/osteon2d/` |
 | **Web** (WebGL, PixiJS 8, Phaser 3) | `Osteon2D-Web-<version>.zip` | Copy the `.js` files into your site; open `player.html` to try it |
 | **C / C++** (SDL 3, raylib, any engine) | `Osteon2D-C-<version>.zip` | Add `osteon.h` (and `osteon_sdl.h` or `osteon_raylib.h`) to your project |
@@ -256,4 +256,3 @@ Copy the exported `.json`, `.atlas` and `.png` files into your game, then follow
 ## 13. Getting help
 
 - Bugs and ideas: [GitHub Issues](https://github.com/Divyash93/Osteon2D/issues). Please attach the crash report if Osteon closed unexpectedly.
-- What is finished, what is checked and what is missing: [PROGRESS.md](https://github.com/Divyash93/Osteon2D/blob/main/PROGRESS.md).

@@ -24,6 +24,7 @@ std::vector<int> animationsToChange(const Document& doc) {
 void Editor::rootMotionWindow() {
     ImGui::SetNextWindowSize(ImVec2(400 * uiScale, 0), ImGuiCond_FirstUseEver);
     minPanelSize(uiScale);
+    placeOpenedWindow("Root Motion", ImVec2(350 * uiScale, 300 * uiScale));
     if (!ImGui::Begin(trWindow("Root Motion"), &showRootMotion, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX()); // every text below wraps too
     ImGui::TextDisabled("%s", tr("For games: a walk or run that moves forward can play in place, and the game moves the character by the same amount."));

@@ -2167,18 +2167,26 @@ void Editor::startHints() {
 void Editor::viewportToolbar() { viewportToolbarImpl(); }
 
 void Editor::viewportToolbarImpl() {
-    const float u = uiScale;
+    const float full = uiScale;
+    const float shrink = toolPanelSize <= 1 ? 0.74f : toolPanelSize == 2 ? 0.86f : 1.0f; // Settings > User interface > Tool panel size
+    const float u = full * shrink;
     if (ImGui::GetTime() < weightsNoticeUntil) { // the Weights view is in the way of Edit Mesh
         const char* msg = "Leave the Weights view to edit the mesh: click Apply in Weights, or double-click empty space";
         ImVec2 ts = ImGui::CalcTextSize(msg);
-        ImVec2 a(vpOrigin.x + (vpSize.x - ts.x) / 2 - 14 * u, vpOrigin.y + 44 * u), b(a.x + ts.x + 28 * u, a.y + ts.y + 16 * u);
+        ImVec2 a(vpOrigin.x + (vpSize.x - ts.x) / 2 - 14 * full, vpOrigin.y + 44 * full), b(a.x + ts.x + 28 * full, a.y + ts.y + 16 * full);
         ImDrawList* fg = ImGui::GetForegroundDrawList();
-        fg->AddRectFilled(a, b, IM_COL32(40, 34, 20, 235), 6 * u);
-        fg->AddRect(a, b, IM_COL32(230, 170, 60, 255), 6 * u, 0, 1.2f);
-        fg->AddText(ImVec2(a.x + 14 * u, a.y + 8 * u), IM_COL32(255, 225, 150, 255), msg);
+        fg->AddRectFilled(a, b, IM_COL32(40, 34, 20, 235), 6 * full);
+        fg->AddRect(a, b, IM_COL32(230, 170, 60, 255), 6 * full, 0, 1.2f);
+        fg->AddText(ImVec2(a.x + 14 * full, a.y + 8 * full), IM_COL32(255, 225, 150, 255), msg);
     }
     ImGuiStyle& st = ImGui::GetStyle();
-    const float rowH = 24 * u;
+    auto scaled = [&](const ImVec2& v) { return ImVec2(std::round(v.x * shrink), std::round(v.y * shrink)); };
+    ImGui::PushFont(nullptr, st.FontSizeBase * shrink);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, scaled(st.ItemSpacing));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, scaled(st.ItemInnerSpacing));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled(st.WindowPadding));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, scaled(st.FramePadding));
+    const float rowH = std::round(24 * u);
     // Four separate panels (tools, transform fields, axes, visibility), each its own window. Locked they stay put; unlocked,
     // drag the background of any of them anywhere over the viewport (they snap to its edges). Right-click the lock to reset.
     const float fw = 62 * u, tw = 100 * u, labelW = 52 * u, cellW = 24 * u;
@@ -2186,6 +2194,14 @@ void Editor::viewportToolbarImpl() {
     const float panelH = 4 * rowH + 3 * st.ItemSpacing.y + 2 * st.WindowPadding.y;
     const float panelW[4] = {92 * u + panelPadX, tw + 4 * u + fw * 2 + st.ItemSpacing.x + 4 * u + 20 * u + panelPadX, 82 * u + panelPadX, labelW + 3 * (2 * u + cellW) + 2 * u + 46 * u + panelPadX}; // 46: the Boxes toggle
     const float gap = 8 * u;
+    static float lastPanelH = 0, lastPanelW[4] = {};
+    if (tbCustom && lastPanelH > 0 && lastPanelH != panelH) // another size: panels the user placed keep to the edge they were nearest
+        for (int i = 0; i < 4; i++) {
+            if (tbPos[i].y + lastPanelH / 2 > vpSize.y / 2) tbPos[i].y += lastPanelH - panelH;
+            if (tbPos[i].x + lastPanelW[i] / 2 > vpSize.x / 2) tbPos[i].x += lastPanelW[i] - panelW[i];
+        }
+    lastPanelH = panelH;
+    std::copy(panelW, panelW + 4, lastPanelW);
     if (resetToolbarPanels) { resetToolbarPanels = false; toolbarLocked = true; tbCustom = false; }
     static int dragPanel = -1;
     for (int i = 0; i < 4; i++) { // a position not set yet: the row along the bottom, as before
@@ -2200,7 +2216,7 @@ void Editor::viewportToolbarImpl() {
         tbPos[i].y = clampf(tbPos[i].y, 0, std::max(0.0f, vpSize.y - panelH));
     }
     // The panels never overlap each other or the zoom controls (bottom-left): a panel that would is pushed out to the nearest side.
-    const ImVec2 zoomSize(70 * u, std::min(vpSize.y, 240 * u));
+    const ImVec2 zoomSize(70 * full, std::min(vpSize.y, 240 * full));
     auto pushOut = [&](int i, const ImVec2& op, const ImVec2& os) {
         ImVec2& p = tbPos[i];
         float l = op.x - panelW[i], r = op.x + os.x, t = op.y - panelH, b = op.y + os.y; // the positions that just clear it
@@ -2217,7 +2233,7 @@ void Editor::viewportToolbarImpl() {
     };
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < 4; i++) if (i != dragPanel) clearOthers(i, false);
-    toolbarTop = std::max(vpOrigin.y + 40 * u, vpOrigin.y + tbPos[1].y);
+    toolbarTop = std::max(vpOrigin.y + 40 * full, vpOrigin.y + tbPos[1].y);
     ImDrawList* cdl = nullptr;
     bool panelDimmed = false; // unlocked: the buttons are off, so the whole panel is a handle to drag
     static ImVec2 dragRaw;
@@ -2461,9 +2477,12 @@ void Editor::viewportToolbarImpl() {
     cell("##os", selectOthers, "Select others"); cell("##ov", showOthers, "Show others"); cell("##on", showOtherNames, "Other names");
     ImGui::EndGroup();
     endPanel(3);
+    ImGui::PopStyleVar(4);
+    ImGui::PopFont();
 
     // Zoom controls, bottom-left, as in Spine: + / a zoom slider / - / 100% / fit, with the zoom readout.
     {
+        const float u = full;
         const float rw = showRulers ? 18 * u : 0;
         const float x0 = vpOrigin.x + rw + 8 * u, bottom = vpOrigin.y + vpSize.y - 8 * u;
         ImDrawList* zl = ImGui::GetWindowDrawList();
