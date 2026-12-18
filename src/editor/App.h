@@ -72,6 +72,10 @@ struct Editor {
     RefView& refView(const Document::ReferenceLayer& r);
     void referencesWindow();
     void drawReferences(bool front);
+    /** Draws the visible reference layers (behind or in front of the character) as they are `now` seconds into the animation. */
+    void drawReferencesAt(bool front, float now);
+    /** A reference layer's texture and world corners (as Gfx::drawImage takes them) at `now`; false when it has no picture there. */
+    bool referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11ShaderResourceView*& srv, float world[8]);
     void addReference(Document::ReferenceLayer::Kind kind);
     void layersWindow();
     char bakeName[64] = "";
@@ -397,6 +401,11 @@ struct Editor {
     float rigHeight = 400;
     Document::MirrorBonesOptions mirrorBonesOpt;
     void rigTemplateDialog();
+    // File > Share Link
+    bool showShareLink = false;
+    ShareLinkOptions shareOpt;
+    std::string shareLink, shareNote;
+    void shareLinkDialog();
     void mirrorBonesDialog();
     void motionLibraryDialog();
     void drawAutoRigPreview(ImDrawList* dl); // the planned bones, while the Auto Rig dialog is open
@@ -431,6 +440,11 @@ struct Editor {
         bool drawImages = true;
         bool tightCrop = true;
         int fitW = 0, fitH = 0;      // both > 0: scale so the image fits inside this box (overrides sizeMode)
+        int bgSource = 0;            // 0 none (transparent or bg), 1 the picture bgImage, 2 the reference layers (both over bg)
+        std::string bgImage;
+        int bgFit = 0;               // BackgroundFit: 0 fit, 1 fill, 2 stretch, 3 centre
+        bool fitToReferences = false; // bgSource 2: widen the area to hold the reference layers too
+        bool evenSize = false;       // round the size up to even numbers (H.264)
     };
     void renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t>>& frames, int& w, int& h);
     std::vector<int> visibleTimelines();

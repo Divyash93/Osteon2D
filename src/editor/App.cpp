@@ -684,6 +684,7 @@ void Editor::frame(float dt) {
     if (showReferences) referencesWindow();
     if (showRigTemplate) rigTemplateDialog();
     if (showMirrorBones) mirrorBonesDialog();
+    if (showShareLink) shareLinkDialog();
     if (showAnimLayers) layersWindow();
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
@@ -794,6 +795,7 @@ void Editor::menuBar() {
         }
         ImGui::Separator();
         if (iconMenuItem(Icon::Export, tr("Export..."), "Ctrl+E")) showExport = true;
+        if (iconMenuItem(Icon::Globe, tr("Share Link..."))) { showShareLink = true; shareLink.clear(); }
         if (iconMenuItem(Icon::Atlas, tr("Texture Packer..."), "Ctrl+P")) showPacker = true;
         if (iconMenuItem(Icon::Atlas, tr("Texture Unpacker..."))) showUnpacker = true;
         ImGui::Separator();

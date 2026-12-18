@@ -154,13 +154,24 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 | **Binary** | A compact `.skel` file (**experimental**; the Osteon runtimes do not read it yet) | Tools that need `.skel` |
 | **HTML** | One web page with the player, the skeleton and the images inside, with optional controls | Sharing with anyone who has a browser |
 | **GIF**, **PNG**, **APNG**, **WEBP**, **AWEBP**, **JPEG** | Images or animated images of the animation | Social media, portfolios, stores |
-| **Sprite sheet** | All frames on one image | Engines without skeletal animation |
-| **AVI**, **MOV** | Video | Editing and trailers |
+| **Sprite sheet** | All frames on one image, or several pages, with a PixiJS / Phaser JSON | Engines without skeletal animation |
+| **MP4** | H.264 video with the animation's sound track | Social media, stores, trailers |
+| **AVI**, **MOV** | Video | Editing |
 | **Lottie** | A Lottie JSON animation | Apps and websites that use Lottie |
 
-The image and video types export the **Current pose**, the **Animation**, or **All animations**, with size, frame range, background (or **Transparent**), smoothing and anti-aliasing. **Defaults** restores the settings.
+The image and video types export the **Current pose**, the **Animation**, or **All animations**, with size, frame range, smoothing and anti-aliasing. **Defaults** restores the settings.
+
+**Background** can be **Transparent** (where the format keeps it), a **Colour**, an **Image** you pick (**Fit**, **Fill**, **Stretch** or **Centre** in the frame), or your **Reference layers**, drawn exactly as in the viewport and in time with each frame. Tick **Fit the frame to the background** to make the export area cover the reference layers too.
+
+**Sprite sheet** options: **Pack** in a **Grid** or **Tight** (frames of different sizes fitted together), **Trim** empty space around each frame, **Remove duplicates**, **Extrude** edge pixels (stops thin lines at frame edges in games), a **Max size** with extra pages when frames do not fit, **Power of two** sizes, **JSON Hash** or **JSON Array** format, and **All in one sheet** for every animation together.
 
 Then pack the images: **File > Texture Packer...** (Ctrl+P) writes `name.atlas` plus its PNG pages from your images folder. Give the atlas the same name as the skeleton (`hero.json` and `hero.atlas`). **Texture Unpacker...** turns an atlas back into single images.
+
+### Share as a link
+
+**File > Share Link...** makes a link that plays the animation in any browser, with the animation and skin pickers if you want them. Choose the animation that plays first, then **Make Link** and **Copy Link** (or **Open in Browser** to check it).
+
+Everything is packed into the link itself, after the `#`: nothing is uploaded and browsers never send that part to a server. Anyone who has the link can watch the animation. Images make links long: lower **Image size** for a shorter link (50% is usually a quarter of the length). Browsers and email take long links; some chat apps cut them, so for those send an **HTML** export instead.
 
 ## 11. Play it in your game
 

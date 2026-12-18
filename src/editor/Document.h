@@ -8,6 +8,7 @@
 #include "SkeletonJson.h"
 #include "LottieExport.h"
 #include "WebExport.h"
+#include "ShareLink.h"
 #include <deque>
 #include <map>
 #include <optional>
@@ -280,6 +281,8 @@ struct Document {
     bool exportLottie(const std::string& path, const LottieOptions& options, std::string& error, std::vector<std::string>* warnings = nullptr) const;
     bool exportWebPage(const std::string& path, const WebPageOptions& options, const std::vector<std::string>& runtimeModules,
                        std::string& error, std::vector<std::string>* warnings = nullptr) const;
+    /** File > Share Link: the player address with the skeleton, atlas and images packed in after the '#'. */
+    bool buildShareLink(const ShareLinkOptions& options, std::string& link, std::string& error, std::vector<std::string>* warnings = nullptr) const;
     bool exportBinary(const std::string& path, bool nonessential, std::string& error, float scale = 1, bool cleanUp = false,
                       std::vector<std::string>* warnings = nullptr);
     /** Creates one slot + region attachment per image in imagesDir that has no slot yet. */

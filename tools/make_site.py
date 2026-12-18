@@ -1,6 +1,7 @@
 """Builds the GitHub Pages guides from Markdown, and makes sure every page's navigation links to them:
 docs/user-guide.html (how to use the editor) from docs/USER_GUIDE.md, and
-docs/runtime-guide.html (the runtime user guide) from docs/runtimes/USER_GUIDE.md.
+docs/runtime-guide.html (the runtime user guide) from docs/runtimes/USER_GUIDE.md,
+and docs/play.html, the player that opens File > Share Link addresses (web runtime inlined from runtimes/web).
 
 Run after editing a guide:  python tools/make_site.py
 The page shell (head, nav, footer) is taken from docs/runtimes.html, so the guide matches the rest of the site.
@@ -178,9 +179,144 @@ def fix_nav():
         open(p, "w", encoding="utf-8").write(s)
 
 
+PLAYER_STYLE = """
+html, body { margin: 0; height: 100%; overflow: hidden; font: 13px system-ui, "Segoe UI", sans-serif; color: #e6e6e6; background: #1c1d21; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+body.controls canvas { bottom: 64px; height: auto; }
+#bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center;
+       padding: 8px 10px; background: rgba(28, 29, 33, .85); border: 1px solid #34363d; border-radius: 10px; }
+#bar[hidden], #bar [hidden] { display: none; }
+#bar select, #bar button { background: #1f2025; color: #e6e6e6; border: 1px solid #34363d; border-radius: 6px; padding: 5px 8px; font: inherit; }
+#bar select:hover { border-color: #2f81f7; }
+#bar button { background: #2f81f7; border-color: #2f81f7; color: #fff; font-weight: 600; min-width: 64px; cursor: pointer; }
+#bar a { color: #8b949e; font-size: 11px; text-decoration: none; margin-left: 4px; }
+#bar a:hover { color: #2f81f7; }
+#msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; line-height: 1.6; }
+#msg a { color: #2f81f7; }
+"""
+
+PLAYER_BODY = """<canvas id="osteon"></canvas>
+<div id="bar" hidden>
+  <select id="anim" title="Animation"></select>
+  <select id="skin" title="Skin"></select>
+  <button id="play">Pause</button>
+  <a href="./" target="_blank" rel="noopener">Made with Osteon2D</a>
+</div>
+<div id="msg"></div>
+"""
+
+# The data after "#o1." is base64url of raw DEFLATE: "OSL1", the manifest length (uint32 LE), the manifest JSON, then
+# per page a JPEG (colour) and an alpha mask (w*h bytes, none when opaque). See src/editor/ShareLink.h.
+PLAYER_BOOT = """
+function show(text, isError) {
+  var d = document.getElementById("msg");
+  d.innerHTML = text;
+  d.style.color = isError ? "#ff6b6b" : "#c9d1d9";
+  d.style.display = "flex";
+}
+function fromBase64Url(s) {
+  s = s.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  var bin = atob(s), out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+async function inflate(bytes) {
+  var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function pageImage(p, jpeg, alpha) {
+  var bmp = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
+  var c = document.createElement("canvas");
+  c.width = p.w; c.height = p.h;
+  var g = c.getContext("2d");
+  g.drawImage(bmp, 0, 0);
+  if (alpha.length) {
+    var img = g.getImageData(0, 0, p.w, p.h), d = img.data;
+    for (var i = 0; i < alpha.length; i++) d[i * 4 + 3] = alpha[i];
+    g.putImageData(img, 0, 0);
+  }
+  return c;
+}
+async function start() {
+  var hash = location.hash;
+  if (hash.indexOf("#o1.") !== 0) {
+    show('This page plays animations shared from <a href="./">Osteon2D</a> with File &gt; Share Link.<br>Open the whole link you were sent.', false);
+    return;
+  }
+  if (typeof DecompressionStream === "undefined") throw new Error("this browser is too old; try a current Chrome, Edge, Firefox or Safari");
+  var data;
+  try { data = await inflate(fromBase64Url(hash.slice(4))); }
+  catch (e) { throw new Error("the link is incomplete or damaged; copy the whole link again"); }
+  if (data.length < 8 || String.fromCharCode(data[0], data[1], data[2], data[3]) !== "OSL1") throw new Error("this is not an Osteon2D share link");
+  var n = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(4, true);
+  var m = JSON.parse(new TextDecoder().decode(data.subarray(8, 8 + n)));
+  var pos = 8 + n, images = {};
+  for (var i = 0; i < m.pages.length; i++) {
+    var p = m.pages[i];
+    var jpeg = data.subarray(pos, pos + p.jpeg); pos += p.jpeg;
+    var alpha = data.subarray(pos, pos + p.alpha); pos += p.alpha;
+    images[p.file] = await pageImage(p, jpeg, alpha);
+  }
+  var o = m.options || {};
+  document.title = o.title || "Osteon2D animation";
+  document.body.style.background = o.background || "#1c1d21";
+  if (o.controls) document.body.classList.add("controls");
+  var p = await Player.fromData(document.getElementById("osteon"), m.skeleton, m.atlas, images,
+      { animation: o.animation || undefined, skin: o.skin || undefined, loop: o.loop !== false, background: "transparent" });
+  window.osteonPlayer = p;
+  if (!o.controls) return;
+  var anim = document.getElementById("anim"), skin = document.getElementById("skin"), play = document.getElementById("play");
+  function fill(sel, names, current) {
+    names.forEach(function (n) { var e = document.createElement("option"); e.textContent = n; e.selected = n === current; sel.appendChild(e); });
+    sel.hidden = names.length < 2;
+  }
+  fill(anim, p.animations, p.animation);
+  fill(skin, p.skins, p.skins[p.skeleton.skin]);
+  anim.onchange = function () { p.setAnimation(anim.value, o.loop !== false); };
+  skin.onchange = function () { p.setSkin(skin.value); };
+  function toggle() { p.paused = !p.paused; play.textContent = p.paused ? "Play" : "Pause"; }
+  play.onclick = toggle;
+  window.addEventListener("keydown", function (e) { if (e.code === "Space") { e.preventDefault(); toggle(); } });
+  setInterval(function () { if (p.animation && anim.value !== p.animation) anim.value = p.animation; }, 250);
+  document.getElementById("bar").hidden = false;
+}
+start().catch(function (e) { show(html("This animation cannot be shown: " + (e && e.message || e)), true); });
+window.addEventListener("hashchange", function () { location.reload(); });
+function html(t) { var d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
+"""
+
+
+def modules_to_script(paths):
+    # The same joining as modulesToScript in src/editor/WebExport.cpp: imports dropped, "export " removed.
+    out = []
+    for path in paths:
+        for line in open(os.path.join(ROOT, path), encoding="utf-8").read().splitlines():
+            if line.startswith("import "):
+                continue
+            if line.startswith("export "):
+                line = line[7:]
+            out.append(line)
+    return re.sub(r"</(script)", r"<\\/\1", "\n".join(out) + "\n", flags=re.I)
+
+
+def build_player():
+    runtime = modules_to_script(["runtimes/web/osteon.js", "runtimes/web/osteon-webgl.js"])
+    page = ('<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            '<meta name="robots" content="noindex">\n<title>Osteon2D animation</title>\n'
+            f"<style>{PLAYER_STYLE}</style>\n</head>\n<body>\n{PLAYER_BODY}"
+            '<script>\n// Osteon2D web runtime (Osteon 2D Community License 1.0)\n(function () {\n"use strict";\n'
+            f"{runtime}{PLAYER_BOOT}}})();\n</script>\n</body>\n</html>\n")
+    out = os.path.join(DOCS, "play.html")
+    open(out, "w", encoding="utf-8", newline="\n").write(page)
+    print("wrote", out, len(page), "bytes")
+
+
 def main():
     for src, page, title, desc, _, _ in GUIDES:
         build(src, page, title, desc)
+    build_player()
     fix_nav()
 
 

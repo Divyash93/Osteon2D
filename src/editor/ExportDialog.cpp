@@ -1,9 +1,12 @@
-// The Export dialog: data (JSON, web page), image (GIF, PNG, APNG, WEBP, JPEG, sprite sheet) and video (AVI, MOV) exports.
+// The Export dialog: data (JSON, web page), image (GIF, PNG, APNG, WEBP, JPEG, sprite sheet) and video (AVI, MOV, MP4) exports.
 #include "AnimExport.h"
 #include "App.h"
+#include "ExportBackground.h"
 #include "Icons.h"
+#include "Mp4Writer.h"
 #include "Util.h"
 #include "VideoWriter.h"
+#include <iomanip>
 #include <sstream>
 #include <windows.h>
 
@@ -40,6 +43,13 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
         x0 = std::min(x0, doc.data.x); y0 = std::min(y0, doc.data.y);
         x1 = std::max(x1, doc.data.x + doc.data.width); y1 = std::max(y1, doc.data.y + doc.data.height);
     }
+    if (r.bgSource == 2 && r.fitToReferences) // the area holds the reference layers too
+        for (const Document::ReferenceLayer& ref : doc.references) {
+            ID3D11ShaderResourceView* srv = nullptr;
+            float q[8];
+            if (!ref.visible || ref.opacity <= 0 || !referenceQuad(ref, timeOf(from), srv, q)) continue;
+            for (int c = 0; c < 4; c++) { x0 = std::min(x0, q[c * 2]); y0 = std::min(y0, q[c * 2 + 1]); x1 = std::max(x1, q[c * 2]); y1 = std::max(y1, q[c * 2 + 1]); }
+        }
     float scale = r.scale;
     const float bw = std::max(1e-3f, x1 - x0), bh = std::max(1e-3f, y1 - y0);
     if (r.sizeMode == 1) scale = std::max(1, r.sizePx - r.pad * 2) / bw;        // fit a pixel width
@@ -47,12 +57,24 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
     if (r.fitW > 0 && r.fitH > 0) scale = std::min(std::max(1, r.fitW - r.pad * 2) / bw, std::max(1, r.fitH - r.pad * 2) / bh); // fit a box
     w = std::max(1, (int)std::ceil(bw * scale) + r.pad * 2);
     h = std::max(1, (int)std::ceil(bh * scale) + r.pad * 2);
+    if (r.evenSize) { w += w & 1; h += h & 1; }
     const int k = std::max(1, std::min(4, r.supersample));
     frames.clear();
     if (!gfx.ensureTarget(exportRT, w * k, h * k)) { w = h = 0; return; } // too big for the graphics card: no frames
     RenderOptions opt;
     opt.background = false;
     opt.smoothing = r.smoothing;
+    // A background picture: placed in the output frame (Fit / Fill / Stretch / Centre), drawn in world units.
+    Image* bgPic = r.bgSource == 1 && !r.bgImage.empty() ? gfx.image(r.bgImage) : nullptr;
+    float bgQuad[8] = {};
+    if (bgPic) {
+        const PixelRect p = placeBackground(bgPic->w, bgPic->h, w, h, (BackgroundFit)std::clamp(r.bgFit, 0, 3));
+        const float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        auto wx = [&](float px) { return cx + (px - w * 0.5f) / scale; };
+        auto wy = [&](float py) { return cy + (h * 0.5f - py) / scale; };
+        const float q[8] = {wx(p.x), wy(p.y + p.h), wx(p.x), wy(p.y), wx(p.x + p.w), wy(p.y), wx(p.x + p.w), wy(p.y + p.h)}; // BL, TL, TR, BR
+        std::copy(q, q + 8, bgQuad);
+    }
     s.physics.assign(s.physics.size(), PhysicsConstraint());
     // Warm up: run the physics for a few steps before the first frame so it does not start from rest.
     for (int i = r.warmup; i >= 1; i--) pose(from, timeOf(from) - i / fps);
@@ -60,7 +82,10 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
     for (int i = from; i <= to; i++) {
         pose(i, timeOf(i));
         gfx.begin(exportRT, (x0 + x1) / 2, (y0 + y1) / 2, scale * k, opt);
+        if (bgPic) gfx.drawImage(bgPic->srv, bgQuad, 1);
+        if (r.bgSource == 2) drawReferencesAt(false, timeOf(i)); // as in the viewport, frame by frame
         if (r.drawImages) gfx.drawSkeleton(s, [this](const Attachment& at, int seq) { return doc.imagePathFor(at, seq); }, opt);
+        if (r.bgSource == 2) drawReferencesAt(true, timeOf(i));
         gfx.end();
         std::vector<uint8_t> big = gfx.readback(exportRT), px;
         if (k == 1) px = std::move(big);
@@ -96,7 +121,7 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
 
 namespace {
 
-enum ExportKind { kJson, kBinary, kHtml, kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kAvi, kMov, kWebm, kSheet, kLottie, kKindCount }; // new kinds go at the end: saved settings store the number
+enum ExportKind { kJson, kBinary, kHtml, kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kAvi, kMov, kWebm, kSheet, kLottie, kMp4, kKindCount }; // new kinds go at the end: saved settings store the number
 
 struct Settings {
     int kind = kJson;
@@ -125,19 +150,27 @@ struct Settings {
     bool webControls = true, webLoop = true, webTransparent = false;
     // Sprite sheet
     int sheetColumns = 0, sheetPadding = 2; // 0 columns = as square as possible
+    bool sheetTrim = false, sheetDedupe = false, sheetPot = false, sheetCombine = false; // combine: all animations in one sheet
+    int sheetPack = 0, sheetMaxSize = 0, sheetExtrude = 0, sheetFormat = 0;              // pack 0 grid 1 tight; max size 0 = no limit; format 0 JSON Hash 1 JSON Array
+    // Background and MP4 sound
+    int bgSource = 0;             // 0 transparent or colour (as `transparent` says), 1 a picture, 2 the reference layers
+    std::string bgImage;
+    int bgFit = 0;                // BackgroundFit
+    bool fitToReferences = false;
+    bool mp4Audio = true;
 };
 
 const char* kindName(int k) {
-    static const char* n[] = {"JSON", "Binary", "HTML", "GIF", "PNG", "APNG", "WEBP", "AWEBP", "JPEG", "AVI", "MOV", "WEBM", "Sprite sheet", "Lottie"};
+    static const char* n[] = {"JSON", "Binary", "HTML", "GIF", "PNG", "APNG", "WEBP", "AWEBP", "JPEG", "AVI", "MOV", "WEBM", "Sprite sheet", "Lottie", "MP4"};
     return n[k];
 }
 
 const char* kindExt(int k) {
-    static const char* e[] = {".json", ".skel", ".html", ".gif", ".png", ".png", ".webp", ".webp", ".jpg", ".avi", ".mov", ".webm", ".png", ".json"};
+    static const char* e[] = {".json", ".skel", ".html", ".gif", ".png", ".png", ".webp", ".webp", ".jpg", ".avi", ".mov", ".webm", ".png", ".json", ".mp4"};
     return e[k];
 }
 
-bool isVideo(int k) { return k == kAvi || k == kMov || k == kWebm; }
+bool isVideo(int k) { return k == kAvi || k == kMov || k == kWebm || k == kMp4; }
 bool isImage(int k) { return k == kGif || k == kPng || k == kApng || k == kWebp || k == kAwebp || k == kJpeg || k == kSheet; }
 // Animated images: one file per animation, like videos.
 bool isAnimFile(int k) { return k == kGif || k == kApng || k == kAwebp || k == kLottie; }
@@ -146,6 +179,7 @@ bool isAnimFile(int k) { return k == kGif || k == kApng || k == kAwebp || k == k
 std::string unavailable(int k) {
     switch (k) {
     case kWebm: return "WebM needs a VP8/VP9 encoder, which Osteon does not include.";
+    case kMp4: return mp4EncoderAvailable() ? std::string() : std::string(tr("MP4 needs the Windows H.264 encoder, which this computer does not have (on Windows N, install the Media Feature Pack)."));
     default: return {};
     }
 }
@@ -157,7 +191,9 @@ std::string serialize(const Settings& s) {
     o << s.kind << ' ' << s.exportType << ' ' << s.warmup << ' ' << s.renderImages << ' ' << s.smoothing << ' ' << s.msaa << ' ' << s.crop << ' '
       << s.sizeMode << ' ' << s.size << ' ' << s.range << ' ' << s.rangeFrom << ' ' << s.rangeTo << ' ' << s.encoding << ' ' << s.transparent << ' '
       << s.bg[0] << ' ' << s.bg[1] << ' ' << s.bg[2] << ' ' << s.compression << ' ' << s.openAfter << ' ' << s.pretty << ' ' << s.nonessential << ' '
-      << s.cleanUp << ' ' << s.jsonScale << ' ' << s.v43 << ' ' << s.webControls << ' ' << s.webLoop << ' ' << s.webTransparent << ' ' << s.sheetColumns << ' ' << s.sheetPadding;
+      << s.cleanUp << ' ' << s.jsonScale << ' ' << s.v43 << ' ' << s.webControls << ' ' << s.webLoop << ' ' << s.webTransparent << ' ' << s.sheetColumns << ' ' << s.sheetPadding
+      << ' ' << s.sheetTrim << ' ' << s.sheetPack << ' ' << s.sheetDedupe << ' ' << s.sheetPot << ' ' << s.sheetMaxSize << ' ' << s.sheetExtrude << ' ' << s.sheetFormat << ' ' << s.sheetCombine;
+    o << ' ' << s.bgSource << ' ' << s.bgFit << ' ' << s.fitToReferences << ' ' << s.mp4Audio << ' ' << std::quoted(s.bgImage);
     return o.str();
 }
 
@@ -173,6 +209,20 @@ bool deserialize(const std::string& text, Settings& s) {
     if (in >> webControls >> webLoop >> webTransparent) { t.webControls = webControls; t.webLoop = webLoop; t.webTransparent = webTransparent; }
     int sheetColumns, sheetPadding;
     if (in >> sheetColumns >> sheetPadding) { t.sheetColumns = std::max(0, std::min(64, sheetColumns)); t.sheetPadding = std::max(0, std::min(32, sheetPadding)); }
+    bool sheetTrim, sheetDedupe, sheetPot, sheetCombine; // sprite sheet packing options, added later
+    int sheetPack, sheetMaxSize, sheetExtrude, sheetFormat;
+    if (in >> sheetTrim >> sheetPack >> sheetDedupe >> sheetPot >> sheetMaxSize >> sheetExtrude >> sheetFormat >> sheetCombine) {
+        t.sheetTrim = sheetTrim; t.sheetDedupe = sheetDedupe; t.sheetPot = sheetPot; t.sheetCombine = sheetCombine;
+        t.sheetPack = std::max(0, std::min(1, sheetPack)); t.sheetMaxSize = std::max(0, std::min(8192, sheetMaxSize));
+        t.sheetExtrude = std::max(0, std::min(4, sheetExtrude)); t.sheetFormat = std::max(0, std::min(1, sheetFormat));
+    }
+    int bgSource, bgFit; // backgrounds and MP4 sound, added later
+    bool fitToReferences, mp4Audio;
+    std::string bgImage;
+    if (in >> bgSource >> bgFit >> fitToReferences >> mp4Audio >> std::quoted(bgImage)) {
+        t.bgSource = std::max(0, std::min(2, bgSource)); t.bgFit = std::max(0, std::min(3, bgFit));
+        t.fitToReferences = fitToReferences; t.mp4Audio = mp4Audio; t.bgImage = bgImage;
+    }
     if (kind < 0 || kind >= kKindCount || !unavailable(kind).empty()) kind = kJson;
     t.kind = kind;
     t.exportType = std::max(0, std::min(2, t.exportType));
@@ -240,6 +290,7 @@ void Editor::exportDialog() {
             if (k == kJpeg) st.transparent = false;
             if (k == kAvi) st.transparent = false;
             if (k == kMov) st.transparent = true;
+            if (k == kMp4) st.transparent = false;
         }
         ImGui::EndDisabled();
         if (!why.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why.c_str());
@@ -249,7 +300,7 @@ void Editor::exportDialog() {
     section(tr("Image"));
     for (int k : {kGif, kPng, kApng, kWebp, kAwebp, kJpeg, kSheet, kLottie}) choice(k);
     section(tr("Video"));
-    for (int k : {kAvi, kMov, kWebm}) choice(k);
+    for (int k : {kAvi, kMov, kMp4, kWebm}) choice(k);
     ImGui::EndChild();
     ImGui::SameLine();
 
@@ -269,7 +320,7 @@ void Editor::exportDialog() {
         ImGui::TextColored(theme::vec(theme::hex(theme::kTextSecondary)), "%s", text);
         ImGui::SameLine(contentX + labelW + 4 * u);
     };
-    const char* title = kind == kMov ? "Export QuickTime MOV" : kind == kAvi ? "Export AVI" : kind == kBinary ? "Export Binary (.skel)" : kind == kJson ? "Export JSON" : kind == kGif ? "Export GIF"
+    const char* title = kind == kMp4 ? "Export MP4 (H.264)" : kind == kMov ? "Export QuickTime MOV" : kind == kAvi ? "Export AVI" : kind == kBinary ? "Export Binary (.skel)" : kind == kJson ? "Export JSON" : kind == kGif ? "Export GIF"
                       : kind == kPng ? "Export PNG sequence" : kind == kJpeg ? "Export JPEG sequence" : kind == kWebp ? "Export WEBP sequence"
                       : kind == kAwebp ? "Export animated WEBP" : kind == kApng ? "Export APNG" : kind == kSheet ? "Export sprite sheet" : kind == kLottie ? "Export Lottie" : kind == kHtml ? "Export web page" : "Export";
     const float rowStart = ImGui::GetCursorPosX(), rowWidth = ImGui::GetContentRegionAvail().x;
@@ -277,7 +328,7 @@ void Editor::exportDialog() {
     ImGui::TextColored(kTeal, "%s", title);
     // Defaults / Preview sit at the right edge of the options area.
     ImGui::SameLine(rowStart + rowWidth - (86 + 80 + 8) * u);
-    if (iconButton("##expdef", Icon::Sync, tr("Defaults"), false, ImVec2(86 * u, 24 * u), "Reset these options")) { Settings keep = st; st = Settings(); st.kind = kind; st.folder = keep.folder; st.file.clear(); if (kind == kAvi || kind == kJpeg) st.transparent = false; }
+    if (iconButton("##expdef", Icon::Sync, tr("Defaults"), false, ImVec2(86 * u, 24 * u), "Reset these options")) { Settings keep = st; st = Settings(); st.kind = kind; st.folder = keep.folder; st.file.clear(); if (kind == kAvi || kind == kJpeg || kind == kMp4) st.transparent = false; }
     ImGui::SameLine();
     ImGui::BeginDisabled();
     iconButton("##exppreview", Icon::Play, tr("Preview"), false, ImVec2(80 * u, 24 * u), "Preview is not available");
@@ -430,8 +481,11 @@ void Editor::exportDialog() {
         }
         ImGui::Separator();
         // Encoding: video only.
-        const bool lossy = kind == kJpeg || (kind == kMov && st.encoding == 1) || (kind == kAvi && st.encoding == 1);
-        if (video) {
+        const bool lossy = kind == kJpeg || (kind == kMov && st.encoding == 1) || (kind == kAvi && st.encoding == 1) || kind == kMp4;
+        if (kind == kMp4) {
+            label(tr("Encoding:"));
+            ImGui::TextDisabled("H.264 / AAC");
+        } else if (video) {
             label(tr("Encoding:"));
             const char* enc[2] = {kind == kMov ? "PNG" : "Uncompressed", kind == kMov ? "JPEG" : "MJPEG"};
             ImGui::SetNextItemWidth(130 * u);
@@ -441,15 +495,54 @@ void Editor::exportDialog() {
             }
         }
         if (kind != kLottie) {
-        // Background: transparent where the format keeps alpha.
+        // Background: transparent where the format keeps alpha, a colour, a picture or the reference layers.
         const bool alphaOk = kind == kGif || kind == kPng || kind == kApng || kind == kWebp || kind == kAwebp || kind == kSheet || (kind == kMov && st.encoding == 0);
         label(tr("Background:"));
         if (!alphaOk) st.transparent = false;
-        ImGui::BeginDisabled(!alphaOk);
-        ImGui::Checkbox(tr("Transparent"), &st.transparent);
-        ImGui::EndDisabled();
-        if (!alphaOk && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("This encoding has no alpha channel: the background colour is used"));
-        if (!st.transparent) { ImGui::SameLine(); ImGui::ColorEdit3("##expbg", st.bg, ImGuiColorEditFlags_NoInputs); }
+        static const char* bgModes[] = {"Transparent", "Colour", "Image", "Reference layers"};
+        const int bgMode = st.bgSource == 1 ? 2 : st.bgSource == 2 ? 3 : st.transparent ? 0 : 1;
+        ImGui::SetNextItemWidth(150 * u);
+        if (ImGui::BeginCombo("##expbgmode", tr(bgModes[bgMode]))) {
+            for (int i = 0; i < 4; i++) {
+                ImGui::BeginDisabled(i == 0 && !alphaOk);
+                if (ImGui::Selectable(tr(bgModes[i]), bgMode == i)) { st.bgSource = i < 2 ? 0 : i - 1; st.transparent = i == 0; }
+                ImGui::EndDisabled();
+                if (i == 0 && !alphaOk && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("This encoding has no alpha channel: the background colour is used"));
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Behind the character: nothing, a colour, a picture, or the reference layers as placed in the viewport"));
+        if (bgMode != 0) {
+            ImGui::SameLine();
+            ImGui::ColorEdit3("##expbg", st.bg, ImGuiColorEditFlags_NoInputs);
+            if (bgMode >= 2 && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Fills what the picture or the layers do not cover"));
+        }
+        if (st.bgSource == 1) {
+            label(tr("Picture:"));
+            inputPath("##expbgimg", st.bgImage);
+            ImGui::SameLine();
+            if (ImGui::Button(tr("...##expbgimgf"))) {
+                std::string f = openFileDialog(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp\0All files\0*.*\0", L"Background Image");
+                if (!f.empty()) st.bgImage = f;
+            }
+            label(tr("Placement:"));
+            static const char* fits[] = {"Fit", "Fill", "Stretch", "Centre"};
+            static const char* fitTips[] = {"The whole picture, as large as fits", "Covers the whole frame; the overflow is cut off", "Exactly the frame, shape changed", "Actual size, centred"};
+            ImGui::SetNextItemWidth(110 * u);
+            if (ImGui::BeginCombo("##expbgfit", tr(fits[st.bgFit]))) {
+                for (int i = 0; i < 4; i++) {
+                    if (ImGui::Selectable(tr(fits[i]), st.bgFit == i)) st.bgFit = i;
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(fitTips[i]));
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(fitTips[st.bgFit]));
+        } else if (st.bgSource == 2) {
+            label("");
+            ImGui::Checkbox(tr("Fit the frame to the background"), &st.fitToReferences);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Widens the exported area to hold the reference layers too. Off: the area follows the character"));
+            if (doc.references.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr("No reference layers yet.")); }
+        }
         }
         if (kind == kLottie) {
             ImGui::PushTextWrapPos(0);
@@ -457,11 +550,57 @@ void Editor::exportDialog() {
             ImGui::PopTextWrapPos();
         }
         if (kind == kSheet) {
+            label(tr("Pack:"));
+            static const char* packs[] = {"Grid", "Tight"};
+            ImGui::SetNextItemWidth(100 * u);
+            if (ImGui::BeginCombo("##expsheetpack", tr(packs[st.sheetPack]))) {
+                for (int i = 0; i < 2; i++) if (ImGui::Selectable(tr(packs[i]), st.sheetPack == i)) st.sheetPack = i;
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Grid: every frame in a cell of the same size. Tight: frames of different sizes packed closely, best with Trim"));
+            ImGui::SameLine();
+            ImGui::Checkbox(tr("Trim"), &st.sheetTrim);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Crops each frame to its visible pixels; the JSON keeps the offset and the original size so engines place it correctly"));
+            ImGui::SameLine();
+            ImGui::Checkbox(tr("Remove duplicates"), &st.sheetDedupe);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Identical frames are stored once; every frame name still points to its picture"));
             label(tr("Columns:"));
+            ImGui::BeginDisabled(st.sheetPack == 1);
             sliderInt("##expsheetcols", &st.sheetColumns, 0, 64, st.sheetColumns == 0 ? tr("Auto") : "%d");
+            ImGui::EndDisabled();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Auto makes the sheet about as wide as it is tall"));
             label(tr("Padding:"));
             sliderInt("##expsheetpad", &st.sheetPadding, 0, 32, "%d px");
+            label(tr("Extrude:"));
+            sliderInt("##expsheetext", &st.sheetExtrude, 0, 4, "%d px");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Repeats each frame's edge pixels outward so texture filtering does not pick up the neighbouring frames"));
+            label(tr("Max size:"));
+            static const int maxSizes[] = {0, 1024, 2048, 4096, 8192};
+            int maxIndex = 0;
+            for (int i = 0; i < 5; i++) if (maxSizes[i] == st.sheetMaxSize) maxIndex = i;
+            ImGui::SetNextItemWidth(100 * u);
+            if (ImGui::BeginCombo("##expsheetmax", maxIndex == 0 ? tr("No limit") : std::to_string(maxSizes[maxIndex]).c_str())) {
+                for (int i = 0; i < 5; i++)
+                    if (ImGui::Selectable(i == 0 ? tr("No limit") : std::to_string(maxSizes[i]).c_str(), maxIndex == i)) st.sheetMaxSize = maxSizes[i];
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The largest sheet; frames that do not fit go on more sheets (name_2.png ...) and the first JSON lists the others"));
+            ImGui::SameLine();
+            ImGui::Checkbox(tr("Power of two"), &st.sheetPot);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Rounds each sheet's width and height up to a power of two (64, 128, 256 ...) for older GPUs and engines"));
+            label(tr("Format:"));
+            static const char* formats[] = {"JSON Hash", "JSON Array"};
+            ImGui::SetNextItemWidth(120 * u);
+            if (ImGui::BeginCombo("##expsheetfmt", tr(formats[st.sheetFormat]))) {
+                for (int i = 0; i < 2; i++) if (ImGui::Selectable(tr(formats[i]), st.sheetFormat == i)) st.sheetFormat = i;
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("JSON Hash: frames by name (PixiJS, Phaser 3). JSON Array: a list of frames, each with a filename field (Phaser 2, Cocos and others)"));
+            if (st.exportType == 2) {
+                label(tr("Animations:"));
+                ImGui::Checkbox(tr("All in one sheet"), &st.sheetCombine);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("One sheet for every animation: frames are named animation_0000 ... and the JSON has one entry per animation"));
+            }
             ImGui::PushTextWrapPos(0);
             ImGui::TextDisabled("%s", tr("One PNG and one JSON per animation. The JSON names every frame, its place on the sheet and its duration, in the format PixiJS, Phaser and most engines read."));
             ImGui::PopTextWrapPos();
@@ -474,7 +613,14 @@ void Editor::exportDialog() {
             ImGui::SameLine();
             ImGui::TextDisabled(!lossy ? "Lossless" : st.compression <= 3 ? "Low" : st.compression <= 6 ? "Medium%s" : "High", st.compression == 6 ? " (default)" : "");
         }
-        if (video) {
+        if (kind == kMp4) {
+            label(tr("Audio:"));
+            ImGui::Checkbox(tr("Audio track"), &st.mp4Audio);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Each animation's audio track, with its start frame and volume, as AAC sound"));
+            const Document::AudioTrack* track = doc.audioTrack();
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", track && !track->mute ? fileName(track->path).c_str() : tr("None"));
+        } else if (video) {
             label(tr("Audio:"));
             ImGui::SetNextItemWidth(90 * u);
             if (ImGui::BeginCombo("##expaudio", "None")) { ImGui::Selectable(tr("None"), true); ImGui::EndCombo(); }
@@ -523,6 +669,7 @@ void Editor::exportDialog() {
     // ---- run ----
     std::string outDir = isVideo(kind) || isAnimFile(kind) || kind == kHtml ? parentDir(st.file) : st.folder;
     if (outDir.empty() || !makeDirs(outDir)) { setStatus("Choose a valid output location"); return; }
+    if (st.bgSource == 1 && kind != kHtml && !json && kind != kLottie && !gfx.image(st.bgImage)) { setStatus("The background picture cannot be read: " + st.bgImage); return; }
     if (kind == kHtml) {
         WebPageOptions o;
         o.title = base;
@@ -563,6 +710,35 @@ void Editor::exportDialog() {
     if (currentPose && doc.mode == Mode::Setup) anims = {-1};
     int written = 0;
     std::string problem; // why the last file failed, or a size warning
+    // Sprite sheets: with "All in one sheet" every animation's frames are kept until the last one is rendered.
+    const bool combineSheets = kind == kSheet && st.exportType == 2 && st.sheetCombine && anims.size() > 1;
+    struct RenderedAnim {
+        std::string name;
+        std::vector<std::vector<uint8_t>> frames;
+        int w = 0, h = 0;
+    };
+    std::vector<RenderedAnim> sheetAnims;
+    float sheetFps = 30;
+    SheetOptions sheetOpt;
+    sheetOpt.columns = st.sheetColumns;
+    sheetOpt.padding = st.sheetPadding;
+    sheetOpt.trim = st.sheetTrim;
+    sheetOpt.tight = st.sheetPack == 1;
+    sheetOpt.dedupe = st.sheetDedupe;
+    sheetOpt.pot = st.sheetPot;
+    sheetOpt.maxSize = st.sheetMaxSize;
+    sheetOpt.extrude = st.sheetExtrude;
+    sheetOpt.arrayFormat = st.sheetFormat == 1;
+    auto writeSheets = [&](const std::vector<SheetAnimation>& list, const std::string& fileBase, float fps) {
+        for (const SpriteSheet& sheet : buildSpriteSheets(list, sheetOpt, fileBase, fps)) {
+            if (!savePngFile(joinPath(st.folder, sheet.imageFile), sheet.w, sheet.h, sheet.rgba.data()) || !writeTextFile(joinPath(st.folder, sheet.jsonFile), sheet.json)) continue;
+            written += 2;
+            if (st.sheetMaxSize > 0 && (sheet.w > st.sheetMaxSize || sheet.h > st.sheetMaxSize))
+                problem = sheet.imageFile + " is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px: a frame is bigger than the max size; lower the size";
+            else if (sheet.w > 4096 || sheet.h > 4096)
+                problem = sheet.imageFile + " is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px; some engines and phones load at most 4096 px: lower the size or the frame range, or set a max size";
+        }
+    };
     for (int ai : anims) {
         if (kind == kLottie) {
             LottieOptions lo;
@@ -597,7 +773,12 @@ void Editor::exportDialog() {
         r.scale = st.sizeMode == 0 ? st.size / 100.0f : 1;
         r.sizeMode = st.sizeMode;
         r.sizePx = st.size;
-        r.transparent = st.transparent;
+        r.transparent = st.bgSource == 0 && st.transparent;
+        r.bgSource = st.bgSource;
+        r.bgImage = st.bgImage;
+        r.bgFit = st.bgFit;
+        r.fitToReferences = st.fitToReferences;
+        r.evenSize = kind == kMp4;
         r.bg = Color(st.bg[0], st.bg[1], st.bg[2], 1);
         r.warmup = st.warmup;
         r.frameFrom = st.range ? st.rangeFrom : 0;
@@ -643,12 +824,11 @@ void Editor::exportDialog() {
             if (ok && buildApng(pngs, num, den, apng, err) && writeTextFile(fileFor(".png"), std::string(apng.begin(), apng.end()))) written++;
             else problem = err;
         } else if (kind == kSheet) {
-            SpriteSheet sheet = buildSpriteSheet(frames, w, h, st.sheetColumns, st.sheetPadding, name, name + ".png", r.fps);
-            if (!sheet.rgba.empty() && savePngFile(joinPath(st.folder, name + ".png"), sheet.w, sheet.h, sheet.rgba.data()) &&
-                writeTextFile(joinPath(st.folder, name + ".json"), sheet.json)) {
-                written += 2;
-                if (sheet.w > 4096 || sheet.h > 4096)
-                    problem = name + ".png is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px; some engines and phones load at most 4096 px: lower the size or the frame range";
+            if (combineSheets) {
+                sheetFps = r.fps;
+                sheetAnims.push_back({name, std::move(frames), w, h});
+            } else {
+                writeSheets({{name, &frames, w, h}}, name, r.fps);
             }
         } else if (kind == kGif) {
             if (saveGifFile(fileFor(".gif"), w, h, frames, std::max(2, (int)std::lround(100.0f / r.fps)))) written++;
@@ -661,8 +841,28 @@ void Editor::exportDialog() {
             FrameEncoder enc = [jpeg, quality](const uint8_t* px, int fw, int fh, std::vector<uint8_t>& o) {
                 return encodeImageBytes(jpeg ? ImageFormat::Jpeg : ImageFormat::Png, fw, fh, px, quality, o);
             };
-            if (writeMov(fileFor(".mov"), w, h, fps, frames, enc, jpeg ? "jpeg" : "png ", !jpeg && st.transparent)) written++;
+            if (writeMov(fileFor(".mov"), w, h, fps, frames, enc, jpeg ? "jpeg" : "png ", !jpeg && r.transparent)) written++;
+        } else if (kind == kMp4) {
+            Mp4Options mo;
+            mo.bitrate = mp4Bitrate(w, h, fps, st.compression);
+            auto track = ai >= 0 && !currentPose && st.mp4Audio ? doc.audioTracks.find(name) : doc.audioTracks.end();
+            if (track != doc.audioTracks.end() && !track->second.mute && !track->second.path.empty()) {
+                // The video starts at the first exported frame; the sound starts `offset` seconds into the animation.
+                const float afps = std::max(1.0f, r.fps);
+                const int total = std::max(1, (int)std::floor(doc.data.animations[ai].duration() * afps + 0.5f) + 1);
+                mo.audioPath = track->second.path;
+                mo.audioStart = std::max(0, std::min(r.frameFrom, total - 1)) / afps - track->second.offset;
+                mo.volume = track->second.volume;
+            }
+            std::string err, note;
+            if (writeMp4(fileFor(".mp4"), w, h, fps, frames, mo, err, &note)) { written++; if (!note.empty()) problem = note; }
+            else problem = err;
         }
+    }
+    if (combineSheets && !sheetAnims.empty()) {
+        std::vector<SheetAnimation> list;
+        for (const RenderedAnim& a : sheetAnims) list.push_back({a.name, &a.frames, a.w, a.h});
+        writeSheets(list, base, sheetFps);
     }
     setStatus(written ? "Exported " + std::to_string(written) + " file(s) to " + outDir + (problem.empty() ? "" : ". Note: " + problem)
                       : "Export failed" + (problem.empty() ? std::string() : ": " + problem));

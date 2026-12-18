@@ -44,50 +44,56 @@ void Editor::addReference(RefKind kind) {
     doc.dirty = true;
 }
 
-void Editor::drawReferences(bool front) {
-    const float fps = std::max(1.0f, doc.data.fps);
-    const float now = doc.mode == Mode::Animate ? doc.time : 0;
+void Editor::drawReferences(bool front) { drawReferencesAt(front, doc.mode == Mode::Animate ? doc.time : 0); }
+
+void Editor::drawReferencesAt(bool front, float now) {
     for (const Document::ReferenceLayer& r : doc.references) {
         if (!r.visible || r.front != front || r.opacity <= 0) continue;
-        RefView& v = refView(r);
         ID3D11ShaderResourceView* srv = nullptr;
-        int w = 0, h = 0;
-        const float local = now - r.startFrame / fps; // seconds into the sequence or video
-        if (r.kind == RefKind::Video) {
-            if (!v.videoTried) { v.videoTried = true; v.video.open(r.path, v.error); }
-            if (!v.video.isOpen()) continue;
-            bool changed = false;
-            if (v.video.frameAt(std::max(0.0f, local), v.frame, changed) && (changed || !v.srv)) {
-                if (v.srv) v.srv->Release();
-                v.srv = gfx.createTexture(v.video.width(), v.video.height(), v.frame.data());
-            }
-            srv = v.srv; w = v.video.width(); h = v.video.height();
-        } else {
-            std::string path = r.path;
-            if (r.kind == RefKind::Sequence && !v.sequence.empty()) {
-                const float rate = r.rate > 0 ? r.rate : fps;
-                const int i = std::clamp((int)std::floor(std::max(0.0f, local) * rate + 1e-4f), 0, (int)v.sequence.size() - 1);
-                path = v.sequence[i];
-            }
-            if (Image* img = gfx.image(path)) { srv = img->srv; w = img->w; h = img->h; }
-        }
-        if (!srv || w <= 0 || h <= 0) continue;
-        const float hw = w * r.scale / 2, hh = h * r.scale / 2;
-        const float c = std::cos(r.rotation * 3.14159265f / 180), s = std::sin(r.rotation * 3.14159265f / 180);
-        const float corners[8] = {-hw, -hh, -hw, hh, hw, hh, hw, -hh};
         float world[8];
-        for (int i = 0; i < 4; i++) {
-            world[i * 2] = r.x + corners[i * 2] * c - corners[i * 2 + 1] * s;
-            world[i * 2 + 1] = r.y + corners[i * 2] * s + corners[i * 2 + 1] * c;
-        }
-        gfx.drawImage(srv, world, r.opacity);
+        if (referenceQuad(r, now, srv, world)) gfx.drawImage(srv, world, r.opacity);
     }
+}
+
+bool Editor::referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11ShaderResourceView*& srv, float world[8]) {
+    const float fps = std::max(1.0f, doc.data.fps);
+    RefView& v = refView(r);
+    srv = nullptr;
+    int w = 0, h = 0;
+    const float local = now - r.startFrame / fps; // seconds into the sequence or video
+    if (r.kind == RefKind::Video) {
+        if (!v.videoTried) { v.videoTried = true; v.video.open(r.path, v.error); }
+        if (!v.video.isOpen()) return false;
+        bool changed = false;
+        if (v.video.frameAt(std::max(0.0f, local), v.frame, changed) && (changed || !v.srv)) {
+            if (v.srv) v.srv->Release();
+            v.srv = gfx.createTexture(v.video.width(), v.video.height(), v.frame.data());
+        }
+        srv = v.srv; w = v.video.width(); h = v.video.height();
+    } else {
+        std::string path = r.path;
+        if (r.kind == RefKind::Sequence && !v.sequence.empty()) {
+            const float rate = r.rate > 0 ? r.rate : fps;
+            const int i = std::clamp((int)std::floor(std::max(0.0f, local) * rate + 1e-4f), 0, (int)v.sequence.size() - 1);
+            path = v.sequence[i];
+        }
+        if (Image* img = gfx.image(path)) { srv = img->srv; w = img->w; h = img->h; }
+    }
+    if (!srv || w <= 0 || h <= 0) return false;
+    const float hw = w * r.scale / 2, hh = h * r.scale / 2;
+    const float c = std::cos(r.rotation * 3.14159265f / 180), s = std::sin(r.rotation * 3.14159265f / 180);
+    const float corners[8] = {-hw, -hh, -hw, hh, hw, hh, hw, -hh};
+    for (int i = 0; i < 4; i++) {
+        world[i * 2] = r.x + corners[i * 2] * c - corners[i * 2 + 1] * s;
+        world[i * 2 + 1] = r.y + corners[i * 2] * s + corners[i * 2 + 1] * c;
+    }
+    return true;
 }
 
 void Editor::referencesWindow() {
     ImGui::SetNextWindowSize(ImVec2(380 * uiScale, 460 * uiScale), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(trWindow("Reference Layers"), &showReferences, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
-    ImGui::TextWrapped("%s", tr("Pictures, image sequences and videos to animate over. They are only shown here: exports leave them out."));
+    ImGui::TextWrapped("%s", tr("Pictures, image sequences and videos to animate over. Exports leave them out unless you pick Reference layers as the export background."));
     if (ImGui::Button(tr("Add Image..."))) addReference(RefKind::Image);
     ImGui::SameLine();
     if (ImGui::Button(tr("Add Image Sequence..."))) addReference(RefKind::Sequence);
