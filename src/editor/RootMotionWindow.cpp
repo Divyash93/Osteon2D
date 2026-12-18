@@ -23,14 +23,15 @@ std::vector<int> animationsToChange(const Document& doc) {
 
 void Editor::rootMotionWindow() {
     ImGui::SetNextWindowSize(ImVec2(400 * uiScale, 0), ImGuiCond_FirstUseEver);
+    minPanelSize(uiScale);
     if (!ImGui::Begin(trWindow("Root Motion"), &showRootMotion, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
-    ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX());
+    ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX()); // every text below wraps too
     ImGui::TextDisabled("%s", tr("For games: a walk or run that moves forward can play in place, and the game moves the character by the same amount."));
-    ImGui::PopTextWrapPos();
     const int ai = doc.animation;
+    auto finish = [] { ImGui::PopTextWrapPos(); ImGui::End(); };
     if (ai < 0 || ai >= (int)doc.data.animations.size()) {
         ImGui::TextDisabled("%s", tr("Choose an animation first (Animate mode)."));
-        ImGui::End();
+        finish();
         return;
     }
     const Animation& an = doc.data.animations[ai];
@@ -42,7 +43,7 @@ void Editor::rootMotionWindow() {
     const int def = defaultRootMotionBone(doc.data, an);
     std::string label = bone >= 0 ? doc.data.bones[bone].name : std::string(tr("(none)"));
     if (s.bone.empty()) label += std::string(" ") + tr("(default)");
-    ImGui::SetNextItemWidth(200 * uiScale);
+    ImGui::SetNextItemWidth(std::min(200 * uiScale, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(tr("Bone")).x - ImGui::GetStyle().ItemInnerSpacing.x));
     if (ImGui::BeginCombo(tr("Bone"), label.c_str())) {
         std::string defLabel = std::string(tr("Default")) + (def >= 0 ? ": " + doc.data.bones[def].name : std::string());
         if (ImGui::Selectable(defLabel.c_str(), s.bone.empty())) { s.bone.clear(); doc.dirty = true; }
@@ -62,7 +63,7 @@ void Editor::rootMotionWindow() {
     int mode = s.allMotion ? 1 : 0;
     if (ImGui::RadioButton(tr("Linear (keep bob)"), mode == 0)) { s.allMotion = false; ch = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Takes out only the steady travel from start to end. The bob and the push of each step stay."));
-    ImGui::SameLine();
+    sameLineIfFits(ImGui::GetFrameHeight() + ImGui::CalcTextSize(tr("All motion")).x + 8 * uiScale);
     if (ImGui::RadioButton(tr("All motion"), mode == 1)) { s.allMotion = true; ch = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Takes out every bit of motion on the chosen axes: the bone holds still there."));
     if (ch) doc.dirty = true;
@@ -95,7 +96,7 @@ void Editor::rootMotionWindow() {
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Takes the travel out of the bone's keys (this animation and the other selected animations). One undo step."));
-    ImGui::SameLine();
+    sameLineIfFits(ImGui::CalcTextSize(tr("Restore Travel")).x + 2 * ImGui::GetStyle().FramePadding.x);
     ImGui::BeginDisabled(!inPlace || s.removed.empty());
     if (ImGui::Button(tr("Restore Travel")) && doc.restoreRootMotion(ai)) { selKeys.clear(); setStatus(tr("Travel restored")); }
     ImGui::EndDisabled();
@@ -110,7 +111,7 @@ void Editor::rootMotionWindow() {
         previewState.setAnimation(0, ai, true);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The Preview view moves the character forward by its travel over several loops, over a ground line with marks: feet that slide show up at once."));
-    ImGui::End();
+    finish();
 }
 
 ImVec2 Editor::previewTravel() {

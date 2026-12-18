@@ -32,6 +32,18 @@ inline ImU32 weightPaletteColor(size_t i) {
 /** Applies the Dark or Light user interface theme (see Settings > Theme). */
 void applyUiTheme(float scale, bool light);
 
+/** The smallest a panel may get, docked or floating, before the display scale: narrower than this nothing in it can be read. */
+constexpr float kPanelMinW = 270, kPanelMinH = 120;
+/** Call before Begin() of a floating panel (docked panels are kept at this size by Editor::keepDockSizes). */
+inline void minPanelSize(float u, float w = kPanelMinW, float h = kPanelMinH) { ImGui::SetNextWindowSizeConstraints(ImVec2(w * u, h * u), ImVec2(1e9f, 1e9f)); }
+/** SameLine() only when the next item, `w` wide, still fits on the line; otherwise it goes to the next line. */
+inline void sameLineIfFits(float w) {
+    const float right = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x;
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w <= right) ImGui::SameLine();
+}
+/** Pan and zoom of a preview, on top of its automatic framing (zoom 1, no offset). */
+struct PreviewCam { float x = 0, y = 0, zoom = 1; };
+
 struct Editor {
     HWND hwnd = nullptr;
     Gfx gfx;
@@ -420,6 +432,13 @@ struct Editor {
     AnimationState smState;
     RenderTarget smRT;
     float smSpeed = 1;
+    PreviewCam smCam, previewCam;
+    void previewPanZoom(PreviewCam& cam, ImVec2 p0, ImVec2 size, float baseZoom); // mouse control of a preview drawn at p0
+    void orderToolbarWindows(); // the viewport's tool panels stay above the viewport and below every floating window
+    void redockLeftovers(); // panels the other mode's layout does not know stay docked
+    std::vector<std::pair<std::string, bool>> redock; // window name, true = beside the viewport (else with Properties)
+    bool redockShowViewport = false;
+    void keepDockSizes(); // widen docked panels that are too small to read
     std::string smShowKey; // which state animation smState plays when the machine is stopped
     void stateMachinePreview(float dt);       // poses smSk
     void stateMachinePreviewPane(float height); // draws it, with a chip saying what is shown

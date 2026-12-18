@@ -807,6 +807,7 @@ static bool toolForTimeline(TimelineType t, Tool& tool) {
 }
 
 void Editor::dopesheetView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Dopesheet"), &showDopesheet);
     if (doc.mode != Mode::Animate) {
         doc.adjust = false;
@@ -1516,6 +1517,7 @@ void Editor::dopesheetView() {
 }
 
 void Editor::graphView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Graph"), &showGraph);
     Animation* an = doc.mode == Mode::Animate ? doc.currentAnimation() : nullptr;
     if (!an) {
@@ -1760,12 +1762,14 @@ void Editor::graphView() {
 }
 
 void Editor::previewView(float dt) {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Preview"), &showPreview);
     SkeletonData& d = doc.data;
-    if (previewSk.needsRebuild(d)) { previewSk.build(d); previewState = AnimationState(&d); previewAnim = -1; }
+    if (previewSk.needsRebuild(d)) { previewSk.build(d); previewState = AnimationState(&d); if (previewAnim >= (int)d.animations.size()) previewAnim = -1; if (previewAnim >= 0) previewState.setAnimation(0, previewAnim, previewLoop); }
     previewState.data = &d;
     {
-    ImGui::SetNextItemWidth(160);
+    const float itemW = std::min(170 * uiScale, ImGui::GetContentRegionAvail().x); // the controls wrap when the panel is narrow
+    ImGui::SetNextItemWidth(std::min(itemW, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(tr("Animation")).x - ImGui::GetStyle().ItemInnerSpacing.x));
     if (ImGui::BeginCombo(tr("Animation"), previewAnim >= 0 && previewAnim < (int)d.animations.size() ? d.animations[previewAnim].name.c_str() : "(setup pose)")) {
         for (size_t i = 0; i < d.animations.size(); i++)
             if (ImGui::Selectable(d.animations[i].name.c_str(), (int)i == previewAnim)) {
@@ -1775,9 +1779,9 @@ void Editor::previewView(float dt) {
             }
         ImGui::EndCombo();
     }
-    ImGui::SameLine(); ImGui::SetNextItemWidth(170); sliderFloat("Mix", &previewMix, 0, 1, "%.2fs");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(170); sliderFloat("Speed", &previewSpeed, 0.1f, 2);
-    ImGui::SameLine(); ImGui::Checkbox(tr("Loop"), &previewLoop);
+    sameLineIfFits(itemW); ImGui::SetNextItemWidth(itemW); sliderFloat("Mix", &previewMix, 0, 1, "%.2fs");
+    sameLineIfFits(itemW); ImGui::SetNextItemWidth(itemW); sliderFloat("Speed", &previewSpeed, 0.1f, 2);
+    sameLineIfFits(ImGui::GetFrameHeight() + ImGui::CalcTextSize(tr("Loop")).x + 8 * uiScale); ImGui::Checkbox(tr("Loop"), &previewLoop);
     previewSk.skin = doc.skin;
     previewState.timeScale = previewSpeed;
     previewState.update(dt);
@@ -1799,11 +1803,14 @@ void Editor::previewView(float dt) {
         float z = std::min(size.x / std::max(1.0f, x1 - x0), size.y / std::max(1.0f, y1 - y0)) * 0.8f;
         RenderOptions opt = renderOptions();
         opt.slotVisible = nullptr;
-        gfx.begin(previewRT, (x0 + x1) / 2 + travel.x, (y0 + y1) / 2 + travel.y, z, opt);
+        const float pcx = (x0 + x1) / 2 + travel.x + previewCam.x, pcy = (y0 + y1) / 2 + travel.y + previewCam.y, pz = z * previewCam.zoom;
+        gfx.begin(previewRT, pcx, pcy, pz, opt);
         gfx.drawSkeleton(previewSk, [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); }, opt);
         gfx.end();
         ImGui::Image((ImTextureID)previewRT.srv, size);
-        drawTravelGround(ImGui::GetItemRectMin(), size, (x0 + x1) / 2 + travel.x, (y0 + y1) / 2 + travel.y, z);
+        const ImVec2 imgAt = ImGui::GetItemRectMin();
+        drawTravelGround(imgAt, size, pcx, pcy, pz);
+        previewPanZoom(previewCam, imgAt, size, z);
     }
     ImGui::End();
 }

@@ -5,6 +5,10 @@
 ### Added
 - Characters exported with Osteon2D's File > Export to Game Engine set themselves up: a Skeleton Data asset and a ready prefab are created next to the files (`OsteonAutoSetup`). Later exports refresh the data asset and keep the prefab.
 
+## [0.3.1] - 2026-12-18
+### Changed
+- Version number only; the runtime is the same as 0.3.0.
+
 ## [0.3.0] - 2026-12-18
 ### Added
 - Hitbox helpers: `Boxes` and the `OsteonHitboxes` component read hitbox, hurtbox and pushbox slots and test overlaps.

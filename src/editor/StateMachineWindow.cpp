@@ -147,6 +147,42 @@ void Editor::stateMachineGhosts(const RenderOptions& opt) {
     gfx.drawSkeleton(smGhostTo, path, o);
 }
 
+void Editor::previewPanZoom(PreviewCam& cam, ImVec2 p0, ImVec2 size, float baseZoom) {
+    const float u = uiScale;
+    ImGuiIO& io = ImGui::GetIO();
+    if (cam.x != 0 || cam.y != 0 || cam.zoom != 1) { // moved: the zoom, and a button back to the automatic framing (drawn first, so it wins the click)
+        const float bs = 22 * u;
+        char pct[16];
+        std::snprintf(pct, sizeof pct, "%.0f%%", cam.zoom * 100);
+        const ImVec2 ts = ImGui::CalcTextSize(pct);
+        const ImVec2 b1(p0.x + size.x - 8 * u, p0.y + size.y - 14 * u), b0(b1.x - bs - ts.x - 14 * u, b1.y - bs);
+        ImGui::GetWindowDrawList()->AddRectFilled(b0, b1, IM_COL32(20, 21, 25, 210), bs / 2);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(b0.x + 9 * u, b0.y + (bs - ts.y) / 2), IM_COL32(230, 232, 238, 255), pct);
+        ImGui::SetCursorScreenPos(ImVec2(b1.x - bs, b0.y));
+        if (iconOnlyButton("##previewfit", Icon::Fit, false, bs, tr("Show the whole character (or double-click the preview)"))) cam = PreviewCam();
+    }
+    ImGui::SetCursorScreenPos(p0);
+    ImGui::InvisibleButton("##panzoom", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY); // the wheel zooms here instead of scrolling the panel
+    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+    float z = baseZoom * cam.zoom;
+    if (active) {
+        cam.x -= io.MouseDelta.x / z;
+        cam.y += io.MouseDelta.y / z;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    }
+    if (hovered && io.MouseWheel != 0) { // the point under the cursor stays where it is
+        const float mx = io.MousePos.x - p0.x - size.x / 2, my = io.MousePos.y - p0.y - size.y / 2;
+        const float nz = std::clamp(cam.zoom * std::pow(1.15f, io.MouseWheel), 0.1f, 10.0f);
+        const float z1 = baseZoom * nz;
+        cam.x += mx / z - mx / z1;
+        cam.y -= my / z - my / z1;
+        cam.zoom = nz;
+    }
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = PreviewCam();
+    if (hovered && !active && cam.x == 0 && cam.y == 0 && cam.zoom == 1) ImGui::SetTooltip("%s", tr("Drag to move, mouse wheel to zoom, double-click to reset"));
+}
+
 void Editor::stateMachinePreviewPane(float height) {
     const float u = uiScale;
     StateMachine& m = doc.stateMachine;
@@ -164,7 +200,7 @@ void Editor::stateMachinePreviewPane(float height) {
     const float z = std::min(size.x / std::max(1.0f, x1 - x0), size.y / std::max(1.0f, y1 - y0)) * 0.78f;
     RenderOptions opt = renderOptions();
     opt.slotVisible = nullptr;
-    gfx.begin(smRT, (x0 + x1) / 2, (y0 + y1) / 2, z, opt);
+    gfx.begin(smRT, (x0 + x1) / 2 + smCam.x, (y0 + y1) / 2 + smCam.y, z * smCam.zoom, opt);
     stateMachineGhosts(opt);
     gfx.drawSkeleton(smSk, [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); }, opt);
     gfx.end();
@@ -208,12 +244,13 @@ void Editor::stateMachinePreviewPane(float height) {
         dl->AddRectFilled(ImVec2(bx0, by - 1.5f * u), ImVec2(bx1, by + 1.5f * u), IM_COL32(255, 255, 255, 40), 2 * u);
         dl->AddRectFilled(ImVec2(bx0, by - 1.5f * u), ImVec2(bx0 + (bx1 - bx0) * std::clamp(progress, 0.0f, 1.0f), by + 1.5f * u), dot, 2 * u);
     }
-    ImGui::Dummy(size);
+    previewPanZoom(smCam, p0, size, z);
 }
 
 void Editor::stateMachineWindow() {
     const float u = uiScale;
     ImGui::SetNextWindowSize(ImVec2(960 * u, 580 * u), ImGuiCond_FirstUseEver);
+    minPanelSize(uiScale);
     if (!ImGui::Begin(trWindow("State Machine"), &showStateMachine, ImGuiWindowFlags_NoCollapse)) { smGraphFocused = false; ImGui::End(); return; }
     if (ImGui::IsWindowAppearing() && !doc.stateMachine.states.empty()) smFitPending = true; // open on every state
     StateMachine& m = doc.stateMachine;

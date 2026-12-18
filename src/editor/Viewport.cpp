@@ -68,8 +68,14 @@ int Editor::pickSlot(ImVec2 s) {
 
 void Editor::viewport() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::Begin(trWindow("Viewport"), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const bool shown = ImGui::Begin(trWindow("Viewport"), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
+    if (!shown) { // another tab covers it: its tool panels are windows of their own and must not show on top of that tab
+        vpHovered = false;
+        drag = Drag();
+        ImGui::End();
+        return;
+    }
     vpOrigin = ImGui::GetCursorScreenPos();
     vpSize = ImGui::GetContentRegionAvail();
     if (vpSize.x < 4 || vpSize.y < 4) { ImGui::End(); return; }
@@ -2099,7 +2105,7 @@ void Editor::viewportToolbarImpl() {
         ImGui::SetNextWindowSize(ImVec2(panelW[i], panelH), ImGuiCond_Always);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, gLightUi ? ImVec4(0.97f, 0.97f, 0.97f, panelOpacity / 100.0f) : ImVec4(theme::vec(theme::hex(theme::kPanel)).x, theme::vec(theme::hex(theme::kPanel)).y, theme::vec(theme::hex(theme::kPanel)).z, panelOpacity / 100.0f));
         ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove);
+                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
         cdl = ImGui::GetWindowDrawList();
         panelDimmed = !toolbarLocked;
         if (panelDimmed) ImGui::BeginDisabled();

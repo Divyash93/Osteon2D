@@ -140,7 +140,7 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 - **Move around:** drag empty space (or use the middle mouse button) to pan, use the mouse wheel to zoom, and press **Fit** or double-click empty space to see every state.
 - **Parameters** are the values your game sets: **Bool**, **Trigger**, **Float** and **Int**. Add one with **+**; the coloured mark before the name shows its type, and the bin removes it. A transition is taken when all its conditions pass, for example `speed > 0.1` or `jump triggered`. A trigger is used up by the transition it fires.
 - **Exit time** makes a transition wait until that part of the animation has played (each loop for looping states). **Mix** is the crossfade in seconds. **Interruptible** lets other transitions cut the crossfade short.
-- **The preview** at the top right always shows something useful: the selected state's animation, the selected arrow's crossfade, or, while the machine runs, the live result. A chip names what is shown, and a thin bar shows how far a crossfade has got. **Speed** under it slows down or speeds up the preview.
+- **The preview** at the top right always shows something useful: the selected state's animation, the selected arrow's crossfade, or, while the machine runs, the live result. A chip names what is shown, and a thin bar shows how far a crossfade has got. **Speed** under it slows down or speeds up the preview. Drag the preview to move the view, use the mouse wheel to zoom, and double-click it to see the whole character again.
 - **Play** runs the machine. Drag the parameter sliders and press **Fire** for triggers while it plays; the current state glows green, the running arrow turns green with a moving dot, and the preview shows **Live**.
 - **Blend preview:** with an arrow selected and the machine stopped, drag **Blend** to scrub through the crossfade, set **From time** (where the first animation is when it starts), or click **Play Transition** to watch it again and again. **Ghosts** adds faint red and blue copies of the two poses.
 - A state whose animation was deleted shows in red. Renaming an animation updates the states.
@@ -229,7 +229,7 @@ Download the runtime for your engine from the same [Releases page](https://githu
 
 | Engine | File | Install |
 |---|---|---|
-| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0` |
+| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.1` |
 | **Godot** 4.3+ | `Osteon2D-Godot-<version>.zip` | Unzip into your project, so you have `res://addons/osteon2d/` |
 | **Web** (WebGL, PixiJS 8, Phaser 3) | `Osteon2D-Web-<version>.zip` | Copy the `.js` files into your site; open `player.html` to try it |
 | **C / C++** (SDL 3, raylib, any engine) | `Osteon2D-C-<version>.zip` | Add `osteon.h` (and `osteon_sdl.h` or `osteon_raylib.h`) to your project |

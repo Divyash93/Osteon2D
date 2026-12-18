@@ -92,6 +92,7 @@ bool Editor::referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11S
 
 void Editor::referencesWindow() {
     ImGui::SetNextWindowSize(ImVec2(380 * uiScale, 460 * uiScale), ImGuiCond_FirstUseEver);
+    minPanelSize(uiScale);
     if (!ImGui::Begin(trWindow("Reference Layers"), &showReferences, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     ImGui::TextWrapped("%s", tr("Pictures, image sequences and videos to animate over. Exports leave them out unless you pick Reference layers as the export background."));
     if (ImGui::Button(tr("Add Image..."))) addReference(RefKind::Image);
@@ -154,6 +155,7 @@ void Editor::referencesWindow() {
 
 void Editor::layersWindow() {
     ImGui::SetNextWindowSize(ImVec2(420 * uiScale, 360 * uiScale), ImGuiCond_FirstUseEver);
+    minPanelSize(uiScale);
     if (!ImGui::Begin(trWindow("Animation Layers"), &showAnimLayers, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     Animation* an = doc.currentAnimation();
     ImGui::TextWrapped("%s", tr("Other animations played under the one you edit (Animate mode): the bones you key follow your animation, the rest follow the layers. Example: walk as a layer, wave on top."));

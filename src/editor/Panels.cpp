@@ -96,6 +96,7 @@ static bool matches(const std::string& name, const char* filter) {
 // ---- Tree ----
 
 void Editor::treeView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Tree"), &showTree);
     static char filter[128] = "";
     ImGui::SetNextItemWidth(-1);
@@ -105,6 +106,9 @@ void Editor::treeView() {
     // Visibility eyes sit in a left gutter, as in Spine; the tree is indented to make room for them.
     const float gutterX = ImGui::GetCursorScreenPos().x;
     ImGui::Indent(36 * uiScale); // room for the eye and key columns in the gutter
+    // In a narrow panel the levels step in less, so the names of deep bones still fit.
+    const float treeFit = std::clamp(ImGui::GetWindowWidth() / (420 * uiScale), 0.5f, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, ImGui::GetStyle().IndentSpacing * treeFit);
     SkeletonData& d = doc.data;
     bool add = ImGui::GetIO().KeyCtrl; // Ctrl toggles one item; Shift selects a range (below)
     const ImGuiTreeNodeFlags base = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnDoubleClick;
@@ -500,6 +504,7 @@ void Editor::treeView() {
         }
         ImGui::TreePop();
     }
+    ImGui::PopStyleVar(); // IndentSpacing
     ImGui::Unindent(36 * uiScale);
     if (deferredTreeAction) { deferredTreeAction(); selectionFromTree = true; } // drag-and-drop edits, after drawing
     if (ImGui::BeginPopupContextWindow("##treebg", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
@@ -1003,6 +1008,7 @@ static void transformConstraintView(Document& doc, TransformConstraintData& c, f
 static Icon attachmentTypeIcon(AttachmentType t) { return attachmentIcon(t); }
 
 void Editor::propertiesView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Properties"), &showProps);
     SkeletonData& d = doc.data;
     Sel p = doc.primary();
@@ -1016,8 +1022,18 @@ void Editor::propertiesView() {
         float h = ImGui::GetTextLineHeight();
         drawIcon(ImGui::GetWindowDrawList(), ic, ImVec2(hp.x + h * 0.55f, hp.y + h * 0.55f), h, icol);
         ImGui::SetCursorScreenPos(ImVec2(hp.x + h * 1.3f + 4, hp.y));
-        ImGui::TextColored(themed(kHeaderText), "%s: %s", kind, name.c_str());
         float bs = 22 * u;
+        { // a long name ends in "..." before the buttons; hovering shows all of it
+            const std::string full = std::string(kind) + ": " + name;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float right = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x - 3 * bs - 3 * ImGui::GetStyle().ItemSpacing.x;
+            const float tw = ImGui::CalcTextSize(full.c_str()).x, w = std::max(1.0f, std::min(tw, right - at.x));
+            ImGui::PushStyleColor(ImGuiCol_Text, themed(kHeaderText));
+            ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), at, ImVec2(at.x + w, at.y + h), at.x + w, full.c_str(), nullptr, nullptr);
+            ImGui::PopStyleColor();
+            ImGui::Dummy(ImVec2(w, h));
+            if (tw > w && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", full.c_str());
+        }
         ImGui::SameLine(ImGui::GetContentRegionMax().x - 3 * bs - 2 * ImGui::GetStyle().ItemSpacing.x);
         if (iconOnlyButton("##dup", Icon::Copy, false, bs, "Duplicate (Ctrl+D)")) pendingDuplicate = true;
         ImGui::SameLine();
@@ -1048,7 +1064,9 @@ void Editor::propertiesView() {
             propLabel(Icon::Fit, tr("Ref. scale"));
             dragFloatEdit(doc, "##refscale", &d.referenceScale, 1, "%.0f", "Reference scale");
             propLabel(Icon::Folder, tr("Images"));
-            ImGui::TextWrapped("%s", doc.imagesDir.empty() ? "(not set)" : doc.imagesDir.c_str());
+            // The folder's name is what matters: one line, the whole path in the tooltip.
+            ImGui::TextUnformatted(doc.imagesDir.empty() ? "(not set)" : fileName(doc.imagesDir).c_str());
+            if (!doc.imagesDir.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", doc.imagesDir.c_str());
             propEnd();
         }
         if (actionButton("##skimg", Icon::Folder, tr("Images folder..."))) cmdImportImagesFolder();
@@ -1921,6 +1939,7 @@ void Editor::propertiesView() {
 // ---- small views ----
 
 void Editor::animationsView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Animations"), &showAnimations);
     {
         const float u = uiScale, bh = 26 * u;
@@ -1975,6 +1994,7 @@ void Editor::animationsView() {
 }
 
 void Editor::skinsView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Skins"), &showSkins);
     if (ImGui::Button(tr("New skin"))) doc.skin = doc.createSkin("skin");
     ImGui::Separator();
@@ -1989,6 +2009,7 @@ void Editor::skinsView() {
 }
 
 void Editor::eventsView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Events"), &showEvents);
     if (ImGui::Button(tr("New event"))) doc.selection = {{SelType::Event, doc.createEvent("event"), ""}};
     ImGui::Separator();
@@ -1999,7 +2020,9 @@ void Editor::eventsView() {
 }
 
 void Editor::metricsView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Metrics"), &showMetrics);
+    ImGui::PushTextWrapPos(0);
     const SkeletonData& d = doc.data;
     int atts = 0, verts = 0, tris = 0, weighted = 0, active = 0;
     for (auto& s : d.skins)
@@ -2022,10 +2045,12 @@ void Editor::metricsView() {
     ImGui::Text("Animations: %zu  Timelines: %d  Keys: %d", d.animations.size(), tls, keys);
     ImGui::Text("Undo history: %zu", doc.undoStack.size());
     ImGui::Text("Frame: %.1f ms (%.0f fps)", 1000.0f / std::max(1.0f, ImGui::GetIO().Framerate), ImGui::GetIO().Framerate);
+    ImGui::PopTextWrapPos();
     ImGui::End();
 }
 
 void Editor::outlineView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Outline"), &showOutline);
     ImGui::TextDisabled(tr("Selection"));
     for (auto& s : doc.selection) {
@@ -2043,6 +2068,7 @@ void Editor::outlineView() {
 }
 
 void Editor::problemsView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Problems"), &showProblems);
     // The checks walk the whole project: run them a few times a second, not every frame.
     static double lastCheck = -1;
@@ -2138,6 +2164,7 @@ void Editor::meshFinishNew(bool apply) {
 }
 
 void Editor::meshToolsView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Mesh Tools"), &showMeshTools);
     int si = -1;
     Attachment* a = selectedAttachment(&si);
@@ -2212,7 +2239,9 @@ void Editor::meshToolsView() {
 
     if (isMesh && setup) {
         ImGui::Separator();
+        ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled(a->isWeighted() ? "Generate, Trace, Reset and New remove weights and deform keys." : "Generate, Trace, Reset and New remove deform keys.");
+        ImGui::PopTextWrapPos();
         ImGui::Spacing();
 
         // Runs the trace on the selected mesh; `fresh` starts a new undo step, otherwise it updates the last one.
@@ -2372,6 +2401,7 @@ void Editor::finishBind() {
 }
 
 void Editor::weightsView() {
+    minPanelSize(uiScale);
     ImGui::Begin(trWindow("Weights"), &showWeights);
     int si = -1;
     Attachment* a = selectedAttachment(&si);
@@ -2479,13 +2509,13 @@ void Editor::weightsView() {
         // ---- Display ----
         ImGui::Checkbox(tr("Pies"), &showPies);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Shows colored pies for the Weights tool, indicating bone influences\nHotkey: <none>  Weights - Pies"));
-        ImGui::SameLine();
+        sameLineIfFits(ImGui::GetFrameHeight() + ImGui::CalcTextSize(tr("Overlay")).x + ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::Checkbox(tr("Overlay"), &showOverlay);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Shows a color overlay indicating the influence of the bones\nHotkey: <none>  Weights - Overlay"));
-        ImGui::SameLine();
+        sameLineIfFits(ImGui::GetFrameHeight() + ImGui::CalcTextSize(tr("Selected")).x + ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::Checkbox(tr("Selected"), &showSelectedOnly);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Shows pies and overlay only for the selected vertices and bones\nHotkey: <none>  Weights - Selected"));
-        ImGui::SameLine();
+        sameLineIfFits(ImGui::GetFrameHeight() + ImGui::CalcTextSize(tr("Heat map")).x + ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::Checkbox(tr("Heat map"), &showHeat);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Colours the mesh by the weight of the bones selected in the Bones list: blue none, green half, red full"));
         if (showHeat) {
@@ -2583,7 +2613,9 @@ void Editor::weightsView() {
         }
         if (meshSelection.empty()) ImGui::TextDisabled(tr("No vertices selected: the brush affects all vertices."));
         else ImGui::TextDisabled("%d vertex%s selected.", (int)meshSelection.size(), meshSelection.size() == 1 ? "" : "es");
+        ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled(tr("Ctrl+A selects all vertices; Ctrl+C / Ctrl+V copy and paste weights."));
+        ImGui::PopTextWrapPos();
         ImGui::Separator();
     } else {
         ImGui::TextDisabled("Mesh %s is not weighted. Bind it to bones to start.", a->name.c_str());

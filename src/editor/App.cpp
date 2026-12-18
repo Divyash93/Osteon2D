@@ -127,6 +127,18 @@ void Editor::beforeNewFrame() {
     if (doc.mode == layoutMode) return;
     int o = (int)layoutMode, n = (int)doc.mode;
     layoutIni[o] = ImGui::SaveIniSettingsToMemory();
+    // A panel docked in this mode that the other mode's layout has never seen would come up floating in the way.
+    redock.clear();
+    const ImGuiWindow* vw = ImGui::FindWindowByName(trWindow("Viewport"));
+    redockShowViewport = vw && vw->DockTabIsVisible;
+    const std::pair<const char*, bool> tools[] = {{"State Machine", showStateMachine}, {"Root Motion", showRootMotion}, {"Reference Layers", showReferences}, {"Animation Layers", showAnimLayers}};
+    for (const auto& [name, open] : tools) {
+        const ImGuiWindow* w = open ? ImGui::FindWindowByName(trWindow(name)) : nullptr;
+        if (!w || !w->DockIsActive) continue;
+        const std::string key = "###" + std::string(name) + "]";
+        if (layoutIni[n].find(key) == std::string::npos && layoutIni[n].find("[Window][" + std::string(name) + "]") == std::string::npos)
+            redock.push_back({name, vw && w->DockId == vw->DockId});
+    }
     panelVis[o] = {showDopesheet, showGraph, showAnimations, showPreview};
     const PanelVis& v = panelVis[n];
     showDopesheet = v.dopesheet; showGraph = v.graph; showAnimations = v.animations; showPreview = v.preview;
@@ -549,7 +561,10 @@ void Editor::dockLayout(unsigned dockId) {
     ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockId, ImGui::GetMainViewport()->WorkSize);
     ImGuiID main = dockId;
-    ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.24f, nullptr, &main);
+    // The side panels keep their width when the window grows, and the first layout is made before the window is maximised:
+    // a plain share of that small window left them far too narrow, so they get a comfortable width of their own.
+    const float rightShare = std::clamp(360 * uiScale / std::max(1.0f, ImGui::GetMainViewport()->WorkSize.x), 0.24f, 0.45f);
+    ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, rightShare, nullptr, &main);
     ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.30f, nullptr, &main);
     ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.42f, nullptr, &right);
     ImGui::DockBuilderDockWindow(trWindow("Viewport"), main);
@@ -600,6 +615,83 @@ void Editor::saveKeyRemap() const {
     writeTextFile(joinPath(appDataDir(), "hotkeys_remap.txt"), out);
 }
 
+namespace {
+// The room a dock node needs so that every panel in it stays readable.
+ImVec2 dockNeed(const ImGuiDockNode* n, ImVec2 leaf) {
+    if (n->IsLeafNode()) return leaf;
+    const ImGuiDockNode *a = n->ChildNodes[0], *b = n->ChildNodes[1];
+    if (!a->IsVisible || !b->IsVisible) return dockNeed(b->IsVisible ? b : a, leaf);
+    const ImVec2 na = dockNeed(a, leaf), nb = dockNeed(b, leaf);
+    ImVec2 r(std::max(na.x, nb.x), std::max(na.y, nb.y));
+    const int ax = n->SplitAxis;
+    r[ax] = na[ax] + nb[ax] + ImGui::GetStyle().DockingSeparatorSize;
+    return r;
+}
+
+void keepDockNode(ImGuiDockNode* n, ImVec2 size, ImVec2 leaf) {
+    if (n->IsLeafNode()) return;
+    ImGuiDockNode *a = n->ChildNodes[0], *b = n->ChildNodes[1];
+    if (!a->IsVisible || !b->IsVisible) { keepDockNode(b->IsVisible ? b : a, size, leaf); return; }
+    const int ax = n->SplitAxis;
+    const float avail = size[ax] - ImGui::GetStyle().DockingSeparatorSize;
+    const float needA = dockNeed(a, leaf)[ax], needB = dockNeed(b, leaf)[ax];
+    if (avail < needA + needB) return; // no room for everything (a very small window): ImGui shares it out
+    // The same three cases as ImGui: the side next to the viewport keeps its own size, two side panels share by ratio.
+    float sa;
+    if (a->SizeRef[ax] != 0 && b->HasCentralNodeChild) sa = a->SizeRef[ax];
+    else if (b->SizeRef[ax] != 0 && a->HasCentralNodeChild) sa = avail - b->SizeRef[ax];
+    else {
+        const float sum = a->SizeRef[ax] + b->SizeRef[ax];
+        sa = sum > 0 ? avail * a->SizeRef[ax] / sum : avail / 2;
+    }
+    const float fixed = std::floor(std::clamp(sa, needA, avail - needB));
+    if (std::fabs(fixed - sa) >= 1) { a->SizeRef[ax] = fixed; b->SizeRef[ax] = avail - fixed; }
+    ImVec2 as = size, bs = size;
+    as[ax] = fixed;
+    bs[ax] = avail - fixed;
+    keepDockNode(a, as, leaf);
+    keepDockNode(b, bs, leaf);
+}
+} // namespace
+
+void Editor::keepDockSizes() {
+    const ImVec2 leaf(kPanelMinW * uiScale, kPanelMinH * uiScale);
+    ImGuiStorage& nodes = ImGui::GetCurrentContext()->DockContext.Nodes;
+    for (int i = 0; i < nodes.Data.Size; i++) {
+        ImGuiDockNode* n = (ImGuiDockNode*)nodes.Data[i].val_p;
+        if (n && n->IsRootNode() && n->IsSplitNode()) keepDockNode(n, n->IsDockSpace() ? ImGui::GetMainViewport()->WorkSize : n->Size, leaf);
+    }
+}
+
+void Editor::redockLeftovers() {
+    if (redock.empty()) return;
+    for (const auto& [name, beside] : redock) {
+        const ImGuiWindow* host = ImGui::FindWindowByName(trWindow(beside ? "Viewport" : "Properties"));
+        if (host && host->DockId) ImGui::DockBuilderDockWindow(trWindow(name.c_str()), host->DockId);
+    }
+    redock.clear();
+}
+
+void Editor::orderToolbarWindows() {
+    ImGuiWindow* vw = ImGui::FindWindowByName(trWindow("Viewport"));
+    if (!vw || !vw->Active) return;
+    ImGuiWindow* host = vw->RootWindowDockTree;
+    const ImVector<ImGuiWindow*>& all = ImGui::GetCurrentContext()->Windows;
+    auto isTool = [](const ImGuiWindow* w) { return std::strncmp(w->Name, "##tb", 4) == 0; };
+    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView"}) {
+        ImGuiWindow* tool = ImGui::FindWindowByName(name);
+        if (!tool || !tool->Active) continue;
+        if (ImGui::FindWindowDisplayIndex(tool) < ImGui::FindWindowDisplayIndex(host)) ImGui::BringWindowToDisplayFront(tool);
+        // The lowest window above the viewport: the tool panel goes right under it.
+        for (int i = ImGui::FindWindowDisplayIndex(host) + 1; i < all.Size; i++) {
+            ImGuiWindow* w = all[i];
+            if (!w->Active || isTool(w) || w->RootWindowDockTree != w) continue;
+            if (ImGui::FindWindowDisplayIndex(tool) > i) ImGui::BringWindowToDisplayBehind(tool, w);
+            break;
+        }
+    }
+}
+
 void Editor::frame(float dt) {
     if (!doc.playing && wasPlaying) stopAllAudio();
     wasPlaying = doc.playing;
@@ -643,13 +735,20 @@ void Editor::frame(float dt) {
     doc.updatePose(doc.playing ? dt * doc.speed : 0);
 
     menuBar();
+    // Panels never get squeezed to a sliver: the splitters stop at a readable size, and a saved layout that is too narrow is widened.
+    keepDockSizes();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(kPanelMinW * uiScale, kPanelMinH * uiScale));
     ImGuiID dockId = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
+    ImGui::PopStyleVar();
     static int focusDefaults = 0;
     if (resetLayout || !ImGui::DockBuilderGetNode(dockId)->IsSplitNode()) {
         dockLayout(dockId);
         resetLayout = false;
         focusDefaults = 2;
     }
+    const bool redocked = !redock.empty() && redockShowViewport;
+    redockLeftovers();
+    if (redocked) focusDefaults = std::max(focusDefaults, 2);
     shortcuts();
     dopesheetFocused = false; // the dopesheet sets it again below while it has focus (read by shortcuts() next frame)
 
@@ -738,6 +837,7 @@ void Editor::frame(float dt) {
         dl->AddText(a, theme::hex(theme::kText), status.c_str());
     }
 
+    orderToolbarWindows();
     homeWindow();
     // The start-up splash is drawn last so it sits over everything.
     splash.draw(gfx, uiScale, [](const char* url) { openUrl(url); });

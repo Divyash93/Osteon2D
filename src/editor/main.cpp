@@ -594,7 +594,13 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
     editor.beforeNewFrame();
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
-    ImGui::NewFrame();
+    {   // Floating groups of docked panels are laid out inside NewFrame: their splitters stop at a readable size too.
+        ImVec2& minSize = ImGui::GetStyle().WindowMinSize;
+        const ImVec2 was = minSize;
+        minSize = ImVec2(kPanelMinW * editor.uiScale, kPanelMinH * editor.uiScale);
+        ImGui::NewFrame();
+        minSize = was;
+    }
     editor.frame(std::min(dt, 0.1f));
     {   // --crash-test: a deliberate crash 25 s in, to try the recovery path (developer use)
         static const bool crashTest = wcsstr(GetCommandLineW(), L"--crash-test") != nullptr;
