@@ -156,6 +156,7 @@ void Editor::shutdown() {
     }
     viewRT.release();
     previewRT.release();
+    smRT.release();
     exportRT.release();
     gfx.shutdown();
 }

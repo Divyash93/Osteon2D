@@ -406,14 +406,23 @@ struct Editor {
     bool showStateMachine = false, smPlaying = false, smPlayTransition = false, smGhosts = false;
     bool smLinking = false, smSelAny = false, smPanning = false, smGraphFocused = false;
     int smSelState = -1, smSelTrans = -1, smLastSelTrans = -1, smLinkFrom = -2, smDragNode = -2, smCtxNode = -2;
-    int smBlendFrame = -10; // the frame the Blend preview section was last shown: the Preview panel then shows the blend
     float smBlendT = 0, smFromTime = 0, smPanX = 0, smPanY = 0, smCtxX = 0, smCtxY = 0;
+    float smZoom = 1;
+    bool smFitPending = false; // frame every state on the next draw (the window just opened)
+    bool smLinkDrag = false; // the transition being drawn is dragged out of a state's dot (else picked by a click)
+    int smHoverNode = -2, smCtxTrans = -1;
     StateMachineRunner smRunner;
     Skeleton smGhostFrom, smGhostTo;
     void stateMachineWindow();
-    /** Poses previewSk from the running machine or the selected transition's blend (with its own header row);
-     *  false when neither is on and the Preview plays its animation choice. */
-    bool stateMachinePreview(float dt);
+    // The State Machine window's own live preview: the running machine, the selected transition's crossfade, or the
+    // selected (else entry) state's animation.
+    Skeleton smSk;
+    AnimationState smState;
+    RenderTarget smRT;
+    float smSpeed = 1;
+    std::string smShowKey; // which state animation smState plays when the machine is stopped
+    void stateMachinePreview(float dt);       // poses smSk
+    void stateMachinePreviewPane(float height); // draws it, with a chip saying what is shown
     /** The Blend preview's faint from and to poses (inside gfx.begin/end). */
     void stateMachineGhosts(const RenderOptions& opt);
     // File > Export to Game Engine (GameExportDialog.cpp)

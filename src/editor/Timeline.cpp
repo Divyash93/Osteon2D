@@ -1764,8 +1764,7 @@ void Editor::previewView(float dt) {
     SkeletonData& d = doc.data;
     if (previewSk.needsRebuild(d)) { previewSk.build(d); previewState = AnimationState(&d); previewAnim = -1; }
     previewState.data = &d;
-    const bool machinePlays = stateMachinePreview(dt);
-    if (!machinePlays) { // the State Machine window can play the machine or a transition blend here instead
+    {
     ImGui::SetNextItemWidth(160);
     if (ImGui::BeginCombo(tr("Animation"), previewAnim >= 0 && previewAnim < (int)d.animations.size() ? d.animations[previewAnim].name.c_str() : "(setup pose)")) {
         for (size_t i = 0; i < d.animations.size(); i++)
@@ -1785,7 +1784,7 @@ void Editor::previewView(float dt) {
     previewSk.setToSetupPose();
     previewState.apply(previewSk);
     }
-    const ImVec2 travel = machinePlays ? ImVec2(0, 0) : previewTravel(); // Root Motion > Preview travel: the character walks on (RootMotionWindow.cpp)
+    const ImVec2 travel = previewTravel(); // Root Motion > Preview travel: the character walks on (RootMotionWindow.cpp)
     previewSk.x = travel.x;
     previewSk.y = travel.y;
     previewSk.update(dt * previewSpeed);
@@ -1801,7 +1800,6 @@ void Editor::previewView(float dt) {
         RenderOptions opt = renderOptions();
         opt.slotVisible = nullptr;
         gfx.begin(previewRT, (x0 + x1) / 2 + travel.x, (y0 + y1) / 2 + travel.y, z, opt);
-        stateMachineGhosts(opt);
         gfx.drawSkeleton(previewSk, [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); }, opt);
         gfx.end();
         ImGui::Image((ImTextureID)previewRT.srv, size);
