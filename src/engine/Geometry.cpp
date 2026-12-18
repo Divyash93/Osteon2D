@@ -591,6 +591,181 @@ std::vector<float> generateInteriorPoints(const std::vector<float>& hull, float 
     return out;
 }
 
+std::vector<float> softMoveFactors(const std::vector<float>& world, const std::vector<int>& selected, float radius) {
+    const int n = (int)world.size() / 2;
+    std::vector<float> f(n, 0.0f);
+    if (radius > 0)
+        for (int k = 0; k < n; k++) {
+            float best = radius * radius;
+            for (int s : selected) {
+                if (s < 0 || s >= n) continue;
+                const float dx = world[k * 2] - world[s * 2], dy = world[k * 2 + 1] - world[s * 2 + 1];
+                best = std::min(best, dx * dx + dy * dy);
+            }
+            const float t = 1 - std::sqrt(best) / radius;
+            f[k] = t * t * (3 - 2 * t);
+        }
+    for (int s : selected) if (s >= 0 && s < n) f[s] = 1;
+    return f;
+}
+
+static void hullEdges(Attachment& m) {
+    m.edges.clear();
+    for (int i = 0; i < m.hullLength; i++) { m.edges.push_back(i); m.edges.push_back((i + 1) % m.hullLength); }
+}
+
+void gridMesh(Attachment& m, const float c[8], int columns, int rows) {
+    columns = std::max(1, columns); rows = std::max(1, rows);
+    std::vector<int> idx((size_t)(columns + 1) * (rows + 1), -1);
+    m.bones.clear(); m.vertices.clear(); m.uvs.clear(); m.triangles.clear();
+    auto at = [&](int col, int row) -> int& { return idx[(size_t)row * (columns + 1) + col]; }; // row 0 is the top
+    auto add = [&](int col, int row) {
+        if (at(col, row) >= 0) return;
+        const float u = (float)col / columns, v = (float)row / rows;
+        at(col, row) = (int)m.uvs.size() / 2;
+        for (int k = 0; k < 2; k++) {
+            const float top = c[2 + k] + (c[4 + k] - c[2 + k]) * u, bottom = c[k] + (c[6 + k] - c[k]) * u;
+            m.vertices.push_back(top + (bottom - top) * v);
+        }
+        m.uvs.push_back(u); m.uvs.push_back(v);
+    };
+    // The hull first, in the order of the corners: up the left side, along the top, down the right side, back along the bottom.
+    for (int r = rows; r > 0; r--) add(0, r);
+    for (int x = 0; x < columns; x++) add(x, 0);
+    for (int r = 0; r < rows; r++) add(columns, r);
+    for (int x = columns; x > 0; x--) add(x, rows);
+    m.hullLength = (int)m.uvs.size() / 2;
+    for (int r = 1; r < rows; r++) for (int x = 1; x < columns; x++) add(x, r);
+    auto point = [&](int i) { return P2{m.vertices[i * 2], m.vertices[i * 2 + 1]}; };
+    auto tri = [&](int a, int b, int d) {
+        if (orient(point(a), point(b), point(d)) < 0) std::swap(b, d);
+        m.triangles.insert(m.triangles.end(), {a, b, d});
+    };
+    for (int r = 0; r < rows; r++)
+        for (int x = 0; x < columns; x++) { // the diagonals alternate, so the mesh bends the same way on both sides
+            const int tl = at(x, r), tr = at(x + 1, r), bl = at(x, r + 1), br = at(x + 1, r + 1);
+            if ((x + r) % 2 == 0) { tri(tl, tr, br); tri(tl, br, bl); }
+            else { tri(tl, tr, bl); tri(tr, br, bl); }
+        }
+    m.worldVerticesLength = (int)m.vertices.size();
+    hullEdges(m);
+}
+
+bool gridInsideHull(Attachment& m, int columns, int rows) {
+    const int h = m.hullLength;
+    if (m.isWeighted() || h < 3 || (int)m.uvs.size() < h * 2 || (int)m.vertices.size() < h * 2 || columns < 1 || rows < 1) return false;
+    const std::vector<float> local(m.vertices.begin(), m.vertices.begin() + h * 2), uv(m.uvs.begin(), m.uvs.begin() + h * 2);
+    const std::vector<int> tris = triangulateMesh(local, h);
+    float x0 = uv[0], x1 = uv[0], y0 = uv[1], y1 = uv[1];
+    for (int i = 1; i < h; i++) {
+        x0 = std::min(x0, uv[i * 2]); x1 = std::max(x1, uv[i * 2]);
+        y0 = std::min(y0, uv[i * 2 + 1]); y1 = std::max(y1, uv[i * 2 + 1]);
+    }
+    if (x1 - x0 < 1e-6f || y1 - y0 < 1e-6f) return false;
+    std::vector<P2> cells; // the outline measured in cells, so "too close to the edge" means the same both ways
+    for (int i = 0; i < h; i++) cells.push_back({(double)(uv[i * 2] - x0) / (x1 - x0) * columns, (double)(uv[i * 2 + 1] - y0) / (y1 - y0) * rows});
+    m.vertices = local; m.uvs = uv;
+    for (int r = 1; r < rows; r++)
+        for (int x = 1; x < columns; x++) {
+            const float u = x0 + (x1 - x0) * x / columns, v = y0 + (y1 - y0) * r / rows;
+            if (!pointInPolygon(uv, u, v)) continue;
+            bool clear = true;
+            for (int i = 0; i < h && clear; i++) clear = pointSegmentDist({(double)x, (double)r}, cells[i], cells[(i + 1) % h]) >= 0.3;
+            float p[2];
+            if (!clear || !interpolateUv(uv, local, tris, u, v, p)) continue;
+            m.vertices.push_back(p[0]); m.vertices.push_back(p[1]);
+            m.uvs.push_back(u); m.uvs.push_back(v);
+        }
+    m.worldVerticesLength = (int)m.vertices.size();
+    m.triangles = triangulateMesh(m.vertices, h);
+    hullEdges(m);
+    return true;
+}
+
+std::vector<DeformSource> subdivideMesh(Attachment& m) {
+    const int n = m.vertexCount(), h = m.hullLength;
+    const Attachment old = m;
+    std::map<std::pair<int, int>, int> mid; // an edge of the old mesh -> its new middle vertex
+    auto key = [](int a, int b) { return std::make_pair(std::min(a, b), std::max(a, b)); };
+    std::vector<std::pair<int, int>> from; // each new vertex: an old one (second = -1), or the middle of two
+    std::vector<int> moved(n, -1);
+    for (int i = 0; i < h; i++) {
+        moved[i] = (int)from.size(); from.push_back({i, -1});
+        mid[key(i, (i + 1) % h)] = (int)from.size(); from.push_back({i, (i + 1) % h});
+    }
+    for (int i = h; i < n; i++) { moved[i] = (int)from.size(); from.push_back({i, -1}); }
+    for (size_t t = 0; t + 2 < old.triangles.size(); t += 3)
+        for (int e = 0; e < 3; e++) {
+            const int a = old.triangles[t + e], b = old.triangles[t + (e + 1) % 3];
+            if (mid.emplace(key(a, b), (int)from.size()).second) from.push_back({a, b});
+        }
+    // Where each vertex's influences start in the old arrays (weighted meshes).
+    std::vector<int> boneAt(n), infAt(n);
+    if (old.isWeighted())
+        for (int i = 0, b = 0, f = 0; i < n; i++) { boneAt[i] = b; infAt[i] = f; f += old.bones[b]; b += old.bones[b] + 1; }
+    std::vector<DeformSource> sources;
+    m.vertices.clear(); m.uvs.clear(); m.bones.clear();
+    for (auto [a, b] : from) {
+        for (int k = 0; k < 2; k++) m.uvs.push_back(b < 0 ? old.uvs[a * 2 + k] : (old.uvs[a * 2 + k] + old.uvs[b * 2 + k]) / 2);
+        if (!old.isWeighted()) {
+            for (int k = 0; k < 2; k++) m.vertices.push_back(b < 0 ? old.vertices[a * 2 + k] : (old.vertices[a * 2 + k] + old.vertices[b * 2 + k]) / 2);
+            sources.push_back(b < 0 ? DeformSource{a, -1, 1, 0} : DeformSource{a, b, 0.5f, 0.5f});
+            continue;
+        }
+        // Weighted: each bone gets the mean of its two weights, at the point that keeps the vertex midway in every pose.
+        struct Inf { int bone; DeformSource s; float w; };
+        std::vector<Inf> inf;
+        for (int q = 0; q < old.bones[boneAt[a]]; q++) {
+            const int f = infAt[a] + q;
+            inf.push_back({old.bones[boneAt[a] + 1 + q], {f, -1, 1, 0}, old.vertices[f * 3 + 2] * (b < 0 ? 1.0f : 0.5f)});
+        }
+        if (b >= 0)
+            for (int q = 0; q < old.bones[boneAt[b]]; q++) {
+                const int f = infAt[b] + q, bone = old.bones[boneAt[b] + 1 + q];
+                const float w = old.vertices[f * 3 + 2] * 0.5f;
+                auto it = std::find_if(inf.begin(), inf.end(), [&](const Inf& i) { return i.bone == bone && i.s.b < 0; });
+                if (it == inf.end()) { inf.push_back({bone, {f, -1, 1, 0}, w}); continue; }
+                const float sum = it->w + w;
+                it->s = {it->s.a, f, sum > 0 ? it->w / sum : 0.5f, sum > 0 ? w / sum : 0.5f};
+                it->w = sum;
+            }
+        m.bones.push_back((int)inf.size());
+        for (const Inf& i : inf) {
+            m.bones.push_back(i.bone);
+            for (int k = 0; k < 2; k++)
+                m.vertices.push_back(old.vertices[i.s.a * 3 + k] * i.s.wa + (i.s.b >= 0 ? old.vertices[i.s.b * 3 + k] * i.s.wb : 0));
+            m.vertices.push_back(i.w);
+            sources.push_back(i.s);
+        }
+    }
+    m.worldVerticesLength = (int)from.size() * 2;
+    m.hullLength = h * 2;
+    m.triangles.clear();
+    for (size_t t = 0; t + 2 < old.triangles.size(); t += 3) {
+        const int a = old.triangles[t], b = old.triangles[t + 1], c = old.triangles[t + 2];
+        const int ab = mid[key(a, b)], bc = mid[key(b, c)], ca = mid[key(c, a)];
+        m.triangles.insert(m.triangles.end(), {moved[a], ab, ca, ab, moved[b], bc, ca, bc, moved[c], ab, bc, ca});
+    }
+    m.edges.clear();
+    for (size_t e = 0; e + 1 < old.edges.size(); e += 2) {
+        const int a = old.edges[e], b = old.edges[e + 1];
+        if (a < 0 || b < 0 || a >= n || b >= n) continue;
+        auto it = mid.find(key(a, b));
+        if (it == mid.end()) m.edges.insert(m.edges.end(), {moved[a], moved[b]});
+        else m.edges.insert(m.edges.end(), {moved[a], it->second, it->second, moved[b]});
+    }
+    return sources;
+}
+
+std::vector<float> remapDeform(const std::vector<float>& d, const std::vector<DeformSource>& sources) {
+    std::vector<float> out;
+    if (d.empty()) return out;
+    for (const DeformSource& s : sources)
+        for (int k = 0; k < 2; k++)
+            out.push_back(d[s.a * 2 + k] * s.wa + (s.b >= 0 ? d[s.b * 2 + k] * s.wb : 0));
+    return out;
+}
+
 // Least-squares affine map dst = M * (src, 1) over matching points (exact for an unedited mesh). cx/cy: x and y rows.
 bool fitAffine(const std::vector<float>& src, const std::vector<float>& dst, int n, double cx[3], double cy[3]) {
     double sx[3][3] = {}, rx[3] = {}, ry[3] = {};

@@ -608,6 +608,38 @@ void Document::dropMeshBindings(int slot, Attachment& mesh) {
     dropDeformKeys(slot, mesh.name);
 }
 
+bool Document::subdivideMesh(int slot, const std::string& name) {
+    int owner = -1;
+    for (int s : {skin, 0})
+        if (owner < 0 && s >= 0 && s < (int)data.skins.size() && data.skins[s].get(slot, name)) owner = s;
+    if (owner < 0) return false;
+    {
+        const Attachment& a = *data.skins[owner].get(slot, name);
+        if (a.type != AttachmentType::Mesh || a.triangles.empty() || a.hullLength < 3 || a.vertexCount() > 2500) return false;
+    }
+    checkpoint("Subdivide mesh");
+    Attachment& a = *data.skins[owner].get(slot, name);
+    const size_t oldLength = (size_t)a.deformLength();
+    const std::vector<DeformSource> sources = osteon::subdivideMesh(a);
+    // The deform keys of this mesh, and of the linked meshes that share its geometry.
+    const std::string ownerName = data.skins[owner].name;
+    auto shares = [&](const std::string& skinName, const std::string& att) {
+        if (att == name && skinName == ownerName) return true;
+        for (const Skin& s : data.skins)
+            if (const Attachment* l = s.name == skinName ? s.get(slot, att) : nullptr)
+                return l->type == AttachmentType::LinkedMesh && l->parentMesh == name && (l->parentSkin.empty() ? owner == 0 : l->parentSkin == ownerName);
+        return false;
+    };
+    for (Animation& an : data.animations)
+        for (Timeline& t : an.timelines)
+            if (t.type == TimelineType::Deform && t.target == slot && shares(t.skin, t.attachment))
+                for (Key& k : t.keys) if (k.deform.size() == oldLength) k.deform = remapDeform(k.deform, sources);
+    for (auto& [at, p] : pendingDeform)
+        if (at.first == slot && shares(p.skin, at.second) && p.offsets.size() == oldLength) p.offsets = remapDeform(p.offsets, sources);
+    updatePose();
+    return true;
+}
+
 bool Document::deleteMeshVertices(int slot, const std::string& name, std::vector<int> idx) {
     Attachment* a = nullptr;
     for (int s : {skin, 0})

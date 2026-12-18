@@ -435,7 +435,7 @@ void Skeleton::setSlotsToSetupPose() {
         s.color = sd.color;
         s.hasDark = sd.hasDark;
         s.dark = sd.dark;
-        if (s.attachment != sd.attachment) { s.deform.clear(); s.deformFor.clear(); }
+        s.deform.clear(); s.deformFor.clear(); // the setup pose has no deform, whatever was shown before
         s.attachment = sd.attachment;
         s.sequenceIndex = -1;
     }

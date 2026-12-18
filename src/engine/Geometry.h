@@ -56,6 +56,27 @@ std::vector<float> generateInteriorPoints(const std::vector<float>& hull, float 
  */
 std::vector<float> generateVertices(const std::vector<float>& vertices, int hullLength, const std::vector<int>& triangles);
 
+/**
+ * Soft move: how far each vertex follows when the selected ones are dragged: 1 for the selected, falling smoothly to 0 at
+ * `radius` from the nearest of them. `world` is [x,y]*n.
+ */
+std::vector<float> softMoveFactors(const std::vector<float>& world, const std::vector<int>& selected, float radius);
+
+/** Replaces a mesh with an even grid of columns x rows cells over `corners` (BL, TL, TR, BR). The edge points are the hull. */
+void gridMesh(Attachment& mesh, const float corners[8], int columns, int rows);
+/** Keeps an unweighted mesh's outline and fills it with the points of an even grid (in image space) that lie inside it. */
+bool gridInsideHull(Attachment& mesh, int columns, int rows);
+
+/** Where a float pair of a deform key comes from after subdivideMesh: the weighted sum of up to two old pairs (-1 = unused). */
+struct DeformSource { int a = -1, b = -1; float wa = 1, wb = 0; };
+/**
+ * Splits every triangle into four. The shape, the UVs and the weights stay exactly as they were, in every pose.
+ * Returns, for each float pair of the new deform keys, the old pairs it is made of.
+ */
+std::vector<DeformSource> subdivideMesh(Attachment& mesh);
+/** A deform key of the old mesh, for the subdivided one. */
+std::vector<float> remapDeform(const std::vector<float>& deform, const std::vector<DeformSource>& map);
+
 /** Least-squares affine map dst = M * (src, 1) over n matching points (src and dst are [x,y]*n); cx and cy are the two rows. */
 bool fitAffine(const std::vector<float>& src, const std::vector<float>& dst, int n, double cx[3], double cy[3]);
 

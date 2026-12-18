@@ -110,3 +110,80 @@ TEST(mesh_unchecked_turns_back_into_a_region_where_the_image_was) {
     CHECK_NEAR(b->rotation, 25, 1e-2);
     CHECK(b->vertices.empty());
 }
+
+// Subdividing must change nothing you can see: in a deformed, posed frame every old vertex stays put and every new one is
+// in the middle of an old edge.
+static void checkSubdivide(bool weighted) {
+    Document doc = meshDoc();
+    BoneData b; b.name = "arm"; b.parent = 0; b.x = 20; b.length = 40;
+    doc.data.bones.push_back(b);
+    doc.updatePose();
+    if (weighted) bindWeights(*mesh(doc), doc.sk, 0, {0, 1});
+    doc.data.animations.push_back({});
+    Animation& an = doc.data.animations[0];
+    an.name = "a";
+    Timeline t;
+    t.type = TimelineType::Deform; t.target = 0; t.skin = doc.data.skins[0].name; t.attachment = "m";
+    Key k;
+    for (int i = 0; i < mesh(doc)->deformLength(); i++) k.deform.push_back((float)((i * 7) % 11) - 5);
+    t.keys.push_back(k);
+    an.timelines.push_back(t);
+
+    auto world = [&](const Attachment& m) {
+        doc.sk.bones[1].rotation = 40;
+        doc.sk.updateWorldTransform();
+        Slot& s = doc.sk.slots[0];
+        s.deform = doc.data.animations[0].timelines[0].keys[0].deform;
+        s.deformFor = "m";
+        std::vector<float> out;
+        CHECK(doc.sk.worldVertices(s, m, out));
+        return out;
+    };
+    const Attachment before = *mesh(doc);
+    const std::vector<float> w0 = world(before);
+    const size_t steps = doc.undoStack.size();
+    CHECK(doc.subdivideMesh(0, "m"));
+    CHECK(doc.undoStack.size() == steps + 1);
+    const Attachment after = *mesh(doc);
+    CHECK(after.isWeighted() == weighted);
+    CHECK(after.hullLength == before.hullLength * 2);
+    CHECK(after.triangles.size() == before.triangles.size() * 4);
+    CHECK((int)doc.data.animations[0].timelines[0].keys[0].deform.size() == after.deformLength());
+    const std::vector<float> w1 = world(after);
+    auto has = [&](float x, float y) {
+        for (size_t i = 0; i + 1 < w1.size(); i += 2) if (std::fabs(w1[i] - x) < 1e-2f && std::fabs(w1[i + 1] - y) < 1e-2f) return true;
+        return false;
+    };
+    for (size_t i = 0; i + 1 < w0.size(); i += 2) CHECK(has(w0[i], w0[i + 1]));
+    for (size_t i = 0; i + 2 < before.triangles.size(); i += 3)
+        for (int e = 0; e < 3; e++) {
+            const int p = before.triangles[i + e], q = before.triangles[i + (e + 1) % 3];
+            CHECK(has((w0[p * 2] + w0[q * 2]) / 2, (w0[p * 2 + 1] + w0[q * 2 + 1]) / 2));
+        }
+    doc.undo();
+    CHECK(mesh(doc)->vertexCount() == before.vertexCount());
+    CHECK((int)doc.data.animations[0].timelines[0].keys[0].deform.size() == before.deformLength());
+}
+
+TEST(mesh_subdivide_keeps_shape_and_deform_keys) { checkSubdivide(false); }
+TEST(mesh_subdivide_keeps_weights) { checkSubdivide(true); }
+
+// An unkeyed vertex move is only shown until the time changes; then the mesh goes back to what the keys say.
+TEST(mesh_unkeyed_deform_goes_away_when_the_time_changes) {
+    Document doc = meshDoc();
+    doc.data.animations.push_back({});
+    doc.data.animations[0].name = "a";
+    doc.setMode(Mode::Animate);
+    doc.autoKey = false;
+    doc.updatePose();
+    std::vector<float> before, moved, after;
+    CHECK(doc.sk.worldVertices(doc.sk.slots[0], *mesh(doc), before));
+    doc.setDeform(0, "m", std::vector<float>(mesh(doc)->deformLength(), 5.0f));
+    doc.updatePose();
+    CHECK(doc.sk.worldVertices(doc.sk.slots[0], *mesh(doc), moved));
+    CHECK_NEAR(moved[0], before[0] + 5, 1e-3);
+    doc.setTime(0.5f);
+    doc.updatePose();
+    CHECK(doc.sk.worldVertices(doc.sk.slots[0], *mesh(doc), after));
+    CHECK(after == before);
+}

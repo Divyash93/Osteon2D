@@ -125,7 +125,14 @@ struct Editor {
     void resetMeshColors() { meshDotColor = {1.0f, 1.0f, 1.0f, 0.90f}; meshSelColor = {1.0f, 0.78f, 0.16f, 1.0f}; meshTriColor = {1.0f, 1.0f, 1.0f, 0.47f}; meshHullColor = {0.27f, 0.82f, 0.92f, 1.0f}; }
     bool meshDim = false, meshIsolate = false; // Edit Mesh "Dim" (dim the image) and "Isolate" (hide other attachments)
     TraceOptions trace;                        // Trace settings: Detail, Concavity, Refinement, Alpha threshold, Padding
-    int pendingWeightOp = 0;                   // Generate/Reset/Trace/New waiting for Remove weights (1..4)
+    int pendingWeightOp = 0;                   // Generate/Reset/Trace/New/Grid waiting for Remove weights (1..5)
+    bool meshSoft = false;                     // Soft move: vertices near the dragged ones follow (Shift turns it on for one drag)
+    float meshSoftRadius = 30;                 // its radius, in percent of the mesh's longer side
+    float softRadiusWorld(const std::vector<float>& world) const;
+    std::vector<float> softFactors(const std::vector<float>& world, const std::vector<int>& selected) const; // 0..1 per vertex
+    int gridColumns = 4, gridRows = 4;         // Grid: cells across and down
+    bool gridKeepOutline = false;
+    std::vector<float> gridVerts;              // the last grid made: while the mesh still is that grid, the sliders update it
     bool traceLive = false;                    // after Trace, the sliders re-trace as they move
     std::vector<Vec2> newHull;                 // New: hull vertices placed so far (local to the slot's bone)
     void meshBeginNew();
@@ -180,6 +187,9 @@ struct Editor {
         double worldToUvX[3] = {}, worldToUvY[3] = {}, uvToWorldX[3] = {}, uvToWorldY[3] = {};
         std::vector<float> startWorld0;                   // the vertices' world positions when the drag began
         std::vector<float> deformBase;
+        int grabbed = -1;                                 // the mesh vertex under the mouse when the drag began
+        bool shiftClick = false;                          // Shift was down: a click adds / removes the vertex, a drag moves softly
+        std::vector<float> softWorld;                     // every vertex's world position at the start, for the soft radius
     } drag;
     bool pickParent = false; // "Set Parent" (P): next bone click becomes the parent
     int pickConstraint = 0;  // New > IK (1) / Transform (2) Constraint: next bone click becomes the target
@@ -258,7 +268,10 @@ struct Editor {
     bool previewLoop = true;
 
     // Settings.
-    float uiScale = 1;
+    float uiScale = 1;         // everything in the UI is sized by this: the display scale times Settings > UI scale
+    float displayScale = 1;    // what Windows uses for this monitor
+    int uiPercent = 100;       // Settings > User interface > UI scale
+    void syncUiScale();        // applies a change of either, between frames
     Color bgA{0.318f, 0.318f, 0.318f, 1}, bgB{0.337f, 0.337f, 0.337f, 1}; // Spine's #515151 / #565656
 
     std::string status;

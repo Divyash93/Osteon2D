@@ -91,6 +91,9 @@ A plain image only moves stiffly with its bone. A **mesh** can bend, which suits
 
 1. Select an image attachment and open **Mesh Tools** (Alt+E).
 2. Use **Trace** to make the outline from the image (adjust Detail, Concavity and Refinement), or **New** to click the outline yourself, then **Generate** to fill it with triangles. **Modify**, **Create** and **Delete** edit single vertices. **Apply** keeps the result.
+   - **Grid** makes an even mesh in one click: **2 x 2** up to **16 x 16** cells, or any size with **Columns** and **Rows**. Tick **Keep outline** to fill a traced outline with the grid instead of using the whole image rectangle.
+   - **Subdivide** splits every triangle into four when you need more detail. Weights and deform keys are kept.
+   - **Soft move** makes the vertices near the one you drag follow it smoothly, so you can pull a mesh into round shapes. Hold **Shift** while dragging to use it for a single move, in Setup or Animate mode. The mouse wheel changes the radius during the drag, and a ring shows how far it reaches.
 3. Open **Weights** (Alt+W), select the bones that should move the mesh, and click **Bind**.
 4. **Auto** spreads the weights by distance. Fix them with **Direct** or **Brush** painting, then **Smooth** and **Prune**. Vertices with too many bones get a warning ring.
 5. Tick **Heat map** to see how strongly the bones selected in the Bones list hold the mesh: blue is none, green half and red full. It shows at a glance where a weight fades too fast or leaks into the wrong part.
@@ -177,6 +180,7 @@ A **hitbox** deals damage and a **hurtbox** takes it. Both are bounding boxes wi
 ## 9. Save and stay safe
 
 - **Ctrl+S** saves an `.ost` project, **Ctrl+Shift+S** saves a copy under a new name.
+- **UI scale** (Settings > User interface) makes text, buttons and panels smaller or larger, from 75% to 200%.
 - **Auto-save** writes a recovery copy every 30 seconds while there are unsaved changes (Settings > Files). If Osteon closes unexpectedly, it offers that copy the next time it starts, and writes a crash report you can attach to a bug report.
 - **File > Project History...** lists the copies kept by each save. **Restore this version** opens one as unsaved changes; your file only changes when you save.
 - Every edit can be undone: Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y to redo.

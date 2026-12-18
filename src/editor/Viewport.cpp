@@ -399,12 +399,31 @@ void Editor::drawOverlay(ImDrawList* dl) {
             } else if (wireOnly) {
                 for (int k = 0; k < g->vertexCount(); k++) dl->AddCircleFilled(toScreen({v[k * 2], v[k * 2 + 1]}), 2.5f, IM_COL32(255, 255, 255, 140));
             } else if (editing) {
+                // Soft move: a ring shows the radius and the dots that will follow take on the selected colour.
+                std::vector<float> follow;
+                if ((meshSoft || ImGui::GetIO().KeyShift) && selSlot == si && meshMode != MeshMode::Delete && meshMode != MeshMode::New) {
+                    const bool dragging = drag.active && drag.kind == 5 && (int)drag.softWorld.size() >= g->vertexCount() * 2;
+                    int c = dragging ? drag.grabbed : -1;
+                    if (!drag.active && vpHovered)
+                        for (int k = 0; k < g->vertexCount(); k++)
+                            if (dist(toScreen({v[k * 2], v[k * 2 + 1]}), ImGui::GetMousePos()) < 7) c = k;
+                    if (c >= 0 && c < g->vertexCount()) {
+                        const std::vector<float>& from = dragging ? drag.softWorld : v;
+                        const bool inSel = std::find(meshSelection.begin(), meshSelection.end(), c) != meshSelection.end();
+                        follow = softFactors(from, inSel ? meshSelection : std::vector<int>{c});
+                        dl->AddCircle(toScreen({v[c * 2], v[c * 2 + 1]}), softRadiusWorld(from) * zoom, ImGui::ColorConvertFloat4ToU32(ImVec4(meshSelColor.x, meshSelColor.y, meshSelColor.z, 0.55f)), 64, 1.5f);
+                    }
+                }
+                auto blend = [&](float f) {
+                    const ImVec4 &d0 = meshDotColor, &d1 = meshSelColor;
+                    return ImGui::ColorConvertFloat4ToU32(ImVec4(d0.x + (d1.x - d0.x) * f, d0.y + (d1.y - d0.y) * f, d0.z + (d1.z - d0.z) * f, d0.w + (d1.w - d0.w) * f));
+                };
                 for (int k = 0; k < g->vertexCount(); k++) {
                     ImVec2 p = toScreen({v[k * 2], v[k * 2 + 1]});
                     bool vs = std::find(meshSelection.begin(), meshSelection.end(), k) != meshSelection.end();
-                    ImU32 col = ImGui::ColorConvertFloat4ToU32(vs ? meshSelColor : meshDotColor);
-                    dl->AddCircleFilled(p, vs ? 4.5f : 3.5f, col);
-                    dl->AddCircle(p, vs ? 4.5f : 3.5f, IM_COL32(0, 0, 0, 200));
+                    const float f = vs ? 1.0f : k < (int)follow.size() ? follow[k] : 0.0f, r = 3.5f + f;
+                    dl->AddCircleFilled(p, r, blend(f));
+                    dl->AddCircle(p, r, IM_COL32(0, 0, 0, 200));
                 }
                 if (meshMode == MeshMode::New && selSlot == si) { // the hull being placed
                     const Bone& sb = doc.sk.bones[d.slots[si].bone];
@@ -699,6 +718,21 @@ static bool meshWorld(Document& doc, int slot, const Attachment& a, std::vector<
     return doc.sk.worldVertices(doc.sk.slots[slot], a, out);
 }
 
+// The radius is a share of the mesh's longer side, so one setting suits a small hand and a big cape alike.
+float Editor::softRadiusWorld(const std::vector<float>& w) const {
+    if (w.size() < 2) return 0;
+    float x0 = w[0], x1 = w[0], y0 = w[1], y1 = w[1];
+    for (size_t k = 2; k + 1 < w.size(); k += 2) {
+        x0 = std::min(x0, w[k]); x1 = std::max(x1, w[k]);
+        y0 = std::min(y0, w[k + 1]); y1 = std::max(y1, w[k + 1]);
+    }
+    return std::max(x1 - x0, y1 - y0) * meshSoftRadius / 100;
+}
+
+std::vector<float> Editor::softFactors(const std::vector<float>& w, const std::vector<int>& selected) const {
+    return softMoveFactors(w, selected, softRadiusWorld(w));
+}
+
 void Editor::viewportInput() {
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 mouse = io.MousePos;
@@ -732,7 +766,9 @@ void Editor::viewportInput() {
         }
         return;
     }
-    if (vpHovered && io.MouseWheel != 0) {
+    if (io.MouseWheel != 0 && drag.active && drag.kind == 5 && (meshSoft || io.KeyShift)) { // during a soft move the wheel sets the radius
+        meshSoftRadius = clampf(meshSoftRadius * std::pow(1.15f, io.MouseWheel), 2, 150);
+    } else if (vpHovered && io.MouseWheel != 0) {
         float f = std::pow(1.15f, io.MouseWheel);
         float nz = clampf(zoom * f, 0.01f, 64);
         // Keep the point under the cursor fixed.
@@ -888,11 +924,11 @@ void Editor::viewportInput() {
 
         // Mesh dots are handles, as in Spine: on the selected mesh, or on the mesh under the cursor (whose dots
         // are showing), dragging a dot moves that vertex. Setup mode edits the mesh; Animate mode keys a deform.
-        if (!meshEditing && !add) {
+        if (!meshEditing && !io.KeyCtrl) {
             int ms = -1;
             const Attachment* ma = nullptr;
             if (selAtt && selAtt->type == AttachmentType::Mesh && selSlot >= 0) { ms = selSlot; ma = selAtt; }
-            else if (hoverSlot >= 0 && hoverSlot < (int)doc.sk.slots.size()) {
+            else if (!add && hoverSlot >= 0 && hoverSlot < (int)doc.sk.slots.size()) {
                 const Attachment* h = doc.sk.attachmentFor(doc.sk.slots[hoverSlot]);
                 if (h && h->type == AttachmentType::Mesh) { ms = hoverSlot; ma = h; }
             }
@@ -909,6 +945,8 @@ void Editor::viewportInput() {
                     doc.beginEdit(doc.mode == Mode::Setup ? "Move vertices" : "Deform");
                     drag.active = true;
                     drag.kind = 5;
+                    drag.grabbed = k;
+                    drag.softWorld = wv;
                     drag.startAtt = *selAtt;
                     drag.attachment = doc.primary();
                     return;
@@ -1128,15 +1166,19 @@ void Editor::viewportInput() {
                 return;
             }
             if (hit >= 0) {
-                if (add) {
+                if (io.KeyCtrl) {
                     auto it = std::find(meshSelection.begin(), meshSelection.end(), hit);
                     if (it == meshSelection.end()) meshSelection.push_back(hit); else meshSelection.erase(it);
+                } else if (io.KeyShift) {
+                    drag.shiftClick = true; // a click adds or removes it (on release); a drag moves it with its neighbours
                 } else if (std::find(meshSelection.begin(), meshSelection.end(), hit) == meshSelection.end()) {
                     meshSelection = {hit};
                 }
                 doc.beginEdit(doc.mode == Mode::Setup ? "Move vertices" : "Deform");
                 drag.active = true;
                 drag.kind = 5;
+                drag.grabbed = hit;
+                drag.softWorld = wv;
                 drag.editMeshMove = true; // inside Edit Mesh a moved vertex slides over the image
                 drag.startAtt = *selAtt;
                 drag.attachment = doc.primary();
@@ -1363,8 +1405,22 @@ void Editor::viewportInput() {
     if (drag.kind == 5) { // move mesh vertices
         int si;
         Attachment* a = selectedAttachment(&si);
+        if (drag.shiftClick && (drag.moved || !down)) {
+            auto it = std::find(meshSelection.begin(), meshSelection.end(), drag.grabbed);
+            if (drag.moved) { if (it == meshSelection.end()) meshSelection = {drag.grabbed}; }
+            else if (it == meshSelection.end()) meshSelection.push_back(drag.grabbed);
+            else meshSelection.erase(it);
+            drag.shiftClick = false;
+        }
         if (a && drag.moved) {
             Vec2 delta = mw - drag.startWorld;
+            // How far each vertex goes along: the selected ones all the way, their neighbours less and less with Soft move or Shift.
+            std::map<int, float> follow;
+            for (int k : meshSelection) follow[k] = 1;
+            if ((meshSoft || io.KeyShift) && (int)drag.softWorld.size() == a->vertexCount() * 2) {
+                const std::vector<float> f = softFactors(drag.softWorld, meshSelection);
+                for (int k = 0; k < (int)f.size(); k++) if (f[k] > 0) follow[k] = f[k];
+            }
             const Attachment& s = drag.startAtt;
             if (doc.mode == Mode::Setup) {
                 *a = s;
@@ -1390,10 +1446,10 @@ void Editor::viewportInput() {
                 }
                 // Where each selected vertex ends up (world), with its new UV.
                 std::map<int, Vec2> moveBy;
-                for (int k : meshSelection) {
-                    Vec2 d = delta;
+                for (auto [k, f] : follow) {
+                    Vec2 d = delta * f;
                     if (drag.uvFitOk && k < s.vertexCount()) {
-                        double wx = drag.startWorld0[k * 2] + delta.x, wy = drag.startWorld0[k * 2 + 1] + delta.y;
+                        double wx = drag.startWorld0[k * 2] + d.x, wy = drag.startWorld0[k * 2 + 1] + d.y;
                         float u = clampf((float)(drag.worldToUvX[0] * wx + drag.worldToUvX[1] * wy + drag.worldToUvX[2]), 0, 1);
                         float vv = clampf((float)(drag.worldToUvY[0] * wx + drag.worldToUvY[1] * wy + drag.worldToUvY[2]), 0, 1);
                         a->uvs[k * 2] = u; a->uvs[k * 2 + 1] = vv;
@@ -1437,18 +1493,18 @@ void Editor::viewportInput() {
                 if (!a->isWeighted()) {
                     const Bone& b = doc.sk.bones[slot.bone];
                     Vec2 o = b.worldToLocal({b.worldX, b.worldY}), d2 = b.worldToLocal(Vec2(b.worldX, b.worldY) + delta);
-                    for (int v : meshSelection) { nd[v * 2] += d2.x - o.x; nd[v * 2 + 1] += d2.y - o.y; }
+                    for (auto [v, f] : follow) { nd[v * 2] += (d2.x - o.x) * f; nd[v * 2 + 1] += (d2.y - o.y) * f; }
                 } else {
                     size_t bi = 0, fi = 0;
                     for (int v = 0; v < a->vertexCount(); v++) {
                         int n = a->bones[bi++];
-                        bool sel = std::find(meshSelection.begin(), meshSelection.end(), v) != meshSelection.end();
+                        const auto fo = follow.find(v);
                         for (int q = 0; q < n; q++, bi++, fi += 2) {
-                            if (!sel) continue;
+                            if (fo == follow.end()) continue;
                             const Bone& b = doc.sk.bones[a->bones[bi]];
                             Vec2 o = b.worldToLocal({b.worldX, b.worldY}), d2 = b.worldToLocal(Vec2(b.worldX, b.worldY) + delta);
-                            nd[fi] += d2.x - o.x;
-                            nd[fi + 1] += d2.y - o.y;
+                            nd[fi] += (d2.x - o.x) * fo->second;
+                            nd[fi + 1] += (d2.y - o.y) * fo->second;
                         }
                     }
                 }

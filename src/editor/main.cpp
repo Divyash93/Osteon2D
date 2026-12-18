@@ -124,8 +124,7 @@ static LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_DPICHANGED: // moved to a monitor with a different display scale, or the scale was changed in Windows settings
         if (g_editor) {
             const float scale = HIWORD(wParam) / 96.0f;
-            g_editor->uiScale = scale;
-            osteon::applyUiTheme(scale, osteon::gLightUi); // spacing and font size follow the new scale
+            g_editor->displayScale = scale; // spacing and font size follow it on the next frame (syncUiScale)
             const RECT* r = (const RECT*)lParam;
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
@@ -531,12 +530,13 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
     Editor editor;
     g_editor = &editor;
     editor.hwnd = hwnd;
-    editor.uiScale = dpi;
+    editor.uiScale = editor.displayScale = dpi;
     if (!editor.gfx.init(g_device, g_ctx)) {
         MessageBoxW(nullptr, L"Failed to initialise the renderer (shader compilation).", L"Osteon", MB_ICONERROR);
         return 1;
     }
     editor.init();
+    editor.syncUiScale();
     if (g_afterCrash) editor.splash.enabled = false; // a restart after a crash goes straight to the restore question
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -547,7 +547,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
         // Only the splash card is on screen at first: the window is card-sized and centred, then it becomes the full editor window.
         g_splashMode = true;
         editor.splash.fillWindow = true;
-        int w = (int)(640 * dpi), h = (int)(640 * dpi * 931.0f / 1756.0f);
+        int w = (int)(640 * editor.uiScale), h = (int)(640 * editor.uiScale * 931.0f / 1756.0f);
         RECT wa;
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
         SetWindowPos(hwnd, nullptr, wa.left + ((wa.right - wa.left) - w) / 2, wa.top + ((wa.bottom - wa.top) - h) / 2, w, h, SWP_NOZORDER | SWP_FRAMECHANGED);
@@ -591,6 +591,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
     float dt = (float)(now.QuadPart - last.QuadPart) / freq.QuadPart;
     last = now;
 
+    editor.syncUiScale();
     editor.beforeNewFrame();
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();

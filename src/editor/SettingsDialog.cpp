@@ -22,6 +22,7 @@ struct Draft {
     int dopeRow = 23;
     int treeIndent = 14;
     int gizmoSize = 2;
+    int uiPercent = 100;
     Color bgA{0.318f, 0.318f, 0.318f, 1}, bgB{0.337f, 0.337f, 0.337f, 1};
     bool axes = true, imageNames = false, rulers = false;
     bool selBones = true, selImages = true, selOthers = true;
@@ -80,6 +81,9 @@ void Editor::loadSettingsFile() {
     dopeRowHeight = std::max(14, std::min(60, (int)num("dopeRow", (float)dopeRowHeight)));
     treeIndent = std::max(4, std::min(40, (int)num("treeIndent", (float)treeIndent)));
     gizmoSize = std::max(1, std::min(4, (int)num("gizmoSize", (float)gizmoSize)));
+    uiPercent = std::max(75, std::min(200, (int)num("uiPercent", (float)uiPercent)));
+    meshSoft = flag("meshSoft", meshSoft);
+    meshSoftRadius = std::max(2.0f, std::min(150.0f, num("meshSoftRadius", meshSoftRadius)));
     showAxes = flag("axes", showAxes); showImageNames = flag("imageNames", showImageNames); showRulers = flag("rulers", showRulers);
     selectBones = flag("selBones", selectBones); selectImages = flag("selImages", selectImages); selectOthers = flag("selOthers", selectOthers);
     ghosting = flag("ghosting", ghosting);
@@ -108,8 +112,17 @@ void Editor::saveSettingsFile() const {
       << "\nghostFrames " << ghostFrames << "\nghostStep " << ghostStep << "\nghostAlpha " << ghostAlpha << "\nghostAtKeys " << ghostAtKeys << "\nghostSides " << ghostSides
       << "\nghostBr " << ghostBefore.r << "\nghostBg " << ghostBefore.g << "\nghostBb " << ghostBefore.b << "\nghostAr " << ghostAfter.r << "\nghostAg " << ghostAfter.g << "\nghostAb " << ghostAfter.b << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
       << "\nbgAr " << bgA.r << "\nbgAg " << bgA.g << "\nbgAb " << bgA.b << "\nbgBr " << bgB.r << "\nbgBg " << bgB.g << "\nbgBb " << bgB.b
-      << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nshowBoxes " << showBoxes << "\nwatchLayered " << watchLayered << "\n";
+      << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nshowBoxes " << showBoxes << "\nwatchLayered " << watchLayered
+      << "\nuiPercent " << uiPercent << "\nmeshSoft " << meshSoft << "\nmeshSoftRadius " << meshSoftRadius << "\n";
     writeTextFile(joinPath(appDataDir(), "settings.txt"), o.str());
+}
+
+void Editor::syncUiScale() {
+    const float want = displayScale * uiPercent / 100.0f;
+    if (std::fabs(want - uiScale) < 1e-4f) return;
+    uiScale = want;
+    applyUiTheme(uiScale, gLightUi);
+    applyTreeIndent();
 }
 
 void Editor::applyTreeIndent() { ImGui::GetStyle().IndentSpacing = treeIndent * uiScale; }
@@ -117,8 +130,12 @@ void Editor::applyTreeIndent() { ImGui::GetStyle().IndentSpacing = treeIndent * 
 // ---- the dialog ----
 
 void Editor::settingsDialog() {
-    ImGui::SetNextWindowSize(ImVec2(820 * uiScale, 620 * uiScale), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(700 * uiScale, 460 * uiScale), ImVec2(1e9f, 1e9f));
+    // The window grows and shrinks with the UI scale, but always fits the screen so Save stays in reach.
+    const ImVec2 room(ImGui::GetMainViewport()->WorkSize.x * 0.92f, ImGui::GetMainViewport()->WorkSize.y * 0.85f);
+    static float sizedFor = 0;
+    ImGui::SetNextWindowSize(ImVec2(std::min(820 * uiScale, room.x), std::min(620 * uiScale, room.y)), sizedFor != 0 && sizedFor != uiScale ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+    sizedFor = uiScale;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(700 * uiScale, room.x), std::min(460 * uiScale, room.y)), ImVec2(1e9f, 1e9f));
     if (!ImGui::Begin(trWindow("Settings"), &showSettings, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Settings"));
@@ -131,7 +148,7 @@ void Editor::settingsDialog() {
     if (!open) { // a fresh copy of the current settings each time the dialog opens
         open = true;
         d.light = gLightUi; d.language = (int)language(); d.autosave = autosaveEnabled; d.autosaveSeconds = autosaveSeconds; d.audio = audioEnabled; d.splash = splash.enabled; d.home = homeOnStart; d.updates = checkUpdates; d.historyKeep = historyKeep;
-        d.defaultFps = Document::defaultFps; d.dopeRow = dopeRowHeight; d.treeIndent = treeIndent; d.gizmoSize = gizmoSize; d.bgA = bgA; d.bgB = bgB;
+        d.defaultFps = Document::defaultFps; d.dopeRow = dopeRowHeight; d.treeIndent = treeIndent; d.gizmoSize = gizmoSize; d.uiPercent = uiPercent; d.bgA = bgA; d.bgB = bgB;
         d.axes = showAxes; d.imageNames = showImageNames; d.rulers = showRulers;
         d.selBones = selectBones; d.selImages = selectImages; d.selOthers = selectOthers;
         d.ghosting = ghosting; d.ghostFrames = ghostFrames; d.ghostStep = ghostStep; d.ghostAlpha = ghostAlpha; d.ghostAtKeys = ghostAtKeys; d.ghostSides = ghostSides; d.ghostBefore = ghostBefore; d.ghostAfter = ghostAfter; d.panelOpacity = panelOpacity; d.autoKeyDefault = autoKeyDefault; d.watchLayered = watchLayered; d.meshDot = meshDotColor; d.boneColor = boneDefaultColor; d.meshVertex = meshSelColor;
@@ -163,7 +180,7 @@ void Editor::settingsDialog() {
     static const char* titles[] = {"Files", "General", "User interface", "Viewport", "Dopesheet"};
     ImGui::TextColored(kTeal, "%s", tr(titles[page]));
     ImGui::Separator();
-    const float controlX = std::max(300.0f * u, ImGui::GetContentRegionAvail().x - 228 * u);
+    const float controlX = std::max(180.0f * u, ImGui::GetContentRegionAvail().x - 228 * u);
     auto row = [&](const char* title, const char* desc, auto control) {
         ImGui::Dummy(ImVec2(0, 3 * u));
         ImVec2 top = ImGui::GetCursorScreenPos();
@@ -203,6 +220,13 @@ void Editor::settingsDialog() {
             int t = d.light ? 1 : 0;
             if (ImGui::BeginCombo("##theme", tr(themes[t]))) {
                 for (int i = 0; i < 2; i++) if (ImGui::Selectable(tr(themes[i]), t == i)) d.light = i == 1;
+                ImGui::EndCombo();
+            }
+        });
+        row(tr("UI scale"), tr("The size of text, buttons and panels. 100% follows the display scale set in Windows."), [&] {
+            if (ImGui::BeginCombo("##uiscale", (std::to_string(d.uiPercent) + "%").c_str())) {
+                for (int p : {75, 90, 100, 110, 125, 150, 175, 200})
+                    if (ImGui::Selectable((std::to_string(p) + "%").c_str(), d.uiPercent == p)) d.uiPercent = p;
                 ImGui::EndCombo();
             }
         });
@@ -283,7 +307,7 @@ void Editor::settingsDialog() {
         const bool themeChanged = d.light != gLightUi;
         setLanguage((Lang)d.language);
         autosaveEnabled = d.autosave; autosaveSeconds = d.autosaveSeconds; audioEnabled = d.audio; splash.enabled = d.splash; homeOnStart = d.home; checkUpdates = d.updates; historyKeep = d.historyKeep;
-        Document::defaultFps = d.defaultFps; dopeRowHeight = d.dopeRow; treeIndent = d.treeIndent; gizmoSize = d.gizmoSize;
+        Document::defaultFps = d.defaultFps; dopeRowHeight = d.dopeRow; treeIndent = d.treeIndent; gizmoSize = d.gizmoSize; uiPercent = d.uiPercent;
         bgA = d.bgA; bgB = d.bgB;
         showAxes = d.axes; showRulers = d.rulers; showImageNames = d.imageNames;
         selectBones = d.selBones; selectImages = d.selImages; selectOthers = d.selOthers;

@@ -2200,7 +2200,14 @@ void Editor::meshToolsView() {
     modeButton("##mCreate", "Create", Icon::Create, MeshMode::Create, (isMesh || isPath) && setup, isPath ? "Click to add a point (drag to pull its Bezier handles), click the curve to insert one, click the first point to close the path" : "Create vertices and edges", false);
     modeButton("##mDelete", "Delete", Icon::Delete, MeshMode::Delete, (isMesh || isPath) && setup, isPath ? "Click a point to delete it, or a handle to reset it" : "Delete vertices and edges", true);
     if (meshMode == MeshMode::New) ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.25f, 1), "New hull: %d vertices placed", (int)newHull.size());
-    if (isMesh && setup) ImGui::Dummy(ImVec2(0, 0)); // the action row (New, Reset, Generate, Trace) follows below
+    if (isMesh) {
+        ImGui::Checkbox(tr("Soft move"), &meshSoft);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Vertices near the one you drag follow it, less and less with distance.\nHold Shift while dragging to use it for one move; the mouse wheel changes the radius."));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+        sliderFloat("##softradius", &meshSoftRadius, 2, 150, "%.0f");
+        if (sliderHovered()) ImGui::SetTooltip("%s", tr("How far the soft move reaches, in percent of the mesh's longer side"));
+    }
 
     auto viewOptions = [&]() {
         ImGui::Checkbox(tr("Triangles"), &meshTriangles);
@@ -2294,13 +2301,16 @@ void Editor::meshToolsView() {
         };
         // New, Reset, Generate and Trace in one row, as in Spine.
         const float actW = (ImGui::GetContentRegionAvail().x - spacing * 3) / 4;
+        float namesW = 0;
+        for (const char* n : {"New", "Reset", "Generate", "Trace"}) namesW += ImGui::CalcTextSize(tr(n)).x;
+        auto nameW = [&](const char* n) { return ImGui::CalcTextSize(tr(n)).x + (actW * 4 - namesW) / 4; }; // each button as wide as its name needs
         {
-            bool newClicked = iconButton("##mNew", Icon::New, tr("New"), meshMode == MeshMode::New, ImVec2(actW, bh), "Clears existing vertices and allows new edge vertices to be created easily\nHotkey: <none>  Edit Mesh - New");
+            bool newClicked = iconButton("##mNew", Icon::New, tr("New"), meshMode == MeshMode::New, ImVec2(nameW("New"), bh), "Clears existing vertices and allows new edge vertices to be created easily\nHotkey: <none>  Edit Mesh - New");
             if (newClicked && meshMode == MeshMode::New) meshFinishNew(true);
             else if (weightGate(4, newClicked)) meshBeginNew();
             ImGui::SameLine();
         }
-        if (weightGate(2, iconButton("##mReset", Icon::Sync, tr("Reset"), false, ImVec2(actW, bh), "Resets the vertices to the four corners\nHotkey: <none>  Edit Mesh - Reset"))) {
+        if (weightGate(2, iconButton("##mReset", Icon::Sync, tr("Reset"), false, ImVec2(nameW("Reset"), bh), "Resets the vertices to the four corners\nHotkey: <none>  Edit Mesh - Reset"))) {
             doc.checkpoint("Reset mesh");
             a = selectedAttachment(&si);
             doc.dropMeshBindings(si, *a);
@@ -2312,7 +2322,7 @@ void Editor::meshToolsView() {
             setStatus("Mesh reset to its four corners");
         }
         ImGui::SameLine();
-        if (weightGate(1, iconButton("##mGenerate", Icon::Fit, tr("Generate"), false, ImVec2(actW, bh), "Generate new vertices within the mesh\nHotkey: <none>  Edit Mesh - Generate"))) {
+        if (weightGate(1, iconButton("##mGenerate", Icon::Fit, tr("Generate"), false, ImVec2(nameW("Generate"), bh), "Generate new vertices within the mesh\nHotkey: <none>  Edit Mesh - Generate"))) {
             doc.checkpoint("Generate vertices");
             a = selectedAttachment(&si);
             doc.dropMeshBindings(si, *a);
@@ -2331,10 +2341,55 @@ void Editor::meshToolsView() {
             setStatus("Generated " + std::to_string(added) + " vertices (" + std::to_string(a->vertexCount() - a->hullLength) + " inside the hull)");
         }
         ImGui::SameLine();
-        if (weightGate(3, iconButton("##mTrace", Icon::Image, tr("Trace"), false, ImVec2(actW, bh), "Automatically places vertices around the edges of the image\nHotkey: <none>  Edit Mesh - Trace"))) runTrace(true);
+        if (weightGate(3, iconButton("##mTrace", Icon::Image, tr("Trace"), false, ImVec2(nameW("Trace"), bh), "Automatically places vertices around the edges of the image\nHotkey: <none>  Edit Mesh - Trace"))) runTrace(true);
         bool refresh = false;
         viewOptions();
         ImGui::Spacing();
+
+        // Grid: an even mesh in one click. While the mesh still is that grid, the sliders change it.
+        ImGui::SeparatorText(tr("Grid"));
+        const bool gridLive = !gridVerts.empty() && a->vertices == gridVerts;
+        bool makeGrid = false;
+        for (int n : {2, 4, 8, 16}) {
+            if (n != 2) ImGui::SameLine();
+            const bool on = gridLive && gridColumns == n && gridRows == n;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            const std::string label = std::to_string(n) + " x " + std::to_string(n);
+            if (ImGui::Button(label.c_str(), ImVec2(actW, bh))) { gridColumns = gridRows = n; makeGrid = true; }
+            if (on) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Replaces the mesh with an even grid of this many cells"));
+        }
+        ImGui::PushItemWidth(-90 * u);
+        makeGrid |= sliderInt("Columns", &gridColumns, 1, 32);
+        makeGrid |= sliderInt("Rows", &gridRows, 1, 32);
+        ImGui::PopItemWidth();
+        ImGui::Checkbox(tr("Keep outline"), &gridKeepOutline);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Keeps the mesh's outline (from Trace or New) and puts the grid points inside it"));
+        sameLineIfFits(110 * u);
+        if (iconButton("##mSubdivide", Icon::Adjust, tr("Subdivide"), false, ImVec2(110 * u, bh), "Splits every triangle into four. Weights and deform keys are kept")) {
+            const std::string an = a->name;
+            const bool ok = doc.subdivideMesh(si, an);
+            a = selectedAttachment(&si);
+            meshSelection.clear();
+            traceLive = false;
+            setStatus(ok ? "Subdivided: " + std::to_string(a->vertexCount()) + " vertices" : "The mesh has too many vertices to subdivide again");
+        }
+        if (weightGate(5, makeGrid)) {
+            if (!gridLive) doc.checkpoint("Grid mesh");
+            a = selectedAttachment(&si);
+            doc.dropMeshBindings(si, *a);
+            const int cols = std::clamp(gridColumns, 1, 32), rows = std::clamp(gridRows, 1, 32); // a number still being typed can be out of range
+            if (!gridKeepOutline || !gridInsideHull(*a, cols, rows)) {
+                float corners[8];
+                meshImageCorners(*a, corners);
+                gridMesh(*a, corners, cols, rows);
+            }
+            gridVerts = a->vertices;
+            meshSelection.clear();
+            traceLive = false;
+            setStatus("Grid mesh: " + std::to_string(a->vertexCount()) + " vertices");
+        }
+        ImGui::SeparatorText(tr("Trace"));
 
         // Trace settings; after a Trace they re-trace live.
         if (traceLive && (selectedAttachment(&si) == nullptr || !a)) traceLive = false;

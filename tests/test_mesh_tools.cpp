@@ -156,3 +156,76 @@ TEST(trace_survives_odd_shapes_and_every_setting) {
                     }
     }
 }
+
+TEST(soft_move_falls_off_smoothly) {
+    std::vector<float> w = {0, 0, 5, 0, 10, 0, 20, 0};
+    auto f = softMoveFactors(w, {0}, 10);
+    CHECK_NEAR(f[0], 1, 1e-6);
+    CHECK_NEAR(f[1], 0.5f, 1e-6);
+    CHECK_NEAR(f[2], 0, 1e-6);
+    CHECK_NEAR(f[3], 0, 1e-6);
+    f = softMoveFactors(w, {0, 3}, 0); // no radius: only the selected ones
+    CHECK(f[0] == 1 && f[1] == 0 && f[2] == 0 && f[3] == 1);
+}
+
+static double trianglesArea(const Attachment& m, const std::vector<int>& triangles) {
+    double sum = 0;
+    for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
+        std::vector<float> tri;
+        for (int e = 0; e < 3; e++) for (int x = 0; x < 2; x++) tri.push_back(m.vertices[triangles[t + e] * 2 + x]);
+        const double ar = std::fabs(polygonArea(tri));
+        CHECK(ar > 1e-3);
+        sum += ar;
+    }
+    return sum;
+}
+
+TEST(grid_mesh_is_even_and_covers_the_image) {
+    Attachment m;
+    m.type = AttachmentType::Mesh;
+    const float corners[8] = {-50, -20, -50, 20, 50, 20, 50, -20};
+    const std::vector<std::pair<int, int>> sizes = {{1, 1}, {2, 2}, {8, 3}, {16, 16}};
+    for (auto [c, r] : sizes) {
+        gridMesh(m, corners, c, r);
+        CHECK(m.vertexCount() == (c + 1) * (r + 1));
+        CHECK(m.hullLength == 2 * (c + r));
+        CHECK((int)m.triangles.size() == c * r * 6);
+        CHECK_NEAR(trianglesArea(m, m.triangles), 4000, 0.05);
+        for (int k = 0; k < m.vertexCount(); k++) { // the image is not distorted
+            CHECK_NEAR(m.vertices[k * 2], -50 + 100 * m.uvs[k * 2], 1e-3);
+            CHECK_NEAR(m.vertices[k * 2 + 1], 20 - 40 * m.uvs[k * 2 + 1], 1e-3);
+        }
+        // Create and Delete triangulate again: the edge points, all in straight lines, must survive that.
+        const std::vector<int> again = triangulateMesh(m.vertices, m.hullLength);
+        CHECK_NEAR(trianglesArea(m, again), 4000, 0.05);
+        std::vector<int> used(m.vertexCount(), 0);
+        for (int t : again) used[t] = 1;
+        for (int x : used) CHECK(x);
+    }
+}
+
+TEST(grid_inside_a_traced_outline_keeps_the_outline) {
+    Attachment m;
+    m.type = AttachmentType::Mesh;
+    for (int i = 0; i < 16; i++) { // a circle in a 100 x 100 image
+        const float an = i * 6.2831853f / 16, x = std::cos(an) * 50, y = std::sin(an) * 50;
+        m.vertices.push_back(x); m.vertices.push_back(y);
+        m.uvs.push_back(x / 100 + 0.5f); m.uvs.push_back(0.5f - y / 100);
+    }
+    m.hullLength = 16; m.worldVerticesLength = 32;
+    const std::vector<float> hull = m.vertices;
+    CHECK(gridInsideHull(m, 8, 8));
+    CHECK(m.hullLength == 16);
+    CHECK(std::equal(hull.begin(), hull.end(), m.vertices.begin()));
+    CHECK(m.vertexCount() > 40);
+    for (int k = 16; k < m.vertexCount(); k++) {
+        CHECK(pointInPolygon(hull, m.vertices[k * 2], m.vertices[k * 2 + 1]));
+        CHECK_NEAR(m.vertices[k * 2], (m.uvs[k * 2] - 0.5f) * 100, 1e-2);
+        CHECK_NEAR(m.vertices[k * 2 + 1], (0.5f - m.uvs[k * 2 + 1]) * 100, 1e-2);
+    }
+    std::vector<int> used(m.vertexCount(), 0);
+    for (int t : m.triangles) used[t] = 1;
+    for (int x : used) CHECK(x);
+    m.bones = {1, 0, 1};
+    CHECK(!gridInsideHull(m, 4, 4)); // weights have to go first
+}

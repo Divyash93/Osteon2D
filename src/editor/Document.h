@@ -203,6 +203,8 @@ struct Document {
     /** Trace, Generate, Reset and New remove a mesh's weights and deform keys, as in Spine. Call after checkpoint(). */
     void dropMeshBindings(int slot, Attachment& mesh);
     /** Deletes mesh vertices (hull vertices shrink the hull); one undo step. False when it would leave fewer than 3, or the mesh is weighted. */
+    /** Splits every triangle of a mesh into four. Weights and deform keys are kept (linked meshes' keys too). False when it is not a mesh or would get too big. */
+    bool subdivideMesh(int slot, const std::string& attachment);
     bool deleteMeshVertices(int slot, const std::string& attachment, std::vector<int> vertices);
     int createBone(int parent, Vec2 worldStart, Vec2 worldEnd, const std::string& name = "bone");
     /** Adds rig template `which` (rigTemplates()) under the root, `height` tall with its feet centred on `base`, with
