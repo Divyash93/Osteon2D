@@ -99,7 +99,7 @@ Osteon2D is early software (**version 0.4.0**). It is already usable for real ri
 
 ### Art
 - Region attachments, meshes, linked meshes, bounding boxes, clipping, points and Bezier paths.
-- Mesh tools: Modify, Create, Delete, New and Trace (Detail, Concavity, Refinement), plus Generate and Apply.
+- Mesh tools: Modify, Create, Delete, New and Trace (Detail, Concavity, Refinement), plus Generate, Grid, Subdivide and Apply. **Soft move** pulls nearby vertices along.
 - Sequences for frame-by-frame images.
 - **Import:** Photoshop **PSD**, **Aseprite** and **Krita** files (each layer becomes a slot), a single image, several images at once, or a whole images folder.
 - **Live reload:** keep painting after the import; when you save the PSD, Aseprite or Krita file again, the images update by themselves.
@@ -114,7 +114,7 @@ Osteon2D is early software (**version 0.4.0**). It is already usable for real ri
 - IK (one and two bone, softness, stretch, compress), transform, path and physics constraints, with keyable properties, Simulate and Reset.
 
 ### Animation
-- Setup and Animate modes with Auto Key.
+- Setup and Animate modes with Auto Key, a default curve for new keys, and Page Up / Page Down to swap images.
 - Dopesheet with overview, filters, lock, sync, box scaling, copy and paste; graph editor with Bezier handles; a preview with mixing.
 - **Onion skin** (before and after poses, every few frames or at keys), **Simplify keys**, **Ease presets**, **Mirror** a pose or a whole animation, and a **Loop helper** that closes and smooths loops.
 - **Audio track** with a waveform for lip sync, **animation layers** to play other animations under the one you edit, and **reference layers** (a picture, image sequence or video behind or in front of the character).
