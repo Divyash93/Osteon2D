@@ -57,6 +57,24 @@ After a PSD import the **Auto Rig** dialog opens by itself (it is also under **E
 
 It also handles side-view characters, and capes or coats drawn over the body.
 
+### Start from a template
+
+**Edit > Rig Template...** adds a ready-made skeleton: **Biped** (a person seen from the front), **Quadruped** (a four-legged animal seen from the side) or **Bird** (seen from the side). The window shows a picture of it.
+
+1. Leave **Fit to the art** on to size it to your images, or type a height.
+2. Choose **IK on legs** and, for the biped, **IK on arms**.
+3. Click **Add Skeleton**, then move the joints to fit the art and attach the images. One Ctrl+Z removes it.
+
+Left bones are blue and right bones red. They are named `_l` / `_r`, so the mirror tools find the pairs.
+
+### Mirror bones
+
+Build one side, select its top bone (for example `upper_arm_l`) and choose **Edit > Mirror Bones...**. The bone and its children are copied to the other side, mirrored and renamed (`arm_l` to `arm_r`, `left` to `right`, `front` to `back`).
+
+- The mirror line goes through the parent bone, usually the middle of the body, or through x = 0.
+- **Also copy their slots and images, flipped** copies the images and meshes too, weights included.
+- **Update bones that already exist on the other side** moves an existing `arm_r` to match instead of making a second one.
+
 ### By hand
 
 1. Press **N** (Create) and drag in the viewport from the joint outward. The new bone becomes a child of the selected bone, so select the parent first.
@@ -75,6 +93,7 @@ A plain image only moves stiffly with its bone. A **mesh** can bend, which suits
 2. Use **Trace** to make the outline from the image (adjust Detail, Concavity and Refinement), or **New** to click the outline yourself, then **Generate** to fill it with triangles. **Modify**, **Create** and **Delete** edit single vertices. **Apply** keeps the result.
 3. Open **Weights** (Alt+W), select the bones that should move the mesh, and click **Bind**.
 4. **Auto** spreads the weights by distance. Fix them with **Direct** or **Brush** painting, then **Smooth** and **Prune**. Vertices with too many bones get a warning ring.
+5. Tick **Heat map** to see how strongly the bones selected in the Bones list hold the mesh: blue is none, green half and red full. It shows at a glance where a weight fades too fast or leaks into the wrong part.
 
 ## 6. Constraints (optional)
 

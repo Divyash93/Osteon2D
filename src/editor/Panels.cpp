@@ -2,6 +2,7 @@
 #include "App.h"
 #include "Geometry.h"
 #include "Icons.h"
+#include "RigTemplates.h"
 #include "imgui_internal.h"
 #include <set>
 
@@ -2479,6 +2480,29 @@ void Editor::weightsView() {
         ImGui::SameLine();
         ImGui::Checkbox(tr("Selected"), &showSelectedOnly);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Shows pies and overlay only for the selected vertices and bones\nHotkey: <none>  Weights - Selected"));
+        ImGui::SameLine();
+        ImGui::Checkbox(tr("Heat map"), &showHeat);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Colours the mesh by the weight of the bones selected in the Bones list: blue none, green half, red full"));
+        if (showHeat) {
+            // Legend: the heat gradient from 0% to 100%.
+            ImGui::TextUnformatted("0%");
+            ImGui::SameLine();
+            const float legendW = std::max(40.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("100%").x - ImGui::GetStyle().ItemSpacing.x);
+            const float legendH = ImGui::GetTextLineHeight();
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImDrawList* ldl = ImGui::GetWindowDrawList();
+            const int steps = 32;
+            for (int i = 0; i < steps; i++) {
+                const float x0 = p0.x + legendW * i / steps, x1 = p0.x + legendW * (i + 1) / steps;
+                const ImU32 c0 = weightHeatColor((float)i / steps), c1 = weightHeatColor((float)(i + 1) / steps);
+                ldl->AddRectFilledMultiColor(ImVec2(x0, p0.y), ImVec2(x1, p0.y + legendH), c0, c1, c1, c0);
+            }
+            ldl->AddRect(p0, ImVec2(p0.x + legendW, p0.y + legendH), IM_COL32(0, 0, 0, 160));
+            ImGui::Dummy(ImVec2(legendW, legendH));
+            ImGui::SameLine();
+            ImGui::TextUnformatted("100%");
+            if (weightBones.empty()) ImGui::TextDisabled("%s", tr("Select a bone in the list to see its heat map."));
+        }
 
         // ---- Bones list header: Copy / Paste / Select Bones ----
         ImGui::Separator();

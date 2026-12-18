@@ -122,7 +122,7 @@ struct Editor {
     enum class WeightMode { Add, Remove, Replace } weightMode = WeightMode::Add;
     float brushSize = 80, brushStrength = 1.0f, brushFeather = 60; // feather in percent of the size
     float weightValue = 100;            // Direct mode "Weight" slider, percent
-    bool showPies = true, showOverlay = false, showSelectedOnly = false; // display options
+    bool showPies = true, showOverlay = false, showSelectedOnly = false, showHeat = false; // display options
     Tool lastTransformTool = Tool::Rotate; // where a double click on empty space returns to
     bool bindMode = false;              // Bind: click bones to bind them to the selected mesh
     std::vector<int> bindPending;       // the bones clicked so far in Bind mode
@@ -391,6 +391,13 @@ struct Editor {
     void exportDialog();
     void packerDialog();
     void autoRigDialog();
+    bool showRigTemplate = false, showMirrorBones = false;
+    int rigTemplateIx = 0;
+    bool rigLegIk = true, rigArmIk = false, rigFitArt = true;
+    float rigHeight = 400;
+    Document::MirrorBonesOptions mirrorBonesOpt;
+    void rigTemplateDialog();
+    void mirrorBonesDialog();
     void motionLibraryDialog();
     void drawAutoRigPreview(ImDrawList* dl); // the planned bones, while the Auto Rig dialog is open
     void unpackerDialog();

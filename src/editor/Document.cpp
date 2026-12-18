@@ -1343,6 +1343,200 @@ int Document::createIk(const std::string& name, const std::vector<int>& bonesIn,
     return (int)data.ik.size() - 1;
 }
 
+bool Document::artExtent(Vec2& base, float& height) {
+    Skeleton s(data);
+    s.skin = skin;
+    s.updateCacheOrder();
+    s.setToSetupPose();
+    s.updateWorldTransform(Physics::None);
+    float x0, y0, x1, y1;
+    if (!s.bounds(x0, y0, x1, y1) || !(y1 - y0 > 1)) return false;
+    base = {(x0 + x1) / 2, y0};
+    height = y1 - y0;
+    return true;
+}
+
+int Document::addRigTemplate(int which, Vec2 base, float height, bool legIk, bool armIk) {
+    const auto& list = rigTemplates();
+    if (which < 0 || which >= (int)list.size() || !(height > 0)) return 0;
+    commitEdit();
+    checkpoint("Rig template");
+    const RigTemplate& t = list[which];
+    const std::vector<RigTemplateBone> placed = placeRigTemplate(t, base, height);
+    const int under = data.bones.empty() ? -1 : 0;
+    std::vector<int> idx(placed.size(), -1);
+    std::vector<std::string> names(placed.size());
+    auto setupSkeleton = [&]() {
+        auto s = std::make_unique<Skeleton>(data);
+        s->updateWorldTransform(Physics::None);
+        return s;
+    };
+    for (size_t i = 0; i < placed.size(); i++) {
+        const RigTemplateBone& tb = placed[i];
+        auto s = setupSkeleton();
+        BoneData nb;
+        nb.name = data.uniqueBoneName(tb.name);
+        nb.parent = tb.parent < 0 ? under : idx[tb.parent];
+        localFromWorld(*s, nb.parent, tb.start, tb.end, nb);
+        // The two sides in two colours, so they are easy to tell apart.
+        const std::string side = mirrorName(tb.name);
+        if (!side.empty()) nb.color = tb.name.back() == 'l' ? Color(0.38f, 0.62f, 1.0f, 1) : Color(1.0f, 0.48f, 0.42f, 1);
+        idx[i] = data.addBone(nb);
+        names[i] = nb.name;
+    }
+    // IK: a target bone under the root at the end of each chain.
+    for (const RigTemplateIk& k : t.ik) {
+        if ((k.arm && !armIk) || (!k.arm && !legIk)) continue;
+        auto s = setupSkeleton();
+        const int upper = idx[k.upper], lower = idx[k.lower];
+        const Bone& lb = s->bones[lower];
+        const Vec2 tip = lb.localToWorld({data.bones[lower].length, 0});
+        BoneData tb;
+        tb.name = data.uniqueBoneName(k.name + "_target");
+        tb.parent = under;
+        localFromWorld(*s, under, tip, {tip.x + height * 0.05f, tip.y}, tb);
+        tb.color = Color(1.0f, 0.85f, 0.3f, 1);
+        const int target = data.addBone(tb);
+        names.push_back(tb.name);
+        IkConstraintData c;
+        c.name = uniqueIn(data.ik, k.name);
+        c.order = nextOrder(data);
+        c.bones = {upper, lower};
+        c.target = target;
+        const Bone& p = s->bones[upper];
+        const float cross = (lb.worldX - p.worldX) * (tip.y - p.worldY) - (lb.worldY - p.worldY) * (tip.x - p.worldX);
+        c.bendDirection = cross >= 0 ? 1 : -1;
+        data.ik.push_back(c);
+    }
+    data.sortBones();
+    selection.clear();
+    for (const std::string& n : names)
+        if (int b = data.findBone(n); b >= 0) selection.push_back({SelType::Bone, b, ""});
+    dirty = true;
+    updatePose();
+    return (int)placed.size();
+}
+
+Document::MirrorBonesResult Document::mirrorBones(const std::vector<int>& picked, const MirrorBonesOptions& o) {
+    MirrorBonesResult r;
+    commitEdit();
+    // The bones and all their children (never the root).
+    std::vector<bool> in(data.bones.size(), false);
+    for (int b : picked) if (b > 0 && b < (int)data.bones.size()) in[b] = true;
+    for (size_t b = 1; b < data.bones.size(); b++) // parents come first, so one pass reaches every descendant
+        if (data.bones[b].parent >= 0 && in[data.bones[b].parent]) in[b] = true;
+    std::vector<int> set;
+    for (size_t b = 1; b < data.bones.size(); b++) if (in[b]) set.push_back((int)b);
+    if (set.empty()) return r;
+    checkpoint("Mirror bones");
+    auto setupSkeleton = [&]() {
+        auto s = std::make_unique<Skeleton>(data);
+        s->updateWorldTransform(Physics::None);
+        return s;
+    };
+    const auto before = setupSkeleton();
+    // The mirror line: through the parent of the first mirrored bone whose parent is not mirrored.
+    float axis = 0;
+    if (o.axis == 0)
+        for (int b : set)
+            if (int p = data.bones[b].parent; p >= 0 && !in[p]) { axis = before->bones[p].worldX; break; }
+    auto reflect = [&](Vec2 v) { return Vec2{2 * axis - v.x, v.y}; };
+    std::map<int, int> partner; // original bone -> its mirror
+    for (int b : set) {
+        const BoneData orig = data.bones[b];
+        std::string name = mirrorName(orig.name);
+        if (name.empty()) name = orig.name + "_mirror";
+        int target = data.findBone(name);
+        if (target >= 0 && (in[target] || !o.updateExisting)) target = -1; // never overwrite what is being mirrored
+        const int parent = orig.parent >= 0 && partner.count(orig.parent) ? partner[orig.parent] : orig.parent;
+        const Bone& ob = before->bones[b];
+        const Vec2 ws = reflect({ob.worldX, ob.worldY});
+        const Vec2 we = reflect(ob.localToWorld({orig.length > 0 ? orig.length : 1, 0}));
+        auto s = setupSkeleton();
+        BoneData nb = target >= 0 ? data.bones[target] : orig;
+        if (target < 0) { nb.name = data.uniqueBoneName(name); nb.parent = parent; }
+        const float keepLength = orig.length;
+        localFromWorld(*s, nb.parent, ws, we, nb);
+        nb.length = keepLength;
+        nb.shearX = -orig.shearX;
+        nb.shearY = -orig.shearY;
+        nb.scaleX = orig.scaleX;
+        nb.scaleY = orig.scaleY;
+        if (target >= 0) {
+            data.bones[target] = nb;
+            partner[b] = target;
+            r.updated++;
+        } else {
+            partner[b] = data.addBone(nb);
+            r.created++;
+        }
+    }
+    if (o.slots) {
+        const auto after = setupSkeleton();
+        // A point of bone `b` in the setup pose, mirrored, in the space of b's partner (or of b when it has none).
+        auto mirrorPoint = [&](int b, float x, float y, int& nb) {
+            nb = partner.count(b) ? partner[b] : b;
+            const Vec2 w = reflect(before->bones[b].localToWorld({x, y}));
+            return after->bones[nb].worldToLocal(w);
+        };
+        int slotCount = (int)data.slots.size();
+        for (int si = 0; si < slotCount; si++) {
+            if (!partner.count(data.slots[si].bone)) continue;
+            const std::string name = mirrorName(data.slots[si].name);
+            if (!name.empty() && data.findSlot(name) >= 0) continue; // the other side has its own slot already
+            SlotData ns = data.slots[si];
+            ns.name = data.uniqueSlotName(name.empty() ? ns.name + "_mirror" : name);
+            ns.bone = partner[ns.bone];
+            const int nsi = data.addSlot(ns);
+            for (Skin& sk : data.skins) {
+                auto it = sk.attachments.find(si);
+                if (it == sk.attachments.end()) continue;
+                SlotAttachments copies;
+                for (const auto& [an, a] : it->second) {
+                    Attachment m = a;
+                    int nb = 0;
+                    if (a.type == AttachmentType::Region || a.type == AttachmentType::Point) {
+                        const Vec2 c = mirrorPoint(data.slots[si].bone, a.x, a.y, nb);
+                        m.x = c.x; m.y = c.y;
+                        m.rotation = -a.rotation;
+                        if (a.type == AttachmentType::Region) m.scaleY = -a.scaleY;
+                    } else if (a.isVertex() && a.type != AttachmentType::LinkedMesh) {
+                        if (!a.isWeighted()) {
+                            for (size_t v = 0; v + 1 < m.vertices.size(); v += 2) {
+                                const Vec2 p = mirrorPoint(data.slots[si].bone, a.vertices[v], a.vertices[v + 1], nb);
+                                m.vertices[v] = p.x; m.vertices[v + 1] = p.y;
+                            }
+                        } else {
+                            size_t bi = 0, vi = 0;
+                            while (bi < m.bones.size()) {
+                                const int n = m.bones[bi++];
+                                for (int q = 0; q < n && bi < m.bones.size() && vi + 2 < m.vertices.size(); q++, bi++, vi += 3) {
+                                    const Vec2 p = mirrorPoint(a.bones[bi], a.vertices[vi], a.vertices[vi + 1], nb);
+                                    m.bones[bi] = nb;
+                                    m.vertices[vi] = p.x; m.vertices[vi + 1] = p.y;
+                                }
+                            }
+                        }
+                    }
+                    copies[an] = m;
+                }
+                sk.attachments[nsi] = copies;
+            }
+            data.moveSlot(nsi, si + 1); // just above the original in the draw order
+            // The originals after it moved up one: skip the new slot and look one further.
+            si++;
+            slotCount++;
+            r.slots++;
+        }
+    }
+    data.sortBones();
+    selection.clear();
+    for (auto& [o2, p] : partner) selection.push_back({SelType::Bone, p, ""});
+    dirty = true;
+    updatePose();
+    return r;
+}
+
 int Document::createTransform(const std::string& name, const std::vector<int>& bones, int target) {
     if (bones.empty() || target < 0) return -1;
     checkpoint("New transform constraint");

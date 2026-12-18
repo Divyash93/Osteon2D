@@ -3,6 +3,7 @@
 #include "Geometry.h"
 #include "Icons.h"
 #include "OnionSkin.h"
+#include "RigTemplates.h"
 #include "imgui_internal.h"
 
 namespace osteon {
@@ -253,6 +254,9 @@ void Editor::drawOverlay(ImDrawList* dl) {
     std::vector<float> v;
     int selSlot = -1;
     Attachment* selAtt = selectedAttachment(&selSlot);
+    // Weights heat map: shown on every weighted mesh the bones selected in the Bones list influence.
+    const bool heatShown = doc.tool == Tool::Weights && showHeat && !weightBones.empty();
+    const std::vector<int> heatBones(weightBones.begin(), weightBones.end());
     // Other attachments and the selected attachment's outline.
     for (int si : sk.drawOrder) {
         const Slot& slot = sk.slots[si];
@@ -274,6 +278,21 @@ void Editor::drawOverlay(ImDrawList* dl) {
         case AttachmentType::LinkedMesh: {
             const Attachment* g = a->type == AttachmentType::LinkedMesh ? d.findAttachment(d.findSkin(a->parentSkin), si, a->parentMesh) : a;
             const bool wireOnly = !slotSel && a->wireframe; // Wireframe: vertices and edges show even when the mesh is not selected
+            if (heatShown && g && g->isWeighted() && v.size() >= (size_t)g->vertexCount() * 2) {
+                // Heat map: every visible weighted mesh the selected bones influence, blue (none) to red (full).
+                std::vector<float> heat = vertexWeightsFor(*g, heatBones, slot.bone);
+                if (std::any_of(heat.begin(), heat.end(), [](float w) { return w > 1e-4f; })) {
+                    const ImVec2 white = dl->_Data->TexUvWhitePixel;
+                    for (size_t t = 0; t + 2 < g->triangles.size(); t += 3) {
+                        int ids[3] = {g->triangles[t], g->triangles[t + 1], g->triangles[t + 2]};
+                        if (ids[0] >= g->vertexCount() || ids[1] >= g->vertexCount() || ids[2] >= g->vertexCount()) continue;
+                        dl->PrimReserve(3, 3);
+                        unsigned base = dl->_VtxCurrentIdx;
+                        for (int c = 0; c < 3; c++) dl->PrimWriteVtx(toScreen({v[ids[c] * 2], v[ids[c] * 2 + 1]}), white, weightHeatColor(heat[ids[c]], 0.7f));
+                        dl->PrimWriteIdx((ImDrawIdx)base); dl->PrimWriteIdx((ImDrawIdx)(base + 1)); dl->PrimWriteIdx((ImDrawIdx)(base + 2));
+                    }
+                }
+            }
             if (!g || (!slotSel && !wireOnly)) break;
             // A selected mesh always shows its dots; the Edit Mesh modes only change what a click does.
             bool editing = selSlot == si && (meshMode != MeshMode::Off || slotSel);
@@ -318,7 +337,7 @@ void Editor::drawOverlay(ImDrawList* dl) {
                     }
                 }
                 auto isSel = [&](int k) { return std::find(meshSelection.begin(), meshSelection.end(), k) != meshSelection.end(); };
-                if (showOverlay) {
+                if (showOverlay && !heatShown) { // the heat map replaces the overlay
                     // Fill the mesh with the blend of its bones' colours; with Selected, unselected bones go black.
                     auto blend = [&](int k) {
                         float r = 0, gg = 0, b = 0;

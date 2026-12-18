@@ -682,6 +682,8 @@ void Editor::frame(float dt) {
     if (showAutoRig) autoRigDialog();
     if (showMotionLibrary) motionLibraryDialog();
     if (showReferences) referencesWindow();
+    if (showRigTemplate) rigTemplateDialog();
+    if (showMirrorBones) mirrorBonesDialog();
     if (showAnimLayers) layersWindow();
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
@@ -813,6 +815,8 @@ void Editor::menuBar() {
         if (iconMenuItem(Icon::Animations, tr("Setup / Animate Mode"), "Ctrl+Tab")) doc.setMode(doc.mode == Mode::Setup ? Mode::Animate : Mode::Setup);
         ImGui::Separator();
         if (iconMenuItem(Icon::Bone, tr("Auto Rig..."))) showAutoRig = true;
+        if (iconMenuItem(Icon::Skeleton, tr("Rig Template..."))) showRigTemplate = true;
+        if (iconMenuItem(Icon::Mirror, tr("Mirror Bones..."), nullptr, false, !doc.selectedBones().empty())) showMirrorBones = true;
         if (iconMenuItem(Icon::Animations, tr("Motion Library..."))) showMotionLibrary = true;
         headerMenuEnd();
     }

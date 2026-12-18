@@ -3,6 +3,7 @@
 #include "Animation.h"
 #include "AutoRig.h"
 #include "Mirror.h"
+#include "RigTemplates.h"
 #include "MotionLibrary.h"
 #include "SkeletonJson.h"
 #include "LottieExport.h"
@@ -201,6 +202,20 @@ struct Document {
     /** Deletes mesh vertices (hull vertices shrink the hull); one undo step. False when it would leave fewer than 3, or the mesh is weighted. */
     bool deleteMeshVertices(int slot, const std::string& attachment, std::vector<int> vertices);
     int createBone(int parent, Vec2 worldStart, Vec2 worldEnd, const std::string& name = "bone");
+    /** Adds rig template `which` (rigTemplates()) under the root, `height` tall with its feet centred on `base`, with
+     *  IK on the legs and/or arms. One undo step; the new bones are selected. Returns how many bones were added. */
+    int addRigTemplate(int which, Vec2 base, float height, bool legIk, bool armIk);
+    /** Where the art is in the setup pose (the visible attachments): feet centre and height. False with no art. */
+    bool artExtent(Vec2& base, float& height);
+    struct MirrorBonesOptions {
+        int axis = 0;               // the mirror line: 0 = through the parent of the mirrored bones, 1 = x = 0
+        bool slots = true;          // also copy their slots and attachments, flipped
+        bool updateExisting = true; // a partner that exists already (arm_r for arm_l) gets the mirrored pose instead of a new bone
+    };
+    struct MirrorBonesResult { int created = 0, updated = 0, slots = 0; };
+    /** Setup mode: mirrors the bones (and their children) to the other side, named with mirrorName (arm_l -> arm_r).
+     *  One undo step. */
+    MirrorBonesResult mirrorBones(const std::vector<int>& bones, const MirrorBonesOptions& options);
     /** Splits a bone into `parts` pieces (nested: each a child of the previous; otherwise all share the bone's parent), equal or Fibonacci lengths.
      *  The last piece takes over the old children. Returns it, or -1 for a zero-length bone. */
     int splitBone(int bone, int parts = 2, bool nested = true, bool fibonacci = false);
