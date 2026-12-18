@@ -133,14 +133,16 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 
 ### State machine and transition blending (for games)
 
-**Window > State Machine** shows how a game switches between animations: idle to walk, any state to jump.
+**Window > State Machine** shows how a game switches between animations: idle to walk, any state to jump. The graph is on the left, on a dot grid; a live preview of the character and the settings are on the right, so everything stays in one window. (In a narrow window the right side moves under the graph.)
 
-- Right-click the graph to add a state; pick an animation in the menu to name the state after it. Drag boxes to move them. The green bar marks the **entry** state the machine starts in.
-- Right-click a state (or **Any State**) and choose **Add Transition**, then click the state it goes to. Click an arrow to select it. **Delete** removes the selected state or arrow.
-- **Parameters** are the values your game sets: **Bool**, **Trigger**, **Float** and **Int**. A transition is taken when all its conditions pass, for example `speed > 0.1` or `jump triggered`. A trigger is used up by the transition it fires.
+- **Add states:** right-click the graph and pick an animation. Each animation has its own colour, so you can see at a glance what a state plays. Drag a state to move it. The green **Entry** tag marks the state the machine starts in.
+- **Draw arrows:** hover a state, then drag from the dot on its right edge onto another state. (Right-click a state > **Add Transition** works too.) Arrows that go both ways bend apart, and each arrow shows its conditions, like `speed > 0.1`, `jump` or `exit 0.90`. Click an arrow to select it; **Delete**, or right-click > **Delete Transition**, removes it.
+- **Move around:** drag empty space (or use the middle mouse button) to pan, use the mouse wheel to zoom, and press **Fit** or double-click empty space to see every state.
+- **Parameters** are the values your game sets: **Bool**, **Trigger**, **Float** and **Int**. Add one with **+**; the coloured mark before the name shows its type, and the bin removes it. A transition is taken when all its conditions pass, for example `speed > 0.1` or `jump triggered`. A trigger is used up by the transition it fires.
 - **Exit time** makes a transition wait until that part of the animation has played (each loop for looping states). **Mix** is the crossfade in seconds. **Interruptible** lets other transitions cut the crossfade short.
-- **Play** runs the machine in the **Preview** panel. Change the parameters while it plays; the current state turns green, and the running transition shows a moving dot.
-- **Blend preview**: with a transition selected, the Preview shows the crossfade. Drag **Blend** to scrub through it, set **From time** (where the first animation is when it starts) and **Mix**, or click **Play Transition** to watch it again and again. **Ghosts** adds faint red and blue copies of the two poses.
+- **The preview** at the top right always shows something useful: the selected state's animation, the selected arrow's crossfade, or, while the machine runs, the live result. A chip names what is shown, and a thin bar shows how far a crossfade has got. **Speed** under it slows down or speeds up the preview.
+- **Play** runs the machine. Drag the parameter sliders and press **Fire** for triggers while it plays; the current state glows green, the running arrow turns green with a moving dot, and the preview shows **Live**.
+- **Blend preview:** with an arrow selected and the machine stopped, drag **Blend** to scrub through the crossfade, set **From time** (where the first animation is when it starts), or click **Play Transition** to watch it again and again. **Ghosts** adds faint red and blue copies of the two poses.
 - A state whose animation was deleted shows in red. Renaming an animation updates the states.
 - The machine is saved with the project. **Export JSON** (and binary) also writes `name.states.json` next to the skeleton, with the states, transitions, parameters and a table of mix times for each pair of animations.
 
@@ -227,7 +229,7 @@ Download the runtime for your engine from the same [Releases page](https://githu
 
 | Engine | File | Install |
 |---|---|---|
-| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.3` |
+| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0` |
 | **Godot** 4.3+ | `Osteon2D-Godot-<version>.zip` | Unzip into your project, so you have `res://addons/osteon2d/` |
 | **Web** (WebGL, PixiJS 8, Phaser 3) | `Osteon2D-Web-<version>.zip` | Copy the `.js` files into your site; open `player.html` to try it |
 | **C / C++** (SDL 3, raylib, any engine) | `Osteon2D-C-<version>.zip` | Add `osteon.h` (and `osteon_sdl.h` or `osteon_raylib.h`) to your project |

@@ -77,16 +77,16 @@ Get the latest installer from the **[Releases page](https://github.com/Divyash93
 | File | What it is |
 |---|---|
 | `OsteonSetup.exe` | Installer. Installs for the current user (no admin rights), adds Start Menu and Desktop shortcuts, a `.ost` file association and an uninstall entry. |
-| `Osteon-0.2.3-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
-| `com.osteon2d.runtime-0.2.3.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
-| `Osteon2D-Godot-0.2.3.zip` | Godot 4 runtime: unzip into your project. |
-| `Osteon2D-Web-0.2.3.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
-| `Osteon2D-C-0.2.3.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
+| `Osteon-0.3.0-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
+| `com.osteon2d.runtime-0.3.0.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
+| `Osteon2D-Godot-0.3.0.zip` | Godot 4 runtime: unzip into your project. |
+| `Osteon2D-Web-0.3.0.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
+| `Osteon2D-C-0.3.0.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
 | `SHA256SUMS.txt` | Checksums of all the files above. |
 
 **Requirements:** Windows 10 or 11 (x64) and a Direct3D 11 GPU. Without a suitable GPU it falls back to the WARP software renderer.
 
-Osteon2D is early software (**version 0.2.3**). It is already usable for real rigs, but expect rough edges and please report anything you find. [`PROGRESS.md`](PROGRESS.md) lists honestly what is done, what is checked and what is still missing.
+Osteon2D is early software (**version 0.3.0**). It is already usable for real rigs, but expect rough edges and please report anything you find. [`PROGRESS.md`](PROGRESS.md) lists honestly what is done, what is checked and what is still missing.
 
 ## Features
 
@@ -94,24 +94,36 @@ Osteon2D is early software (**version 0.2.3**). It is already usable for real ri
 - Bones with all five inherit modes, slots, skins, draw order, bone icons, multi-selection and set-parent.
 - Pose and Create tools; Rotate, Translate, Scale and Shear tools with on-canvas gizmos whose size you can change in Settings.
 - Empty (zero-length) bones for pivots and controllers, shown as a crosshair.
+- **Rig templates** (Edit > Rig Template...): ready-made Biped, Quadruped and Bird skeletons, fitted to your art.
+- **Mirror bones** (Edit > Mirror Bones...): build one side and copy it to the other, mirrored and renamed.
 
 ### Art
 - Region attachments, meshes, linked meshes, bounding boxes, clipping, points and Bezier paths.
 - Mesh tools: Modify, Create, Delete, New and Trace (Detail, Concavity, Refinement), plus Generate and Apply.
 - Sequences for frame-by-frame images.
-- **Import:** Photoshop **PSD** files (each layer becomes a slot), a single image, several images at once, or a whole images folder.
+- **Import:** Photoshop **PSD**, **Aseprite** and **Krita** files (each layer becomes a slot), a single image, several images at once, or a whole images folder.
+- **Live reload:** keep painting after the import; when you save the PSD, Aseprite or Krita file again, the images update by themselves.
 - **Auto rig (Edit > Auto Rig...):** makes a skeleton for imported parts in one click. It works out the hierarchy from where the parts are and how they touch (layer names such as head, body, hair or eye help but are not needed), puts the joints where parts meet, adds hips and torso bones and IK on the legs (optionally the arms), and shows the bones in the viewport before you accept. The images stay exactly where they were, and one Ctrl+Z removes the whole rig. It opens by itself after Import PSD. It also handles side-view characters with capes or coats drawn over the body.
 - **Motion library (Edit > Motion Library..., or the Animations panel):** ready-made Idle, Walk, Run, Jump, Wave, Nod and Hit animations made for your rig. It finds the hips, torso, head, arms, legs and flowing parts (capes, hair, tails) from bone names, slot names or the rig's shape, so hand-made rigs with names like bone2 work too. It works out which way the character faces and keys IK targets where the legs land. Speed, strength, facing and follow-through are adjustable. Each motion becomes a normal animation you can edit, and one Ctrl+Z removes them all.
 
 ### Weights
 - Bind, Auto, Smooth, Prune, Swap and locks; Direct and Brush painting with pies and overlays, and a warning ring on vertices that exceed the influence limit.
+- A **heat map** that shows at a glance where a bone holds the mesh and where its weight fades or leaks.
 
 ### Constraints
 - IK (one and two bone, softness, stretch, compress), transform, path and physics constraints, with keyable properties, Simulate and Reset.
 
 ### Animation
 - Setup and Animate modes with Auto Key.
-- Dopesheet with overview, filters, lock, sync, box scaling, copy and paste; graph editor with Bezier handles; ghosting; a preview with mixing.
+- Dopesheet with overview, filters, lock, sync, box scaling, copy and paste; graph editor with Bezier handles; a preview with mixing.
+- **Onion skin** (before and after poses, every few frames or at keys), **Simplify keys**, **Ease presets**, **Mirror** a pose or a whole animation, and a **Loop helper** that closes and smooths loops.
+- **Audio track** with a waveform for lip sync, **animation layers** to play other animations under the one you edit, and **reference layers** (a picture, image sequence or video behind or in front of the character).
+
+### Game tools
+- **State machine** (Window > State Machine): states in their animation's colour on a dot-grid graph, arrows you draw by dragging, conditions shown on the arrows, and a live preview of the character in the same window. Play it and change the parameters to see the game logic work.
+- **Transition blending preview:** scrub or loop any crossfade, with faint ghosts of the two poses.
+- **Hitboxes and hurtboxes:** boxes on bones, active only on the frames you choose, exported with the skeleton and readable by every runtime.
+- **Root motion:** see how far a walk or run travels, make it play in place, and let the game move the character instead.
 
 ### Interface and safety
 - Dockable panels, a dark theme and a light theme, typed-value sliders, rulers, a zooming checkerboard.
@@ -124,6 +136,9 @@ Osteon2D is early software (**version 0.2.3**). It is already usable for real ri
 - `.ost` projects, Spine JSON (4.2 and 4.3 layouts) and experimental binary `.skel`.
 - A one-file **HTML** player page; GIF, PNG, APNG, WEBP and JPEG images or animations; sprite sheets; AVI and MOV video; Lottie.
 - A MaxRects texture atlas packer and unpacker.
+- **Sprite sheets** packed in a grid or tight, with trimming, duplicate removal and extrusion; **MP4** video with a colour, image or reference background.
+- **Share Link** (File > Share Link...): a link that plays the animation in any browser.
+- **Export to Game Engine** (File > Export to Game Engine...): one click puts the character into a Unity or Godot project, with the runtime installed when it is missing.
 
 ## Runtimes
 
@@ -134,7 +149,7 @@ A runtime is the small library a game uses to load and play your animations. **O
 | Engine / platform | Install | Status |
 |---|---|---|
 | Godot 4.3+ | Unzip `Osteon2D-Godot-<version>.zip` into your project | GDScript core checked against the C++ engine with headless Godot; the `Osteon2DSprite` node is checked picture by picture |
-| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.2.3` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
+| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
 | Web: WebGL, PixiJS 8, Phaser 3 | `Osteon2D-Web-<version>.zip` | JavaScript core checked in Node; pictures checked against the editor in Edge |
 | C / C++: SDL 3, raylib, any engine | `Osteon2D-C-<version>.zip` | C99 single header checked against the C++ engine; SDL 3 and raylib pictures checked against the editor |
 | libGDX, Cocos | Planned | |
