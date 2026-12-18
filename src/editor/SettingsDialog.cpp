@@ -28,8 +28,12 @@ struct Draft {
     bool ghosting = false;
     int ghostFrames = 3, ghostStep = 2;
     float ghostAlpha = 0.35f;
+    bool ghostAtKeys = false;
+    int ghostSides = 0;
+    Color ghostBefore{0.55f, 0.75f, 1, 1}, ghostAfter{1, 0.65f, 0.55f, 1};
     int panelOpacity = 80;
     bool autoKeyDefault = false;
+    bool watchLayered = true;
     ImVec4 meshDot{1.0f, 1.0f, 1.0f, 0.90f}, meshVertex{1.0f, 0.78f, 0.16f, 1.0f};
     Color boneColor{0x98 / 255.0f, 0x98 / 255.0f, 0x98 / 255.0f, 1};
 };
@@ -82,8 +86,13 @@ void Editor::loadSettingsFile() {
     ghostFrames = std::max(1, std::min(8, (int)num("ghostFrames", (float)ghostFrames)));
     ghostStep = std::max(1, std::min(10, (int)num("ghostStep", (float)ghostStep)));
     ghostAlpha = std::max(0.05f, std::min(1.0f, num("ghostAlpha", ghostAlpha)));
+    ghostAtKeys = flag("ghostAtKeys", ghostAtKeys);
+    ghostSides = std::max(0, std::min(2, (int)num("ghostSides", (float)ghostSides)));
+    if (kv.count("ghostBr")) ghostBefore = Color(num("ghostBr", ghostBefore.r), num("ghostBg", ghostBefore.g), num("ghostBb", ghostBefore.b), 1);
+    if (kv.count("ghostAr")) ghostAfter = Color(num("ghostAr", ghostAfter.r), num("ghostAg", ghostAfter.g), num("ghostAb", ghostAfter.b), 1);
     panelOpacity = std::max(20, std::min(100, (int)num("panelOpacity", (float)panelOpacity)));
     autoKeyDefault = num("autoKeyDefault", autoKeyDefault ? 1.f : 0.f) != 0;
+    watchLayered = flag("watchLayered", watchLayered);
     if (kv.count("boneR")) boneDefaultColor = Color(num("boneR", boneDefaultColor.r), num("boneG", boneDefaultColor.g), num("boneB", boneDefaultColor.b), 1);
     lineBonesAll = flag("lineBones", lineBonesAll);
     if (kv.count("bgAr")) bgA = Color(num("bgAr", bgA.r), num("bgAg", bgA.g), num("bgAb", bgA.b), 1);
@@ -95,9 +104,10 @@ void Editor::saveSettingsFile() const {
     o << "language " << langInfo(language()).code << "\nautosave " << autosaveEnabled << "\nautosaveSeconds " << autosaveSeconds << "\naudio " << audioEnabled << "\nsplash " << splash.enabled << "\nhome " << homeOnStart << "\nupdates " << checkUpdates << "\nhistoryKeep " << historyKeep << "\ndefaultFps " << Document::defaultFps
       << "\ndopeRow " << dopeRowHeight << "\ntreeIndent " << treeIndent << "\ngizmoSize " << gizmoSize << "\naxes " << showAxes << "\nimageNames " << showImageNames << "\nrulers " << showRulers
       << "\nselBones " << selectBones << "\nselImages " << selectImages << "\nselOthers " << selectOthers << "\nghosting " << ghosting
-      << "\nghostFrames " << ghostFrames << "\nghostStep " << ghostStep << "\nghostAlpha " << ghostAlpha << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
+      << "\nghostFrames " << ghostFrames << "\nghostStep " << ghostStep << "\nghostAlpha " << ghostAlpha << "\nghostAtKeys " << ghostAtKeys << "\nghostSides " << ghostSides
+      << "\nghostBr " << ghostBefore.r << "\nghostBg " << ghostBefore.g << "\nghostBb " << ghostBefore.b << "\nghostAr " << ghostAfter.r << "\nghostAg " << ghostAfter.g << "\nghostAb " << ghostAfter.b << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
       << "\nbgAr " << bgA.r << "\nbgAg " << bgA.g << "\nbgAb " << bgA.b << "\nbgBr " << bgB.r << "\nbgBg " << bgB.g << "\nbgBb " << bgB.b
-      << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\n";
+      << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nwatchLayered " << watchLayered << "\n";
     writeTextFile(joinPath(appDataDir(), "settings.txt"), o.str());
 }
 
@@ -123,7 +133,7 @@ void Editor::settingsDialog() {
         d.defaultFps = Document::defaultFps; d.dopeRow = dopeRowHeight; d.treeIndent = treeIndent; d.gizmoSize = gizmoSize; d.bgA = bgA; d.bgB = bgB;
         d.axes = showAxes; d.imageNames = showImageNames; d.rulers = showRulers;
         d.selBones = selectBones; d.selImages = selectImages; d.selOthers = selectOthers;
-        d.ghosting = ghosting; d.ghostFrames = ghostFrames; d.ghostStep = ghostStep; d.ghostAlpha = ghostAlpha; d.panelOpacity = panelOpacity; d.autoKeyDefault = autoKeyDefault; d.meshDot = meshDotColor; d.boneColor = boneDefaultColor; d.meshVertex = meshSelColor;
+        d.ghosting = ghosting; d.ghostFrames = ghostFrames; d.ghostStep = ghostStep; d.ghostAlpha = ghostAlpha; d.ghostAtKeys = ghostAtKeys; d.ghostSides = ghostSides; d.ghostBefore = ghostBefore; d.ghostAfter = ghostAfter; d.panelOpacity = panelOpacity; d.autoKeyDefault = autoKeyDefault; d.watchLayered = watchLayered; d.meshDot = meshDotColor; d.boneColor = boneDefaultColor; d.meshVertex = meshSelColor;
     }
     const float u = uiScale;
 
@@ -176,6 +186,7 @@ void Editor::settingsDialog() {
         row(tr("Auto-save"), tr("Keeps a recovery copy of unsaved work. If Osteon closes unexpectedly it offers to restore it the next time it starts."), [&] { check("##autosave", d.autosave); });
         row(tr("Auto-save interval"), tr("Seconds between recovery copies while there are unsaved changes."), [&] { ImGui::BeginDisabled(!d.autosave); sliderInt("##autosecs", &d.autosaveSeconds, 5, 600, "%d"); ImGui::EndDisabled(); });
         row(tr("Settings folder"), tr("Where Osteon keeps its settings, layouts, recovery copies and crash reports."), [&] { if (ImGui::Button(tr("Open folder"), ImVec2(190 * u, 0))) openInExplorer(appDataDir()); });
+        row(tr("Live reload of imported images"), tr("When a PSD, Aseprite or Krita file you imported is saved again, Osteon reads it and updates the images: changed layers, their size and place, and new layers. Turn it off to reload only from File > Reload Linked Images."), [&] { check("##watchlayered", d.watchLayered); });
         row(tr("Project history"), tr("How many saved versions of each project to keep. Every save stores a copy of the project file, and File > Project History can bring an older one back. Only the project file is copied, not the images. 0 turns it off."), [&] { sliderInt("##historykeep", &d.historyKeep, 0, 50, "%d"); });
         break;
     case kGeneral:
@@ -230,6 +241,17 @@ void Editor::settingsDialog() {
         row(tr("Ghost frames each side"), tr("How many frames before and after the current one are drawn."), [&] { sliderInt("##ghostn", &d.ghostFrames, 1, 8, "%d"); });
         row(tr("Ghost frame step"), tr("Frames between ghosts."), [&] { sliderInt("##ghosts", &d.ghostStep, 1, 10, "%d"); });
         row(tr("Ghost opacity"), tr("How visible the ghosts are."), [&] { sliderFloat("##ghosta", &d.ghostAlpha, 0.05f, 1, "%.2f"); });
+        row(tr("Ghosts at keys"), tr("Draw the ghosts at the neighbouring keys of the animation instead of every few frames."), [&] { check("##ghostkeys", d.ghostAtKeys); });
+        row(tr("Ghost sides"), tr("Show the ghosts before the current frame, after it, or both."), [&] {
+            const char* sides[] = {tr("Before and after"), tr("Before only"), tr("After only")};
+            ImGui::Combo("##ghostsides", &d.ghostSides, sides, 3);
+        });
+        row(tr("Ghost colours"), tr("The tint of the ghosts before and after the current frame."), [&] {
+            float b[3] = {d.ghostBefore.r, d.ghostBefore.g, d.ghostBefore.b}, a[3] = {d.ghostAfter.r, d.ghostAfter.g, d.ghostAfter.b};
+            if (ImGui::ColorEdit3("##ghostb", b, ImGuiColorEditFlags_NoInputs)) d.ghostBefore = Color(b[0], b[1], b[2], 1);
+            ImGui::SameLine();
+            if (ImGui::ColorEdit3("##ghosta2", a, ImGuiColorEditFlags_NoInputs)) d.ghostAfter = Color(a[0], a[1], a[2], 1);
+        });
         break;
     case kDopesheet:
         row(tr("Row height"), tr("The height of each row in the dopesheet, in pixels."), [&] { sliderInt("##rowh", &d.dopeRow, 14, 60, "%d"); });
@@ -264,7 +286,7 @@ void Editor::settingsDialog() {
         bgA = d.bgA; bgB = d.bgB;
         showAxes = d.axes; showRulers = d.rulers; showImageNames = d.imageNames;
         selectBones = d.selBones; selectImages = d.selImages; selectOthers = d.selOthers;
-        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; panelOpacity = d.panelOpacity; autoKeyDefault = d.autoKeyDefault; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
+        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; ghostAtKeys = d.ghostAtKeys; ghostSides = d.ghostSides; ghostBefore = d.ghostBefore; ghostAfter = d.ghostAfter; panelOpacity = d.panelOpacity; autoKeyDefault = d.autoKeyDefault; watchLayered = d.watchLayered; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
         if (themeChanged) {
             gLightUi = d.light;
             applyUiTheme(uiScale, gLightUi);

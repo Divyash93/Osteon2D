@@ -3,6 +3,7 @@
 #include "Gfx.h"
 #include "SizeLimits.h"
 #include "Psd.h"
+#include "LayeredImage.h"
 #include "SkeletonBinary.h"
 #include "Update.h"
 #include "Util.h"
@@ -1399,6 +1400,7 @@ void Document::newProject() {
     projectPath.clear();
     imagesDir.clear();
     imageNames.clear();
+    layeredSources.clear();
     undoStack.clear(); redoStack.clear(); openEdit.reset();
     selection.clear(); clearPending();
     mode = Mode::Setup; animation = -1; time = 0; skin = 0; playing = false;
@@ -1469,7 +1471,7 @@ bool Document::openFile(const std::string& path, std::string& error) {
     return true;
 }
 
-std::string Document::editorState() const {
+std::string Document::editorState(const std::string& projectDir) const {
     nlohmann::json j;
     j["format"] = kProjectFormat;
     j["app"] = kOsteonVersion;
@@ -1478,6 +1480,25 @@ std::string Document::editorState() const {
     j["animation"] = animation;
     j["autoKey"] = autoKey;
     j["loop"] = loop;
+    // Linked layered files, with paths also relative to the project so a moved project folder still finds them.
+    auto rel = [&](const std::string& p) {
+        if (projectDir.empty() || p.rfind(projectDir + "/", 0) != 0) return std::string();
+        return p.substr(projectDir.size() + 1);
+    };
+    for (const LayeredSource& s : layeredSources) {
+        nlohmann::json js;
+        js["path"] = s.path;
+        js["outDir"] = s.outDir;
+        if (!rel(s.path).empty()) js["relPath"] = rel(s.path);
+        if (!rel(s.outDir).empty()) js["relOutDir"] = rel(s.outDir);
+        js["prefix"] = s.prefix;
+        js["width"] = s.width;
+        js["height"] = s.height;
+        js["stamp"] = s.stamp;
+        for (auto& L : s.layers)
+            js["layers"].push_back({{"name", L.name}, {"image", L.image}, {"bounds", {L.left, L.top, L.right, L.bottom}}, {"hash", std::to_string(L.hash)}});
+        j["layeredSources"].push_back(js);
+    }
     return j.dump();
 }
 
@@ -1497,6 +1518,37 @@ void Document::applyEditorState(const std::string& text) {
         }
         if (j.contains("autoKey") && j["autoKey"].is_boolean()) autoKey = j["autoKey"];
         if (j.contains("loop") && j["loop"].is_boolean()) loop = j["loop"];
+        layeredSources.clear();
+        if (j.contains("layeredSources") && j["layeredSources"].is_array()) {
+            const std::string dir = projectPath.empty() ? "" : parentDir(projectPath);
+            for (auto& js : j["layeredSources"]) {
+                if (!js.is_object()) continue;
+                LayeredSource s;
+                auto str = [&](const char* k) { return js.contains(k) && js[k].is_string() ? js[k].get<std::string>() : std::string(); };
+                s.path = str("path");
+                s.outDir = str("outDir");
+                // Prefer the copy next to the project when the project folder was moved.
+                if (!dir.empty() && !str("relPath").empty() && !fileExists(s.path)) s.path = joinPath(dir, str("relPath"));
+                if (!dir.empty() && !str("relOutDir").empty() && !dirExists(s.outDir)) s.outDir = joinPath(dir, str("relOutDir"));
+                s.prefix = str("prefix");
+                if (js.contains("width") && js["width"].is_number_integer()) s.width = js["width"];
+                if (js.contains("height") && js["height"].is_number_integer()) s.height = js["height"];
+                if (js.contains("stamp") && js["stamp"].is_number_integer()) s.stamp = js["stamp"];
+                if (js.contains("layers") && js["layers"].is_array())
+                    for (auto& jl : js["layers"]) {
+                        if (!jl.is_object()) continue;
+                        LayeredSource::Layer L;
+                        if (jl.contains("name") && jl["name"].is_string()) L.name = jl["name"];
+                        if (jl.contains("image") && jl["image"].is_string()) L.image = jl["image"];
+                        if (jl.contains("bounds") && jl["bounds"].is_array() && jl["bounds"].size() == 4 && jl["bounds"][0].is_number_integer()) {
+                            L.left = jl["bounds"][0]; L.top = jl["bounds"][1]; L.right = jl["bounds"][2]; L.bottom = jl["bounds"][3];
+                        }
+                        if (jl.contains("hash") && jl["hash"].is_string()) { try { L.hash = std::stoull(jl["hash"].get<std::string>()); } catch (...) {} }
+                        if (!L.image.empty()) s.layers.push_back(L);
+                    }
+                if (!s.path.empty() && !s.outDir.empty()) layeredSources.push_back(std::move(s));
+            }
+        }
     } catch (...) {}
 }
 
@@ -1509,7 +1561,7 @@ bool Document::saveProject(const std::string& path, std::string& error) {
     SkeletonData copy = data;
     copy.imagesPath = rel;
     JsonWriteOptions opt;
-    opt.editorBlock = editorState();
+    opt.editorBlock = editorState(dir);
     if (!writeTextFile(path, writeSkeletonJson(copy, opt))) { error = "Cannot write " + path; return false; }
     data.imagesPath = rel;
     projectPath = normalizePath(path);
@@ -1987,9 +2039,40 @@ static std::string safeFileStem(const std::string& in) {
     return s.empty() ? "layer" : s;
 }
 
+// FNV-1a of a layer's pixels and bounds: tells a reload which layers changed.
+static uint64_t layerHash(const PsdLayer& L) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](const void* p, size_t n) { for (size_t i = 0; i < n; i++) { h ^= ((const uint8_t*)p)[i]; h *= 1099511628211ull; } };
+    int b[4] = {L.left, L.top, L.right, L.bottom};
+    mix(b, sizeof b);
+    mix(&L.opacity, sizeof L.opacity);
+    if (!L.rgba.empty()) mix(L.rgba.data(), L.rgba.size());
+    return h;
+}
+
+// The attachment for a layer: a region on the root bone placed as in the canvas (centred on the origin, y up).
+static Attachment layerAttachment(const PsdLayer& L, const std::string& path, int canvasW, int canvasH) {
+    Attachment a;
+    a.type = AttachmentType::Region;
+    a.name = a.path = path;
+    a.width = (float)L.width();
+    a.height = (float)L.height();
+    a.x = (L.left + L.right) / 2.0f - canvasW / 2.0f;
+    a.y = canvasH / 2.0f - (L.top + L.bottom) / 2.0f;
+    a.color.a = L.opacity;
+    return a;
+}
+
+int64_t Document::fileStamp(const std::string& path) {
+    std::error_code ec;
+    auto t = std::filesystem::last_write_time(std::filesystem::path(std::u8string(path.begin(), path.end())), ec);
+    if (ec) return 0;
+    return (int64_t)t.time_since_epoch().count();
+}
+
 int Document::importPsd(const std::string& psdPath, std::string& error, int* hidden) {
     PsdDocument psd;
-    if (!readPsd(psdPath, psd, error)) return -1;
+    if (!readLayeredImage(psdPath, psd, error)) return -1;
     std::string stem = safeFileStem(stripExtension(fileName(psdPath)));
     std::string outDir = imagesDir.empty() ? joinPath(parentDir(psdPath), stem + "_images") : joinPath(imagesDir, stem);
     if (!makeDirs(outDir)) { error = "Cannot create folder " + outDir; return -1; }
@@ -1998,7 +2081,7 @@ int Document::importPsd(const std::string& psdPath, std::string& error, int* hid
     std::vector<const PsdLayer*> vis;
     for (auto& L : psd.layers) { if (L.visible) vis.push_back(&L); else hid++; }
     if (hidden) *hidden = hid;
-    if (vis.empty()) { error = "The PSD has no visible pixel layers"; return -1; }
+    if (vis.empty()) { error = "The file has no visible pixel layers"; return -1; }
 
     // Write the PNGs first so a failure leaves the document untouched.
     std::vector<std::string> names;
@@ -2020,22 +2103,137 @@ int Document::importPsd(const std::string& psdPath, std::string& error, int* hid
     checkpoint("Import PSD");
     if (imagesDir.empty()) imagesDir = outDir;
     scanImages();
+    LayeredSource src;
+    src.path = normalizePath(psdPath);
+    src.outDir = normalizePath(outDir);
+    src.prefix = prefix;
+    src.width = psd.width;
+    src.height = psd.height;
+    src.stamp = fileStamp(psdPath);
     for (size_t i = 0; i < vis.size(); i++) {
         const PsdLayer& L = *vis[i];
         int si = createSlot(0, L.name.empty() ? names[i] : L.name);
-        Attachment a;
-        a.type = AttachmentType::Region;
-        a.name = a.path = prefix + names[i];
-        a.width = (float)L.width();
-        a.height = (float)L.height();
-        a.x = (L.left + L.right) / 2.0f - psd.width / 2.0f;
-        a.y = psd.height / 2.0f - (L.top + L.bottom) / 2.0f;
-        a.color.a = L.opacity;
+        Attachment a = layerAttachment(L, prefix + names[i], psd.width, psd.height);
         data.defaultSkin().set(si, a);
         data.slots[si].attachment = a.name;
+        src.layers.push_back({L.name, names[i], L.left, L.top, L.right, L.bottom, layerHash(L)});
     }
+    // Importing the same file again replaces its record (the new slots are the ones a reload updates from now on).
+    layeredSources.erase(std::remove_if(layeredSources.begin(), layeredSources.end(), [&](const LayeredSource& s) { return s.path == src.path; }), layeredSources.end());
+    layeredSources.push_back(std::move(src));
     updatePose();
     return (int)vis.size();
+}
+
+bool Document::reloadLayered(int index, std::string& error, ReloadReport* report) {
+    ReloadReport rep;
+    if (index < 0 || index >= (int)layeredSources.size()) { error = "No such linked file"; return false; }
+    LayeredSource& src = layeredSources[index];
+    PsdDocument psd;
+    if (!readLayeredImage(src.path, psd, error)) return false;
+    const int64_t stamp = fileStamp(src.path);
+
+    // Match the visible layers to the recorded ones by name (the n-th layer of a name to the n-th record of it).
+    std::vector<const PsdLayer*> vis;
+    for (auto& L : psd.layers) if (L.visible) vis.push_back(&L);
+    std::vector<int> match(vis.size(), -1);
+    std::vector<bool> used(src.layers.size(), false);
+    for (size_t i = 0; i < vis.size(); i++)
+        for (size_t r = 0; r < src.layers.size(); r++)
+            if (!used[r] && src.layers[r].name == vis[i]->name) { match[i] = (int)r; used[r] = true; break; }
+    for (bool u : used) rep.missing += !u;
+
+    // Write the PNGs of new and changed layers first; nothing in the document changes if one fails.
+    std::set<std::string> taken;
+    for (auto& r : src.layers) taken.insert(r.image);
+    std::vector<std::string> images(vis.size());
+    std::vector<bool> changed(vis.size(), false);
+    for (size_t i = 0; i < vis.size(); i++) {
+        const PsdLayer& L = *vis[i];
+        if (match[i] >= 0) {
+            images[i] = src.layers[match[i]].image;
+            changed[i] = src.layers[match[i]].hash != layerHash(L);
+        } else {
+            std::string base = safeFileStem(L.name), n = base;
+            for (int k = 2; taken.count(n); k++) n = base + "_" + std::to_string(k);
+            taken.insert(n);
+            images[i] = n;
+            changed[i] = true;
+        }
+        if (changed[i] && !savePngFile(joinPath(src.outDir, images[i] + ".png"), L.width(), L.height(), L.rgba.data())) {
+            error = "Cannot write " + joinPath(src.outDir, images[i] + ".png");
+            return false;
+        }
+    }
+
+    // Resize and move the attachments of changed layers; add the new layers as slots.
+    bool needsEdit = false;
+    for (size_t i = 0; i < vis.size(); i++) {
+        if (!changed[i]) continue;
+        if (match[i] < 0) { needsEdit = true; continue; }
+        const auto& old = src.layers[match[i]];
+        const PsdLayer& L = *vis[i];
+        if (old.left != L.left || old.top != L.top || old.right != L.right || old.bottom != L.bottom) needsEdit = true;
+    }
+    if (needsEdit) {
+        checkpoint("Reload " + fileName(src.path));
+        Skeleton setup(data);
+        setup.updateWorldTransform(Physics::None);
+        for (size_t i = 0; i < vis.size(); i++) {
+            if (!changed[i]) continue;
+            const PsdLayer& L = *vis[i];
+            const std::string path = src.prefix + images[i];
+            if (match[i] < 0) {
+                int si = createSlot(0, L.name.empty() ? images[i] : L.name);
+                Attachment a = layerAttachment(L, path, psd.width, psd.height);
+                data.defaultSkin().set(si, a);
+                data.slots[si].attachment = a.name;
+                rep.added++;
+                continue;
+            }
+            const auto& old = src.layers[match[i]];
+            const bool sizeChanged = old.right - old.left != L.width() || old.bottom - old.top != L.height();
+            // The canvas move of the layer's centre, in world units (y up).
+            const Vec2 move{((L.left + L.right) - (old.left + old.right)) / 2.0f, -((L.top + L.bottom) - (old.top + old.bottom)) / 2.0f};
+            const bool moved = move.x != 0 || move.y != 0;
+            for (Skin& skin : data.skins)
+                for (auto& [si, atts] : skin.attachments)
+                    for (auto& [name, a] : atts) {
+                        const std::string& p = a.path.empty() ? a.name : a.path;
+                        if (p != path) continue;
+                        if (a.type == AttachmentType::Region) {
+                            a.width = (float)L.width();
+                            a.height = (float)L.height();
+                            if (moved && si < (int)setup.slots.size()) {
+                                const Bone& bone = setup.bones[data.slots[si].bone];
+                                Vec2 at = bone.localToWorld({a.x, a.y});
+                                Vec2 to = bone.worldToLocal({at.x + move.x, at.y + move.y});
+                                a.x = to.x; a.y = to.y;
+                            }
+                        } else if ((a.type == AttachmentType::Mesh || a.type == AttachmentType::LinkedMesh) && sizeChanged) {
+                            rep.meshesResized++;
+                        }
+                    }
+            if (moved) rep.moved++;
+        }
+    }
+    for (size_t i = 0; i < vis.size(); i++) if (changed[i] && match[i] >= 0) rep.updated++;
+
+    // The record now describes the file as it is.
+    std::vector<LayeredSource::Layer> layers;
+    for (size_t i = 0; i < vis.size(); i++) {
+        const PsdLayer& L = *vis[i];
+        layers.push_back({L.name, images[i], L.left, L.top, L.right, L.bottom, layerHash(L)});
+    }
+    for (size_t r = 0; r < src.layers.size(); r++) if (!used[r]) layers.push_back(src.layers[r]); // keep the missing ones: they may come back
+    src.layers = std::move(layers);
+    src.width = psd.width;
+    src.height = psd.height;
+    src.stamp = stamp;
+    scanImages();
+    updatePose();
+    if (report) *report = rep;
+    return true;
 }
 
 std::vector<AutoRigPart> Document::autoRigParts(std::vector<int>* slots) const {

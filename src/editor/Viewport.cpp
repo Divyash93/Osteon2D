@@ -2,6 +2,7 @@
 #include "App.h"
 #include "Geometry.h"
 #include "Icons.h"
+#include "OnionSkin.h"
 #include "imgui_internal.h"
 
 namespace osteon {
@@ -84,19 +85,20 @@ void Editor::viewport() {
         Skeleton ghost(doc.data);
         ghost.skin = doc.skin;
         ghost.updateCacheOrder();
-        float fps = doc.data.fps;
-        for (int i = ghostFrames; i >= 1; i--) {
-            for (int dir : {-1, 1}) {
-                float t = doc.time + dir * i * ghostStep / fps;
-                if (t < 0) continue;
-                ghost.setToSetupPose();
-                applyAnimation(*doc.currentAnimation(), ghost, t, t, false, nullptr, 1, MixBlend::Setup);
-                ghost.updateWorldTransform(Physics::Pose);
-                RenderOptions g = opt;
-                g.alphaScale = ghostAlpha * (1 - (i - 1) / (float)ghostFrames);
-                g.tint = dir < 0 ? Color(0.55f, 0.75f, 1, 1) : Color(1, 0.65f, 0.55f, 1);
-                gfx.drawSkeleton(ghost, imagePath, g);
-            }
+        OnionOptions oo;
+        oo.count = ghostFrames; oo.step = ghostStep; oo.atKeys = ghostAtKeys; oo.fps = doc.data.fps;
+        oo.before = ghostSides != 2; oo.after = ghostSides != 1; oo.loop = doc.loop;
+        std::vector<OnionGhost> ghosts = onionGhosts(*doc.currentAnimation(), doc.time, oo);
+        // Farthest first, so the nearer (stronger) ghosts are drawn on top.
+        std::stable_sort(ghosts.begin(), ghosts.end(), [](const OnionGhost& a, const OnionGhost& b) { return a.distance > b.distance; });
+        for (const OnionGhost& gh : ghosts) {
+            ghost.setToSetupPose();
+            applyAnimation(*doc.currentAnimation(), ghost, gh.time, gh.time, false, nullptr, 1, MixBlend::Setup);
+            ghost.updateWorldTransform(Physics::Pose);
+            RenderOptions g = opt;
+            g.alphaScale = ghostAlpha * (1 - (gh.distance - 1) / (float)std::max(1, ghostFrames));
+            g.tint = gh.direction < 0 ? ghostBefore : ghostAfter;
+            gfx.drawSkeleton(ghost, imagePath, g);
         }
     }
     if (showImages) gfx.drawSkeleton(doc.sk, imagePath, opt);

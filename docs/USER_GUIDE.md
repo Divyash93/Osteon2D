@@ -36,7 +36,8 @@ All panels dock: drag a panel's title onto another to move it. **Window > Layout
 
 Draw each body part on its own layer (head, torso, upper arm, lower arm, ...), so it can move on its own.
 
-- **File > Import PSD...**: each Photoshop layer becomes a slot with its image, in the same place and order. This is the quickest start.
+- **File > Import PSD / Aseprite / Krita...**: each layer becomes a slot with its image, in the same place and order. This is the quickest start. It reads Photoshop (`.psd`, `.psb`), Aseprite (`.ase`, `.aseprite`, the first frame), Krita (`.kra`, paint layers) and OpenRaster (`.ora`, from Krita, GIMP or MyPaint). You can also drop the file on the window.
+- **Live reload**: keep painting after the import. When you save the PSD, Aseprite or Krita file again, Osteon updates the images by itself: changed layers get their new pixels, size and place (even on rigged bones), and new layers become new slots. Layers you deleted stay in the project. **File > Reload Linked Images** does it by hand; turn the automatic reload off in **Settings > Files**.
 - **File > Import Image...** or **Import Multiple Images...**: loose PNG files.
 - **File > Set Images Folder...**: point the project at a folder of PNGs, then **Create Slots For Unused Images** adds the ones not used yet.
 - **File > Import Data (Spine JSON)...**: opens a skeleton exported from Osteon or from another tool that writes the Spine JSON format.
@@ -94,8 +95,9 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 5. Press **D** to play and **A** to play backward. **[** and **]** set the loop start and end at the playhead.
 6. In the dopesheet: drag keys to move them, box-select and drag the edges to scale a group, and right-click for **Copy**, **Paste at current frame**, **Delete** and easing (**Linear**, **Stepped**, **Ease In**, **Ease Out**, **Ease In-Out**).
 7. In the **Graph** (Alt+G), drag the Bezier handles for exact easing.
-8. **Ghosting** (I) shows the frames before and after as faint copies; set how many in Settings.
-9. **Y** and **T** switch to the next or previous animation.
+8. **Onion skin** (I, or the onion button in the dopesheet) shows the poses before and after as faint tinted copies. Right-click the button to pick ghosts every few frames or **at keys**, before and/or after, how many, the opacity and the two colours.
+9. **Simplify keys** (the wave button in the dopesheet) replaces dense keys, such as a key on every frame from a baked or generated motion, with the fewest smooth keys that follow the same motion. Pick the rows (selected keys, rows shown, or the whole animation) and a tolerance; it shows how many keys remain before you apply it. One undo step.
+10. **Y** and **T** switch to the next or previous animation.
 
 ### No time? Use the Motion Library
 

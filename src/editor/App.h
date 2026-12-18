@@ -49,6 +49,10 @@ struct Editor {
     bool ghosting = false;
     int ghostFrames = 3, ghostStep = 2;
     float ghostAlpha = 0.35f;
+    bool ghostAtKeys = false;            // ghosts at the neighbouring keys instead of every few frames
+    int ghostSides = 0;                  // 0 before and after, 1 before only, 2 after only
+    Color ghostBefore{0.55f, 0.75f, 1, 1}, ghostAfter{1, 0.65f, 0.55f, 1};
+    void ghostMenu();                    // the quick onion skin settings (right-click on the ghosting button)
     bool autoKeyDefault = false;              // Auto Key state for new and opened projects (Settings > User interface)
     int panelOpacity = 80;                     // percent: the floating toolbar's background (Settings > User interface)
 
@@ -174,6 +178,9 @@ struct Editor {
     std::set<int> dopeFilters;          // Filter: the kinds of rows shown (see DopeFilter), empty = all
     bool dopeFiltersOff = false;        // right-click on the Filter button switches the filters off and on
     bool dopeOffset = false;            // Offset: dragging a key also moves the keys after it
+    float simplifyTolerance = 1;         // Simplify keys: allowed error (x the base: half a degree, half a pixel...)
+    int simplifyScope = 2;               // 0 rows of the selected keys, 1 rows shown, 2 the whole animation
+    void simplifyKeysPopup();
     bool dopeAdjust = false;            // Adjust: a transform tool shifts all the selected keys by the same amount
     bool dopeShowToolbar = true, dopeShowRows = true; // view settings
     enum DopeFilter { FilterCurrentTool, FilterRotate, FilterTranslate, FilterScale, FilterShear, FilterAttachment, FilterColor, FilterDeform,
@@ -303,6 +310,12 @@ struct Editor {
     void cmdImportImagesFolder();
     void cmdImportData();
     void cmdImportPsd();
+    void importLayeredFile(const std::string& path); // PSD, Aseprite, Krita, OpenRaster
+    void reloadLayeredSources(bool all);             // all: every linked file; otherwise only the ones changed on disk
+    void layeredWatchTick();                         // looks for changed linked files about once a second
+    bool watchLayered = true;                        // reload linked PSD / Aseprite / Krita files when they are saved
+    double lastLayeredCheck = 0;
+    std::vector<int64_t> layeredSeen;                // the stamp each linked file had at the previous check
     void cmdImportImages(bool multiple); // File > Import Image / Import Images
     void zoomToFit();
     void zoom100();

@@ -505,6 +505,18 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         dl->AddCircleFilled(P(c, s, -0.4f, 0.34f), s * 0.08f, col);
         dl->AddCircleFilled(P(c, s, 0.4f, -0.34f), s * 0.08f, col);
         break;
+    case Icon::Simplify: { // a smooth wave through three keys
+        dl->AddBezierCubic(P(c, s, -0.42f, 0.2f), P(c, s, -0.2f, -0.45f), P(c, s, 0.05f, -0.45f), P(c, s, 0.0f, 0.0f), col, th * 1.3f);
+        dl->AddBezierCubic(P(c, s, 0.0f, 0.0f), P(c, s, -0.05f, 0.45f), P(c, s, 0.2f, 0.45f), P(c, s, 0.42f, -0.2f), col, th * 1.3f);
+        for (float x : {-0.42f, 0.0f, 0.42f}) dl->AddCircleFilled(P(c, s, x, x < -0.1f ? 0.2f : x > 0.1f ? -0.2f : 0.0f), s * 0.09f, col);
+        break;
+    }
+    case Icon::Onion: { // three overlapping figures fading out to the sides
+        dl->AddCircle(P(c, s, -0.22f, 0), s * 0.26f, (col & 0x00FFFFFF) | 0x50000000, 0, th);
+        dl->AddCircle(P(c, s, 0.22f, 0), s * 0.26f, (col & 0x00FFFFFF) | 0x50000000, 0, th);
+        dl->AddCircleFilled(P(c, s, 0, 0), s * 0.24f, col);
+        break;
+    }
     case Icon::CurveStepped: {
         ImVec2 pts[5] = {P(c, s, -0.42f, 0.34f), P(c, s, -0.02f, 0.34f), P(c, s, -0.02f, -0.34f), P(c, s, 0.42f, -0.34f), P(c, s, 0.42f, -0.34f)};
         dl->AddPolyline(pts, 5, col, 0, th * 1.4f);

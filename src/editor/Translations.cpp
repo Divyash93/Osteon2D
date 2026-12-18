@@ -13,6 +13,7 @@ extern const TrRow kTrRows[] = {
 #include "tr_more.inc"
 #include "tr_home.inc"
 #include "tr_robust.inc"
+#include "tr_batch1.inc"
 };
 extern const size_t kTrRowCount = sizeof kTrRows / sizeof kTrRows[0];
 

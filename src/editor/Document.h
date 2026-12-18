@@ -271,7 +271,33 @@ struct Document {
     // Adds each image file as a slot with a region attachment, copying files from outside the images folder into it.
     // Returns how many were added, or -1 with an error.
     int importImageFiles(const std::vector<std::string>& files, Vec2 at, std::string& error);
+    /** Imports a layered image: PSD/PSB, Aseprite, Krita or OpenRaster (LayeredImage.h). The file is remembered in
+     *  layeredSources, so reloadLayered can bring in later changes. */
     int importPsd(const std::string& psdPath, std::string& error, int* hidden = nullptr);
+
+    /** A layered image file imported into this project, kept for live reload. Saved in the project. */
+    struct LayeredSource {
+        std::string path;   // the PSD (or .ase, .kra, .ora), absolute
+        std::string outDir; // the folder its layer PNGs were written to, absolute
+        std::string prefix; // attachment path prefix of its images ("stem/" or empty)
+        struct Layer {
+            std::string name, image; // the layer's name in the file; the PNG / attachment path without the prefix
+            int left = 0, top = 0, right = 0, bottom = 0;
+            uint64_t hash = 0;       // of the pixels and bounds, to find the layers that changed
+        };
+        std::vector<Layer> layers;
+        int width = 0, height = 0;   // the canvas
+        int64_t stamp = 0;           // the file's last write time when it was last read
+    };
+    std::vector<LayeredSource> layeredSources;
+    struct ReloadReport { int updated = 0, moved = 0, added = 0, missing = 0, meshesResized = 0; };
+    /** Reads layered source `index` again: rewrites the PNGs of the layers that changed, resizes and moves their region
+     *  attachments (in the setup pose, relative to their bones), and adds new visible layers as slots on the root bone.
+     *  Layers that are gone are left in place and counted as missing. One undo step when the skeleton changes.
+     *  Returns false with an error when the file cannot be read. */
+    bool reloadLayered(int index, std::string& error, ReloadReport* report = nullptr);
+    /** The last write time of a file (0 when it cannot be read). */
+    static int64_t fileStamp(const std::string& path);
     /** Auto rig: the slots on the root bone whose setup attachment is an image or an unweighted mesh, with their
      *  world bounds in the setup pose (the parts planAutoRig works from). slots gets the slot of each part. */
     std::vector<AutoRigPart> autoRigParts(std::vector<int>* slots = nullptr) const;
@@ -288,7 +314,7 @@ struct Document {
     static constexpr int kProjectFormat = 1;
     /** The format stored in project text ("osteon" block), 0 when there is none. */
     static int projectFormatOf(const std::string& projectText);
-    std::string editorState() const;      // JSON for the "osteon" block
+    std::string editorState(const std::string& projectDir = "") const; // JSON for the "osteon" block (paths also relative to projectDir)
     void applyEditorState(const std::string& json);
     std::vector<std::string> recentFiles;
     void addRecent(const std::string& path);

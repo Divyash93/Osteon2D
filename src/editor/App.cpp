@@ -2,6 +2,7 @@
 #include "Audio.h"
 #include "Geometry.h"
 #include "Icons.h"
+#include "LayeredImage.h"
 #include <sstream>
 #include <chrono>
 #include <filesystem>
@@ -289,6 +290,7 @@ void Editor::openPath(const std::string& path) {
         fitRequested = true;
         return;
     }
+    if (isLayeredImageFile(path)) { importLayeredFile(path); return; } // a dropped PSD, Aseprite, Krita or OpenRaster file
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") {
         // A single dropped image: use its folder, then create a slot for it.
         doc.imagesDir = parentDir(path);
@@ -392,13 +394,18 @@ void Editor::cmdImportImages(bool multiple) {
 }
 
 void Editor::cmdImportPsd() {
-    std::string p = openFileDialog(hwnd, L"Photoshop\0*.psd;*.psb\0All files\0*.*\0", L"Import PSD");
+    std::string p = openFileDialog(hwnd, L"Layered images (PSD, Aseprite, Krita, OpenRaster)\0*.psd;*.psb;*.ase;*.aseprite;*.kra;*.ora\0"
+                                         L"Photoshop\0*.psd;*.psb\0Aseprite\0*.ase;*.aseprite\0Krita\0*.kra\0OpenRaster\0*.ora\0All files\0*.*\0", L"Import PSD");
     if (p.empty()) return;
+    importLayeredFile(p);
+}
+
+void Editor::importLayeredFile(const std::string& p) {
     std::string err;
     int hidden = 0;
     int n = doc.importPsd(p, err, &hidden);
     if (n < 0) {
-        MessageBoxW(hwnd, widen("Could not import PSD:\n" + err).c_str(), L"Osteon", MB_ICONERROR);
+        MessageBoxW(hwnd, widen("Could not import " + fileName(p) + ":\n" + err).c_str(), L"Osteon", MB_ICONERROR);
         return;
     }
     gfx.reloadImages();
@@ -406,6 +413,47 @@ void Editor::cmdImportPsd() {
     fitRequested = true;
     setStatus("Imported " + std::to_string(n) + " layers from " + fileName(p) + (hidden ? " (" + std::to_string(hidden) + " hidden skipped)" : ""));
     if (doc.data.bones.size() == 1) showAutoRig = true; // a fresh character: offer to rig it
+}
+
+// Live reload: brings in the changes of the linked layered files (Document::layeredSources).
+void Editor::reloadLayeredSources(bool all) {
+    std::string summary;
+    int files = 0;
+    for (int i = 0; i < (int)doc.layeredSources.size(); i++) {
+        const auto& s = doc.layeredSources[i];
+        if (!all && Document::fileStamp(s.path) == s.stamp) continue;
+        if (!fileExists(s.path)) { if (all) summary += fileName(s.path) + ": file not found. "; continue; }
+        std::string err;
+        Document::ReloadReport r;
+        if (!doc.reloadLayered(i, err, &r)) { summary += fileName(s.path) + ": " + err + ". "; continue; }
+        files++;
+        std::string part = fileName(s.path) + ": " + std::to_string(r.updated) + " layers updated";
+        if (r.added) part += ", " + std::to_string(r.added) + " added";
+        if (r.missing) part += ", " + std::to_string(r.missing) + " not in the file any more";
+        if (r.meshesResized) part += ", " + std::to_string(r.meshesResized) + " meshes need their image size checked";
+        summary += part + ". ";
+    }
+    if (files) { gfx.reloadImages(); previewState = AnimationState(&doc.data); }
+    if (!summary.empty()) setStatus("Reloaded " + summary);
+    else if (all) setStatus("No linked layered files to reload");
+    layeredSeen.clear();
+}
+
+void Editor::layeredWatchTick() {
+    if (!watchLayered || doc.layeredSources.empty()) return;
+    const double now = ImGui::GetTime();
+    if (now - lastLayeredCheck < 1.0) return;
+    lastLayeredCheck = now;
+    // Reload once a changed file has kept the same time for a whole check, so a save in progress is not read half written.
+    std::vector<int64_t> stamps;
+    bool ready = false;
+    for (size_t i = 0; i < doc.layeredSources.size(); i++) {
+        const int64_t st = Document::fileStamp(doc.layeredSources[i].path);
+        stamps.push_back(st);
+        if (st != 0 && st != doc.layeredSources[i].stamp && i < layeredSeen.size() && layeredSeen[i] == st) ready = true;
+    }
+    layeredSeen = stamps;
+    if (ready && !doc.openEdit) reloadLayeredSources(false);
 }
 
 void Editor::zoomToFit() {
@@ -638,6 +686,7 @@ void Editor::frame(float dt) {
     recoveryDialog();
     crashReportDialog();
     autosaveTick();
+    layeredWatchTick();
     if (showSettings) settingsDialog();
     if (showAbout) aboutDialog();
     if (showHistory) historyDialog();
@@ -727,7 +776,10 @@ void Editor::menuBar() {
         ImGui::EndDisabled();
         ImGui::Separator();
         if (iconMenuItem(Icon::Import, tr("Import Data (Spine JSON)..."))) cmdImportData();
-        if (iconMenuItem(Icon::Psd, tr("Import PSD..."))) cmdImportPsd();
+        if (iconMenuItem(Icon::Psd, tr("Import PSD / Aseprite / Krita..."))) cmdImportPsd();
+        if (iconMenuItem(Icon::Sync, tr("Reload Linked Images"), nullptr, false, !doc.layeredSources.empty())) reloadLayeredSources(true);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", tr("Read the imported PSD, Aseprite and Krita files again. Osteon also does this by itself when one is saved (Settings > Files)."));
         if (iconMenuItem(Icon::Slot, tr("Import Image..."))) cmdImportImages(false);
         if (iconMenuItem(Icon::ImagesFolder, tr("Import Multiple Images..."))) cmdImportImages(true);
         if (iconMenuItem(Icon::ImagesFolder, tr("Set Images Folder..."))) cmdImportImagesFolder();

@@ -1,6 +1,7 @@
 // Animate-mode views: playback bar, dopesheet, graph editor and preview.
 #include "App.h"
 #include "Icons.h"
+#include "KeyReduce.h"
 #include "imgui_internal.h"
 #include <set>
 
@@ -376,7 +377,9 @@ void Editor::dopesheetToolbar() {
             }
         }
     }
-    if (tool("##ghost", Icon::Eye, "Ghosting (I): show previous and next frames", ghosting)) ghosting = !ghosting;
+    if (tool("##ghost", Icon::Onion, "Onion skin (I): faded copies of the poses before and after. Right-click for its settings", ghosting)) ghosting = !ghosting;
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##ghostmenu");
+    if (ImGui::BeginPopup("##ghostmenu")) { ghostMenu(); ImGui::EndPopup(); }
     viewGroup.end();
 
     // Key tools on the selected keys: copy, cut, paste, delete, and the curve type.
@@ -460,6 +463,11 @@ void Editor::dopesheetToolbar() {
     curveButton("##clin", Icon::CurveLinear, "Linear curve for the selected keys", CurveType::Linear);
     curveButton("##cbez", Icon::CurveBezier, "Bezier curve for the selected keys", CurveType::Bezier);
     curveButton("##cstep", Icon::CurveStepped, "Stepped curve for the selected keys", CurveType::Stepped);
+    ImGui::BeginDisabled(!an);
+    if (tool("##simplify", Icon::Simplify, "Simplify keys: replace dense keys with a few smooth keys that follow the same motion", false))
+        ImGui::OpenPopup("##simplifykeys");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopup("##simplifykeys")) { simplifyKeysPopup(); ImGui::EndPopup(); }
     curveGroup.end();
     ButtonGroup moveGroup;
     moveGroup.begin();
@@ -467,6 +475,93 @@ void Editor::dopesheetToolbar() {
     if (tool("##offset", Icon::Translate, "Offset Keys: dragging a key also moves the keys after it", dopeOffset)) dopeOffset = true;
     if (tool("##adjust", Icon::Adjust, "Adjust: while on, the Rotate, Translate, Scale and Pose tools shift all the selected keys by the same amount", dopeAdjust)) dopeAdjust = !dopeAdjust;
     moveGroup.end();
+}
+
+// Onion skin settings in reach while animating; the same values as Settings > Viewport.
+void Editor::ghostMenu() {
+    bool ch = false;
+    ch |= ImGui::Checkbox(tr("Onion skin"), &ghosting);
+    ImGui::Separator();
+    int mode = ghostAtKeys ? 1 : 0;
+    if (ImGui::RadioButton(tr("Every few frames"), mode == 0)) { ghostAtKeys = false; ch = true; }
+    if (ImGui::RadioButton(tr("At keys"), mode == 1)) { ghostAtKeys = true; ch = true; }
+    ImGui::Separator();
+    ch |= ImGui::RadioButton(tr("Before and after"), &ghostSides, 0);
+    ch |= ImGui::RadioButton(tr("Before only"), &ghostSides, 1);
+    ch |= ImGui::RadioButton(tr("After only"), &ghostSides, 2);
+    ImGui::Separator();
+    ImGui::SetNextItemWidth(160 * uiScale);
+    ch |= ImGui::SliderInt(tr("Ghosts each side"), &ghostFrames, 1, 8);
+    ImGui::BeginDisabled(ghostAtKeys);
+    ImGui::SetNextItemWidth(160 * uiScale);
+    ch |= ImGui::SliderInt(tr("Frames between"), &ghostStep, 1, 10);
+    ImGui::EndDisabled();
+    ImGui::SetNextItemWidth(160 * uiScale);
+    ch |= ImGui::SliderFloat(tr("Opacity"), &ghostAlpha, 0.05f, 1, "%.2f");
+    float b[3] = {ghostBefore.r, ghostBefore.g, ghostBefore.b}, a[3] = {ghostAfter.r, ghostAfter.g, ghostAfter.b};
+    if (ImGui::ColorEdit3(tr("Before"), b, ImGuiColorEditFlags_NoInputs)) { ghostBefore = Color(b[0], b[1], b[2], 1); ch = true; }
+    ImGui::SameLine();
+    if (ImGui::ColorEdit3(tr("After"), a, ImGuiColorEditFlags_NoInputs)) { ghostAfter = Color(a[0], a[1], a[2], 1); ch = true; }
+    if (ch) saveSettingsFile();
+}
+
+// Simplify keys: the fewest smooth keys that follow the current motion, on the rows chosen. Shows how many keys remain
+// before anything changes; one undo step.
+void Editor::simplifyKeysPopup() {
+    Animation* an = doc.currentAnimation();
+    if (!an) { ImGui::CloseCurrentPopup(); return; }
+    ImGui::TextUnformatted(tr("Simplify keys"));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340 * uiScale);
+    ImGui::TextDisabled("%s", tr("Replaces dense keys with the fewest smooth keys that follow the same motion. Stepped keys stay."));
+    ImGui::PopTextWrapPos();
+    ImGui::Separator();
+    std::set<int> selRows;
+    for (auto& k : selKeys) selRows.insert(k.timeline);
+    if (selRows.empty() && simplifyScope == 0) simplifyScope = 2;
+    ImGui::BeginDisabled(selRows.empty());
+    ImGui::RadioButton(tr("Rows of the selected keys"), &simplifyScope, 0);
+    ImGui::EndDisabled();
+    ImGui::RadioButton(tr("Rows shown in the dopesheet"), &simplifyScope, 1);
+    ImGui::RadioButton(tr("Whole animation"), &simplifyScope, 2);
+    ImGui::SetNextItemWidth(220 * uiScale);
+    ImGui::SliderFloat(tr("Tolerance"), &simplifyTolerance, 0.25f, 8, "%.2fx", ImGuiSliderFlags_Logarithmic);
+    ImGui::TextDisabled("%s", tr("Lower follows the motion more closely, higher keeps fewer keys."));
+
+    std::set<int> rows;
+    if (simplifyScope == 0) rows = selRows;
+    else if (simplifyScope == 1) for (int ti : visibleTimelines()) rows.insert(ti);
+    auto include = [&](int ti) { return simplifyScope == 2 || rows.count(ti) > 0; };
+    KeyReduceOptions o;
+    o.tolerance = simplifyTolerance;
+    o.loop = doc.loop;
+    // The preview runs on a copy, again only when something it depends on changes.
+    static std::string lastKey;
+    static KeyReduceResult preview;
+    std::string key = an->name + "|" + std::to_string(simplifyTolerance) + "|" + std::to_string(simplifyScope) + "|" + std::to_string(doc.loop);
+    for (int ti : rows) key += "," + std::to_string(ti);
+    size_t total = 0;
+    for (auto& tl : an->timelines) total += tl.keys.size();
+    key += "|" + std::to_string(total) + "|" + std::to_string(an->timelines.size());
+    if (key != lastKey) {
+        Animation copy = *an;
+        preview = reduceKeys(copy, o, include);
+        lastKey = key;
+    }
+    ImGui::Text(tr("Keys: %d -> %d"), preview.keysBefore, preview.keysAfter);
+    ImGui::BeginDisabled(preview.keysAfter >= preview.keysBefore);
+    if (ImGui::Button(tr("Simplify"))) {
+        doc.checkpoint("Simplify keys");
+        an = doc.currentAnimation();
+        KeyReduceResult r = reduceKeys(*an, o, include);
+        selKeys.clear();
+        lastKey.clear();
+        doc.updatePose();
+        setStatus(std::string(tr("Simplified keys:")) + " " + std::to_string(r.keysBefore) + " -> " + std::to_string(r.keysAfter));
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
 }
 
 // Shared by the toolbar, the context menu and Ctrl+C / Ctrl+V.

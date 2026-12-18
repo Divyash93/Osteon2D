@@ -13,6 +13,7 @@ struct PsdLayer {
     float opacity = 1;
     std::vector<std::string> groupPath; // enclosing groups, outermost first
     std::vector<uint8_t> rgba;          // (right-left)*(bottom-top)*4, straight alpha
+    int order = 0;                      // readers' own sort key
     int width() const { return right - left; }
     int height() const { return bottom - top; }
 };
@@ -20,6 +21,7 @@ struct PsdLayer {
 struct PsdDocument {
     int width = 0, height = 0;
     std::vector<PsdLayer> layers; // bottom-to-top, as in the file; groups and empty layers are skipped
+    int skippedLayers = 0;        // layers of kinds that cannot be read (Krita vector or filter layers...)
 };
 
 /** Reads pixel layers. Returns false with a readable message for unsupported or damaged files. */
