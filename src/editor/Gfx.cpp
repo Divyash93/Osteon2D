@@ -1,4 +1,5 @@
 #include "Gfx.h"
+#include "Progress.h"
 #include "WebP.h"
 #include "SizeLimits.h"
 #include "Geometry.h"
@@ -114,6 +115,7 @@ static bool encode(const std::string& path, const GUID& container, int w, int h,
             mw->Release();
         }
     }
+    size_t written = 0;
     for (const uint8_t* px : frames) {
         if (!ok) break;
         IWICBitmapFrameEncode* fe = nullptr;
@@ -163,6 +165,7 @@ static bool encode(const std::string& path, const GUID& container, int w, int h,
         }
         if (ok) ok = SUCCEEDED(fe->Commit());
         safeRelease(bmp); safeRelease(props); safeRelease(fe);
+        if (frames.size() > 1) reportProgress(++written, frames.size());
     }
     if (ok) ok = SUCCEEDED(enc->Commit());
     safeRelease(enc); safeRelease(stream);

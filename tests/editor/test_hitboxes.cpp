@@ -53,6 +53,29 @@ void bounds(const Attachment& a, float& x0, float& y0, float& x1, float& y1) {
 
 } // namespace
 
+// A weighted mesh on another bone's slot: the box covers the part that follows the bone, not a small square on the bone.
+TEST(editor_add_box_fits_a_weighted_mesh) {
+    Document doc;
+    Fighter f = makeFighter(doc);
+    SlotData s; s.name = "body"; s.bone = 0; s.attachment = "body";
+    int si = doc.data.addSlot(s);
+    Attachment m; m.type = AttachmentType::Mesh; m.name = "body";
+    // Four points on the arm (x 0..70, y -15..15 in its space) and one far away on the root.
+    const float pts[4][2] = {{0, -15}, {70, -15}, {70, 15}, {0, 15}};
+    for (auto& q : pts) { m.bones.push_back(1); m.bones.push_back(f.arm); m.vertices.insert(m.vertices.end(), {q[0], q[1], 1.0f}); }
+    m.bones.push_back(1); m.bones.push_back(0); m.vertices.insert(m.vertices.end(), {500.0f, 500.0f, 1.0f});
+    m.worldVerticesLength = 10; m.hullLength = 5;
+    m.uvs.assign(10, 0.0f); m.triangles = {0, 1, 2, 0, 2, 3, 2, 3, 4};
+    doc.data.defaultSkin().set(si, m);
+    doc.data.slots[0].attachment.clear(); // the arm's own image hidden
+    const Attachment* a = boxOf(doc, addBoxOnBone(doc, f.arm, BoxKind::Hurt));
+    CHECK(a != nullptr);
+    if (!a) return;
+    float x0, y0, x1, y1;
+    bounds(*a, x0, y0, x1, y1);
+    CHECK_NEAR(x0, 0, 0.01); CHECK_NEAR(x1, 70, 0.01); CHECK_NEAR(y0, -15, 0.01); CHECK_NEAR(y1, 15, 0.01);
+}
+
 TEST(editor_add_hitbox_and_hurtbox) {
     Document doc;
     Fighter f = makeFighter(doc);

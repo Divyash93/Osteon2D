@@ -52,6 +52,22 @@ IMFSourceReader* openReader(const std::string& path, bool videoProcessing, std::
 struct VideoReader::Impl {
     IMFSourceReader* reader = nullptr;
     LONG stride = 0;
+    int rows = 0, left = 0, top = 0; // the decoded picture's height and where the visible part starts: decoders pad to whole blocks
+    /** How the frames are laid out from here on. `w`, `h`: the visible size. */
+    void readLayout(IMFMediaType* type, UINT32& w, UINT32& h) {
+        MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h);
+        stride = (LONG)MFGetAttributeUINT32(type, MF_MT_DEFAULT_STRIDE, w * 4);
+        rows = (int)h;
+        left = top = 0;
+        MFVideoArea area = {};
+        if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8*)&area, sizeof area, nullptr)) && area.Area.cx > 0 && area.Area.cy > 0 &&
+            area.OffsetX.value >= 0 && area.OffsetY.value >= 0 && (UINT32)(area.OffsetX.value + area.Area.cx) <= w && (UINT32)(area.OffsetY.value + area.Area.cy) <= h) {
+            left = area.OffsetX.value;
+            top = area.OffsetY.value;
+            w = (UINT32)area.Area.cx;
+            h = (UINT32)area.Area.cy;
+        }
+    }
     double lastTime = -1; // time of the last decoded sample
     std::vector<uint8_t> frame;
 };
@@ -82,9 +98,8 @@ bool VideoReader::open(const std::string& path, std::string& error) {
     IMFMediaType* cur = nullptr;
     r->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &cur);
     UINT32 w = 0, h = 0, num = 30, den = 1;
-    MFGetAttributeSize(cur, MF_MT_FRAME_SIZE, &w, &h);
+    impl_->readLayout(cur, w, h);
     MFGetAttributeRatio(cur, MF_MT_FRAME_RATE, &num, &den);
-    impl_->stride = (LONG)MFGetAttributeUINT32(cur, MF_MT_DEFAULT_STRIDE, w * 4);
     release(cur);
     if (w == 0 || h == 0 || w > 8192 || h > 8192) { r->Release(); error = "Unsupported video size"; return false; }
     w_ = (int)w; h_ = (int)h;
@@ -117,6 +132,12 @@ bool VideoReader::frameAt(double seconds, std::vector<uint8_t>& rgba, bool& chan
         IMFSample* sample = nullptr;
         if (FAILED(impl_->reader->ReadSample((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, &ts, &sample))) break;
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { release(sample); break; }
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) { // an H.264 decoder tells its padding with the first frame
+            IMFMediaType* cur = nullptr;
+            UINT32 w = 0, h = 0;
+            if (SUCCEEDED(impl_->reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &cur))) impl_->readLayout(cur, w, h);
+            release(cur);
+        }
         if (!sample) continue;
         const double t = ts / 1e7;
         IMFMediaBuffer* buf = nullptr;
@@ -125,10 +146,11 @@ bool VideoReader::frameAt(double seconds, std::vector<uint8_t>& rgba, bool& chan
             DWORD len = 0;
             if (SUCCEEDED(buf->Lock(&p, nullptr, &len))) {
                 const LONG stride = impl_->stride ? impl_->stride : w_ * 4;
-                if ((DWORD)std::abs(stride) * h_ <= len) {
+                const int rows = impl_->rows, left = impl_->left, top = impl_->top;
+                if ((size_t)std::abs(stride) * rows <= len && (left + w_) * 4 <= std::abs(stride) && top + h_ <= rows) {
                     impl_->frame.resize((size_t)w_ * h_ * 4);
                     for (int y = 0; y < h_; y++) {
-                        const BYTE* row = stride > 0 ? p + (size_t)y * stride : p + (size_t)(h_ - 1 - y) * (-stride);
+                        const BYTE* row = (stride > 0 ? p + (size_t)(top + y) * stride : p + (size_t)(rows - 1 - top - y) * (-stride)) + (size_t)left * 4;
                         uint8_t* o = &impl_->frame[(size_t)y * w_ * 4];
                         for (int x = 0; x < w_; x++) { o[x * 4] = row[x * 4 + 2]; o[x * 4 + 1] = row[x * 4 + 1]; o[x * 4 + 2] = row[x * 4]; o[x * 4 + 3] = 255; }
                     }

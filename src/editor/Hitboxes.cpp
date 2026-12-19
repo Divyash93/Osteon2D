@@ -17,12 +17,17 @@ static int boxTargetBone(const Document& doc) {
     return -1;
 }
 
+void Editor::addBox(int bone, BoxKind kind) {
+    if (addBoxOnBone(doc, bone, kind) < 0) return;
+    if (!showBoxes) { showBoxes = true; saveSettingsFile(); } // a new box must be seen
+}
+
 void Editor::hitboxMenuItems() {
     const int bone = boxTargetBone(doc);
-    if (iconMenuItem(Icon::BoundingBox, tr("Add Hitbox"), nullptr, false, bone >= 0)) addBoxOnBone(doc, bone, BoxKind::Hit);
+    if (iconMenuItem(Icon::BoundingBox, tr("Add Hitbox"), nullptr, false, bone >= 0)) addBox(bone, BoxKind::Hit);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", bone >= 0 ? tr("A red box that deals damage, on the selected bone") : tr("Select a bone first"));
-    if (iconMenuItem(Icon::BoundingBox, tr("Add Hurtbox"), nullptr, false, bone >= 0)) addBoxOnBone(doc, bone, BoxKind::Hurt);
+    if (iconMenuItem(Icon::BoundingBox, tr("Add Hurtbox"), nullptr, false, bone >= 0)) addBox(bone, BoxKind::Hurt);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", bone >= 0 ? tr("A blue box that takes damage, on the selected bone") : tr("Select a bone first"));
 }

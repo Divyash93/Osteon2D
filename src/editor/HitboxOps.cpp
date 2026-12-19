@@ -1,4 +1,5 @@
 #include "HitboxOps.h"
+#include "RigTemplates.h"
 #include <algorithm>
 #include <cmath>
 
@@ -13,15 +14,24 @@ int addBoxOnBone(Document& doc, int bone, BoxKind kind) {
     if (bone < (int)doc.sk.bones.size()) {
         const Bone& b = doc.sk.bones[bone];
         std::vector<float> v;
-        for (const Slot& s : doc.sk.slots) {
-            if (s.bone != bone) continue;
-            const Attachment* a = doc.sk.attachmentFor(s);
-            if (!a || !(a->type == AttachmentType::Region || a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh)) continue;
-            if (!doc.sk.worldVertices(s, *a, v)) continue;
-            for (size_t i = 0; i + 1 < v.size(); i += 2) {
-                Vec2 l = b.worldToLocal({v[i], v[i + 1]});
-                x0 = std::min(x0, l.x); x1 = std::max(x1, l.x);
-                y0 = std::min(y0, l.y); y1 = std::max(y1, l.y);
+        auto grow = [&](size_t i) {
+            Vec2 l = b.worldToLocal({v[i * 2], v[i * 2 + 1]});
+            x0 = std::min(x0, l.x); x1 = std::max(x1, l.x);
+            y0 = std::min(y0, l.y); y1 = std::max(y1, l.y);
+        };
+        // Weighted meshes, on any slot: the part that mostly follows this bone. Then the images on the bone's own slots.
+        for (const bool weighted : {true, false}) {
+            for (const Slot& s : doc.sk.slots) {
+                if (!weighted && s.bone != bone) continue;
+                const Attachment* a = doc.sk.attachmentFor(s);
+                if (!a || !(a->type == AttachmentType::Region || a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh)) continue;
+                const Attachment* g = a->type == AttachmentType::LinkedMesh ? d.findAttachment(d.findSkin(a->parentSkin), (int)(&s - doc.sk.slots.data()), a->parentMesh) : a;
+                if (weighted != (g && g->isWeighted()) && (weighted || x1 > x0)) continue;
+                if (!doc.sk.worldVertices(s, *a, v)) continue;
+                std::vector<float> share;
+                if (weighted) share = vertexWeightsFor(*g, {bone}, s.bone);
+                for (size_t i = 0; i * 2 + 1 < v.size(); i++)
+                    if (!weighted || (i < share.size() && share[i] >= 0.5f)) grow(i);
             }
         }
     }

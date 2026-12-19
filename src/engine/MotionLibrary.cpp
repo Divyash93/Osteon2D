@@ -161,6 +161,21 @@ RigRoles detectRigRoles(const SkeletonData& d) {
     if (r.torso != r.hips)
         for (int k : rig.kids[r.torso])
             if (!rig.skip(k)) starts.push_back({k, r.torso});
+    // A spine of several bones (torso, chest): what hangs from each of them is a part of the body too. Such a bone is
+    // named like one, or is one that carries two arms.
+    for (size_t i = 0; i < starts.size();) {
+        const int b = starts[i].first;
+        int arms = 0, parts = 0;
+        for (int k : rig.kids[b]) {
+            parts += !rig.skip(k);
+            arms += !rig.skip(k) && rig.role[k] == PartRole::Arm;
+        }
+        if (starts[i].second != r.torso || !(parts >= 2 && (rig.role[b] == PartRole::Torso || (rig.role[b] == PartRole::None && arms >= 2)))) { i++; continue; }
+        starts.erase(starts.begin() + i);
+        for (int k : rig.kids[b])
+            if (!rig.skip(k)) starts.push_back({k, r.torso});
+        // Start again at the same place: the ones just added are looked at later.
+    }
     auto addHead = [&](const std::vector<int>& chain, size_t at) {
         r.head = chain[at];
         r.neck.assign(chain.begin(), chain.begin() + at);
@@ -529,6 +544,29 @@ bool makeMotion(const SkeletonData& d, const RigRoles& roles, const std::string&
     for (auto& c : roles.arms) armS.push_back(limbSigns(c));
     const bool legsOnTorso = roles.hips == roles.torso;
 
+    // Seen from the side, a character often stands with its legs and arms apart. A walk or run swings each pair around
+    // its shared middle instead, or one step would be far longer than the other.
+    const bool cycle = F != 0 && (id == "walk" || id == "run");
+    auto centrePair = [&](const std::vector<std::vector<int>>& chains, float* lift) {
+        std::vector<float> turn(chains.size(), 0.0f);
+        if (!cycle || chains.size() != 2) return turn;
+        float angle[2], length[2];
+        for (int i = 0; i < 2; i++) {
+            const Vec2 v = rig.tip(rig.sk, chains[i][std::min<size_t>(1, chains[i].size() - 1)]) - rig.start(chains[i][0]);
+            angle[i] = std::atan2(v.y, v.x);
+            length[i] = v.len();
+        }
+        const float half = std::remainder(angle[1] - angle[0], 6.2831853f) / 2;
+        for (int i = 0; i < 2; i++) {
+            const float by = i == 0 ? half : -half;
+            turn[i] = handOf(chains[i][0]) * by * 57.2957795f;
+            if (lift) *lift += length[i] * (std::sin(angle[i]) - std::sin(angle[i] + by)) / 2; // straighter legs reach lower
+        }
+        return turn;
+    };
+    float stanceLift = 0;
+    const std::vector<float> legCentre = centrePair(roles.legs, &stanceLift), armCentre = centrePair(roles.arms, nullptr);
+
     for (int k = 0; k < n; k++) {
         const Pose& p = mk.poses[k];
         const float torsoLocal = sTorso * p.torso * S;
@@ -542,7 +580,7 @@ bool makeMotion(const SkeletonData& d, const RigRoles& roles, const std::string&
             const auto& c = roles.legs[i];
             const auto& sg = legS[i];
             const int side = (int)(i % 2);
-            float up = sg.s[0] * p.legUp[side] * S;
+            float up = sg.s[0] * p.legUp[side] * S + legCentre[i];
             if (legsOnTorso || d.bones[c[0]].parent == roles.torso) up += sg.comp * torsoLocal;
             addRot(c[0], k, up);
             if (c.size() > 1) addRot(c[1], k, -sg.s[1] * p.knee[side] * S);
@@ -552,7 +590,7 @@ bool makeMotion(const SkeletonData& d, const RigRoles& roles, const std::string&
             const auto& c = roles.arms[i];
             const auto& sg = armS[i];
             const int side = (int)(i % 2);
-            addRot(c[0], k, sg.s[0] * p.armUp[side] * S);
+            addRot(c[0], k, sg.s[0] * p.armUp[side] * S + armCentre[i]);
             if (c.size() > 1) addRot(c[1], k, sg.s[1] * p.elbow[side] * S);
         }
     }
@@ -585,7 +623,7 @@ bool makeMotion(const SkeletonData& d, const RigRoles& roles, const std::string&
         std::vector<float> hx(n), hy(n);
         for (int k = 0; k < n; k++) {
             const Pose& p = mk.poses[k];
-            Vec2 w{(F != 0 ? F : 1) * p.hipsX * roles.legLength * S, p.hipsY * roles.legLength * S};
+            Vec2 w{(F != 0 ? F : 1) * p.hipsX * roles.legLength * S, p.hipsY * roles.legLength * S + stanceLift};
             const Bone& hb = rig.sk.bones[roles.hips];
             Vec2 base = {hb.worldX, hb.worldY};
             Vec2 a = hb.worldToParent(rig.sk, base), b = hb.worldToParent(rig.sk, base + w);

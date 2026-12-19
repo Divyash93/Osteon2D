@@ -1,4 +1,5 @@
 #include "VideoWriter.h"
+#include "Progress.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -43,21 +44,25 @@ bool framesOk(int w, int h, int fps, const std::vector<std::vector<uint8_t>>& fr
 
 } // namespace
 
-bool buildAvi(int w, int h, int fps, const std::vector<std::vector<uint8_t>>& frames, const FrameEncoder& encoder, std::vector<uint8_t>& out) {
+bool buildAvi(int w, int h, int fps, const std::vector<std::vector<uint8_t>>& frames, const FrameEncoder& encoder, std::vector<uint8_t>& out, bool alpha) {
     if (!framesOk(w, h, fps, frames)) return false;
     // Frame payloads.
     std::vector<std::vector<uint8_t>> chunks;
-    const int stride = (w * 3 + 3) & ~3;
+    const int px = alpha ? 4 : 3, stride = (w * px + 3) & ~3;
     for (auto& f : frames) {
+        reportProgress(chunks.size(), frames.size());
         std::vector<uint8_t> data;
         if (encoder) {
             if (!encoder(f.data(), w, h, data) || data.empty()) return false;
-        } else { // bottom-up BGR rows, each padded to 4 bytes
+        } else { // bottom-up BGR (or BGRA) rows, each padded to 4 bytes
             data.assign((size_t)stride * h, 0);
             for (int y = 0; y < h; y++) {
                 const uint8_t* src = &f[(size_t)(h - 1 - y) * w * 4];
                 uint8_t* dst = &data[(size_t)y * stride];
-                for (int x = 0; x < w; x++) { dst[x * 3] = src[x * 4 + 2]; dst[x * 3 + 1] = src[x * 4 + 1]; dst[x * 3 + 2] = src[x * 4]; }
+                for (int x = 0; x < w; x++) {
+                    dst[x * px] = src[x * 4 + 2]; dst[x * px + 1] = src[x * 4 + 1]; dst[x * px + 2] = src[x * 4];
+                    if (alpha) dst[x * px + 3] = src[x * 4 + 3];
+                }
             }
         }
         chunks.push_back(std::move(data));
@@ -85,7 +90,7 @@ bool buildAvi(int w, int h, int fps, const std::vector<std::vector<uint8_t>>& fr
     b.le32((uint32_t)maxChunk); b.le32(0xFFFFFFFFu); b.le32(0);
     b.le16(0); b.le16(0); b.le16((uint32_t)w); b.le16((uint32_t)h);
     b.fourcc("strf"); b.le32(40);
-    b.le32(40); b.le32((uint32_t)w); b.le32((uint32_t)h); b.le16(1); b.le16(24);
+    b.le32(40); b.le32((uint32_t)w); b.le32((uint32_t)h); b.le16(1); b.le16(alpha && !encoder ? 32 : 24);
     if (encoder) b.fourcc("MJPG"); else b.le32(0);
     b.le32((uint32_t)maxChunk); b.zeros(16);
     b.setLe32(strlSize, (uint32_t)(b.size() - strlSize - 4));
@@ -118,6 +123,7 @@ bool buildMov(int w, int h, int fps, const std::vector<std::vector<uint8_t>>& fr
         std::vector<uint8_t> data;
         if (!encoder(f.data(), w, h, data) || data.empty()) return false;
         samples.push_back(std::move(data));
+        reportProgress(samples.size(), frames.size());
     }
     const uint32_t n = (uint32_t)samples.size();
     const uint32_t timescale = (uint32_t)fps * 1000, frameDur = 1000;
@@ -195,9 +201,9 @@ static bool writeFile(const std::string& path, const std::vector<uint8_t>& data)
     return ok;
 }
 
-bool writeAvi(const std::string& path, int w, int h, int fps, const std::vector<std::vector<uint8_t>>& frames, const FrameEncoder& encoder) {
+bool writeAvi(const std::string& path, int w, int h, int fps, const std::vector<std::vector<uint8_t>>& frames, const FrameEncoder& encoder, bool alpha) {
     std::vector<uint8_t> bytes;
-    return buildAvi(w, h, fps, frames, encoder, bytes) && writeFile(path, bytes);
+    return buildAvi(w, h, fps, frames, encoder, bytes, alpha) && writeFile(path, bytes);
 }
 
 bool writeMov(const std::string& path, int w, int h, int fps, const std::vector<std::vector<uint8_t>>& frames, const FrameEncoder& encoder,

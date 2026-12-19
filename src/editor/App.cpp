@@ -123,31 +123,43 @@ std::string Editor::layoutFile(Mode m) const {
     return joinPath(appDataDir(), m == Mode::Setup ? "layout_setup.ini" : "layout_animate.ini");
 }
 
+// Whether a saved layout has this panel docked somewhere.
+static bool iniDocksPanel(const std::string& ini, const std::string& name) {
+    size_t at = ini.find("###" + name + "]");
+    if (at == std::string::npos) at = ini.find("[Window][" + name + "]");
+    return at != std::string::npos && ini.substr(at, ini.find("\n[", at) - at).find("DockId=") != std::string::npos;
+}
+
 void Editor::beforeNewFrame() {
     if (doc.mode == layoutMode) return;
+    endPanelSlide(); // the saved layout gets the full width
     int o = (int)layoutMode, n = (int)doc.mode;
     layoutIni[o] = ImGui::SaveIniSettingsToMemory();
-    // A panel docked in this mode that the other mode's layout has never seen would come up floating in the way.
+    // A tool panel docked in this mode comes up docked in the other mode too, even if that layout has no place for it yet.
     redock.clear();
     const ImGuiWindow* vw = ImGui::FindWindowByName(trWindow("Viewport"));
     redockShowViewport = vw && vw->DockTabIsVisible;
-    const std::pair<const char*, bool> tools[] = {{"State Machine", showStateMachine}, {"Root Motion", showRootMotion}, {"Reference Layers", showReferences}, {"Animation Layers", showAnimLayers}, {"Pose Library", showPoses}};
-    for (const auto& [name, open] : tools) {
-        const ImGuiWindow* w = open ? ImGui::FindWindowByName(trWindow(name)) : nullptr;
-        if (!w || !w->DockIsActive) continue;
-        const std::string key = "###" + std::string(name) + "]";
-        if (layoutIni[n].find(key) == std::string::npos && layoutIni[n].find("[Window][" + std::string(name) + "]") == std::string::npos)
-            redock.push_back({name, vw && w->DockId == vw->DockId});
+    for (const auto& [name, shown] : toolPanels()) {
+        const ImGuiWindow* w = ImGui::FindWindowByName(trWindow(name));
+        if (!w || !w->DockId || iniDocksPanel(layoutIni[n], name)) continue;
+        redock.push_back({name, !*shown ? Redock::Forget : vw && w->DockId == vw->DockId ? Redock::BesideViewport : Redock::Right});
     }
+    // The state machine opens as a window of its own; docked by hand, it stays docked when the other layout has never seen it.
+    if (const ImGuiWindow* w = showStateMachine ? ImGui::FindWindowByName(trWindow("State Machine")) : nullptr; w && w->DockIsActive)
+        if (layoutIni[n].find("###State Machine]") == std::string::npos && layoutIni[n].find("[Window][State Machine]") == std::string::npos)
+            redock.push_back({"State Machine", vw && w->DockId == vw->DockId ? Redock::BesideViewport : Redock::WithProperties});
+    keepPanelPlaces = true;
     panelVis[o] = {showDopesheet, showGraph, showAnimations, showPreview};
     const PanelVis& v = panelVis[n];
     showDopesheet = v.dopesheet; showGraph = v.graph; showAnimations = v.animations; showPreview = v.preview;
     if (!layoutIni[n].empty()) loadLayoutIni(layoutIni[n]);
     else resetLayout = true;
     layoutMode = doc.mode;
+    settleFrames = 4;
 }
 
 void Editor::shutdown() {
+    endPanelSlide();
     splash.release();
     releaseHomeThumbs();
     clearAutosave(); // a normal exit: nothing left to recover
@@ -659,6 +671,9 @@ bool holdsSidePanel(const ImGuiDockNode* n) {
         if (const ImGuiWindow* w = ImGui::FindWindowByName(trWindow(name)); w && n->Windows.contains(const_cast<ImGuiWindow*>(w))) return true;
     return false;
 }
+// A column that is sliding open right now may be narrower than a panel normally gets.
+ImGuiID slidingNode = 0;
+
 // While its splitter is dragged, the mouse is read as if it stopped at the limit: [min, max] of the mouse x.
 struct SplitterStop { bool on = false; float lo = 0, hi = 0; } splitterStop;
 
@@ -690,6 +705,7 @@ void keepDockNode(ImGuiDockNode* n, ImVec2 size, ImVec2 leaf) {
             splitterStop = {true, n->Pos.x + std::floor(lo) + grip, n->Pos.x + std::floor(hi) + grip};
         }
     }
+    if (slidingNode && (a->ID == slidingNode || b->ID == slidingNode)) { lo = 0; hi = avail; }
     const float fixed = std::floor(std::clamp(sa, lo, hi));
     if (std::fabs(fixed - sa) >= 1) { a->SizeRef[ax] = fixed; b->SizeRef[ax] = avail - fixed; }
     ImVec2 as = size, bs = size;
@@ -705,15 +721,17 @@ void Editor::keepDockSizes() {
     ImGuiStorage& nodes = ImGui::GetCurrentContext()->DockContext.Nodes;
     for (int i = 0; i < nodes.Data.Size; i++) {
         ImGuiDockNode* n = (ImGuiDockNode*)nodes.Data[i].val_p;
+        if (n && n->LastBgColor == IM_COL32_WHITE) n->LastBgColor = ImGui::GetColorU32(ImGuiCol_WindowBg); // ImGui fills a new area white until its panel is drawn
         if (n && n->IsRootNode() && n->IsSplitNode()) keepDockNode(n, n->IsDockSpace() ? ImGui::GetMainViewport()->WorkSize : n->Size, leaf);
     }
 }
 
 void Editor::redockLeftovers() {
     if (redock.empty()) return;
-    for (const auto& [name, beside] : redock) {
-        const ImGuiWindow* host = ImGui::FindWindowByName(trWindow(beside ? "Viewport" : "Properties"));
-        if (host && host->DockId) ImGui::DockBuilderDockWindow(trWindow(name.c_str()), host->DockId);
+    for (const auto& [name, where] : redock) {
+        const ImGuiWindow* host = where == Redock::BesideViewport ? ImGui::FindWindowByName(trWindow("Viewport")) : where == Redock::WithProperties ? ImGui::FindWindowByName(trWindow("Properties")) : nullptr;
+        ImGui::DockBuilderDockWindow(trWindow(name.c_str()), host ? host->DockId : 0); // its place in the other layout means nothing here
+        if (where == Redock::Right) dockOnRight(name.c_str());
     }
     redock.clear();
 }
@@ -741,13 +759,15 @@ void Editor::orderToolbarWindows() {
 void Editor::frame(float dt) {
     if (!doc.playing && wasPlaying) stopAllAudio();
     wasPlaying = doc.playing;
-    if (!pendingImages.empty()) {
+    exportJob.step(40);
+    const bool exporting = exportWindow; // files dropped on the window wait until the export is closed
+    if (!exporting && !pendingImages.empty()) {
         const std::vector<std::string> files = std::move(pendingImages);
         pendingImages.clear();
         showHome = false;
         cmdImportImageFiles(files);
     }
-    if (!pendingOpen.empty()) {
+    if (!exporting && !pendingOpen.empty()) {
         std::string p = pendingOpen;
         pendingOpen.clear();
         openPath(p);
@@ -755,7 +775,7 @@ void Editor::frame(float dt) {
 
     // Playback advances time before posing.
     if (doc.playing && doc.mode == Mode::Animate) {
-        float dur = doc.animationDuration();
+        float dur = doc.playDuration();
         float start = doc.loopStart >= 0 ? doc.loopStart : 0, end = doc.loopEnd >= 0 ? doc.loopEnd : dur;
         float t = doc.time + dt * doc.speed * (doc.playBackward ? -1 : 1);
         if (end > start) {
@@ -789,11 +809,13 @@ void Editor::frame(float dt) {
     menuBar();
     // Panels never get squeezed to a sliver: the splitters stop at a readable size, and a saved layout that is too narrow is widened.
     splitterStop.on = false;
+    tickPanelSlide(dt);
+    slidingNode = slideNode;
     keepDockSizes();
     ImVec2& mouse = ImGui::GetIO().MousePos;
     const ImVec2 mouseWas = mouse;
     if (splitterStop.on) mouse.x = std::clamp(mouse.x, splitterStop.lo, splitterStop.hi);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(kPanelMinW * uiScale, kPanelMinH * uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(slideNode ? 32.0f : kPanelMinW * uiScale, kPanelMinH * uiScale));
     ImGuiID dockId = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
     ImGui::PopStyleVar();
     mouse = mouseWas;
@@ -801,12 +823,18 @@ void Editor::frame(float dt) {
     if (resetLayout || !ImGui::DockBuilderGetNode(dockId)->IsSplitNode()) {
         dockLayout(dockId);
         resetLayout = false;
+        settleFrames = 4;
         focusDefaults = 2;
+        for (const auto& [name, shown] : toolPanels()) { // not part of the standard layout: the open ones go to the right again
+            ImGui::DockBuilderDockWindow(trWindow(name), 0);
+            if (*shown) dockOnRight(name);
+        }
     }
     const bool redocked = !redock.empty() && redockShowViewport;
     redockLeftovers();
     if (redocked) focusDefaults = std::max(focusDefaults, 2);
-    shortcuts();
+    dockOpenedPanels();
+    if (!exporting) shortcuts();
     dopesheetFocused = false; // the dopesheet sets it again below while it has focus (read by shortcuts() next frame)
 
     viewport();
@@ -838,23 +866,24 @@ void Editor::frame(float dt) {
     if (showPacker) packerDialog();
     if (showAutoRig) autoRigDialog();
     if (showMotionLibrary) motionLibraryDialog();
-    if (showReferences) referencesWindow();
+    drawPanel(showReferences, &Editor::referencesWindow);
     if (showRigTemplate) rigTemplateDialog();
     if (showStateMachine) stateMachineWindow();
     else smGraphFocused = false;
     if (showGameExport) gameExportDialog();
     if (showMirrorBones) mirrorBonesDialog();
     if (showShareLink) shareLinkDialog();
-    if (showAnimLayers) layersWindow();
-    if (showPoses) poseLibraryWindow();
-    if (showRootMotion) rootMotionWindow();
+    drawPanel(showAnimLayers, &Editor::layersWindow);
+    drawPanel(showPoses, &Editor::poseLibraryWindow);
+    drawPanel(showRootMotion, &Editor::rootMotionWindow);
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
     deleteDialog();
     recoveryDialog();
     crashReportDialog();
     autosaveTick();
-    layeredWatchTick();
+    if (!exporting) layeredWatchTick(); // a changed picture is loaded after the export
+    exportProgressWindow(dt);
     if (showSettings) settingsDialog();
     if (showAbout) aboutDialog();
     if (showHistory) historyDialog();
@@ -897,6 +926,9 @@ void Editor::frame(float dt) {
     }
 
     orderToolbarWindows();
+    shrinkDraggedOut();
+    drawPanelEdges();
+    finishExtrasEdit();
     homeWindow();
     // The start-up splash is drawn last so it sits over everything.
     splash.draw(gfx, uiScale, [](const char* url) { openUrl(url); });
@@ -1190,6 +1222,7 @@ void Editor::shortcuts() {
         return;
     }
     if (pressed(ImGuiKey_F2)) { beginRename(); return; }
+    if (refDrag.part.kind != RefHandle::Kind::None && pressed(ImGuiKey_Escape)) { cancelReferenceDrag(); return; }
     if (pressed(ImGuiKey_Escape) || pressed(ImGuiKey_Space)) {
         if (meshMode == MeshMode::New) { meshFinishNew(false); return; }                // New: cancel
         if (meshMode != MeshMode::Off) { meshMode = MeshMode::Off; meshSelection.clear(); return; } // leave Edit Mesh
@@ -1255,7 +1288,7 @@ void Editor::shortcuts() {
     }
     // Animate mode transport.
     if (doc.mode == Mode::Animate) {
-        float fps = doc.data.fps, dur = doc.animationDuration();
+        float fps = doc.data.fps, dur = doc.playDuration();
         auto keyTimes = [&] {
             std::vector<float> t;
             if (Animation* an = doc.currentAnimation())

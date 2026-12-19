@@ -1,4 +1,5 @@
 #include "WebP.h"
+#include "Progress.h"
 #include <algorithm>
 #include <cstring>
 #include <queue>
@@ -196,6 +197,7 @@ std::vector<uint8_t> encodeWebpAnimation(int w, int h, const std::vector<std::ve
     for (auto& f : frames) {
         bool alpha = false;
         streams.push_back(vp8lStream(w, h, f.data(), alpha));
+        reportProgress(streams.size(), frames.size());
         anyAlpha |= alpha;
     }
     std::vector<uint8_t> out;

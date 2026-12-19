@@ -1,6 +1,7 @@
 // The Media Foundation reader: the audio track's waveform and reference videos.
 #include "../Test.h"
 #include "MediaReader.h"
+#include "Mp4Writer.h"
 #include "Util.h"
 #include "VideoWriter.h"
 #include <cmath>
@@ -69,4 +70,36 @@ TEST(video_reader_gives_the_frame_at_a_time) {
     CHECK(v.frameAt(0.02, rgba, changed) && !changed); // the same frame again: nothing decoded
     v.close();
     fs::remove_all(dir);
+}
+
+// H.264 works in blocks of 16: a size that is not a multiple of it comes padded, and must not be read slanted.
+TEST(video_reader_reads_mp4_of_any_size_straight) {
+    if (!mp4EncoderAvailable()) return;
+    const fs::path dir = fs::temp_directory_path() / "osteon_media_size_test";
+    fs::create_directories(dir);
+    for (auto [w, h] : {std::pair{146, 90}, std::pair{160, 96}, std::pair{202, 134}}) {
+        // Dark left half, bright right half; the top quarter is mid grey.
+        std::vector<uint8_t> f((size_t)w * h * 4, 255);
+        auto level = [&](int x, int y) { return y < h / 4 ? 128 : x < w / 2 ? 30 : 220; };
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) f[((size_t)y * w + x) * 4 + c] = (uint8_t)level(x, y);
+        const std::string mp4 = normalizePath((dir / (std::to_string(w) + ".mp4")).string());
+        std::string err;
+        CHECK(writeMp4(mp4, w, h, 10, std::vector<std::vector<uint8_t>>(6, f), {}, err));
+        VideoReader v;
+        CHECK(v.open(mp4, err));
+        CHECK(v.width() == w && v.height() == h);
+        std::vector<uint8_t> px;
+        bool changed = false;
+        for (double at : {0.05, 0.35, 0.05}) { // the first frame, a later one, and back
+            CHECK(v.frameAt(at, px, changed) && px.size() == (size_t)w * h * 4);
+            if (px.size() != (size_t)w * h * 4) break;
+            int wrong = 0;
+            for (int y : {4, h / 2, h - 4})
+                for (int x : {4, w / 2 - 10, w / 2 + 10, w - 4}) wrong += std::abs(px[((size_t)y * w + x) * 4] - level(x, y)) > 14;
+            CHECK(wrong == 0);
+        }
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }

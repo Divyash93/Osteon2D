@@ -15,6 +15,7 @@ constexpr unsigned kPanel = 0x323232;     // every panel, toolbar, menu bar, pop
 constexpr unsigned kField = 0x292929;     // input fields, text boxes, sliders' tracks
 // Lines
 constexpr unsigned kBorder = 0x48484B;    // panel borders and component strokes
+constexpr unsigned kEdge = 0x111112;      // the thin dark line around docked panels and windows
 constexpr unsigned kStroke = 0x77777D;    // button outlines
 constexpr unsigned kDivider = 0x262626;   // subtle dividers between rows
 // Text

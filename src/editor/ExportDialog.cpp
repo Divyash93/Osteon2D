@@ -4,6 +4,7 @@
 #include "ExportBackground.h"
 #include "Icons.h"
 #include "Mp4Writer.h"
+#include "Progress.h"
 #include "RigChecks.h"
 #include "Util.h"
 #include "VideoWriter.h"
@@ -82,6 +83,9 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
     frames.clear();
     for (int i = from; i <= to; i++) {
         pose(i, timeOf(i));
+        // The window may have drawn since the last frame (an export with a progress bar): look both up again.
+        if (!gfx.ensureTarget(exportRT, w * k, h * k)) { frames.clear(); w = h = 0; return; }
+        if (bgPic) bgPic = gfx.image(r.bgImage);
         gfx.begin(exportRT, (x0 + x1) / 2, (y0 + y1) / 2, scale * k, opt);
         if (bgPic) gfx.drawImage(bgPic->srv, bgQuad, 1);
         if (r.bgSource == 2) drawReferencesAt(false, timeOf(i)); // as in the viewport, frame by frame
@@ -115,6 +119,7 @@ void Editor::renderFrames(const ExportRender& r, std::vector<std::vector<uint8_t
                 px[p + 3] = 255;
             }
         frames.push_back(std::move(px));
+        reportProgress(frames.size(), (size_t)(to - from + 1));
     }
 }
 
@@ -497,16 +502,17 @@ void Editor::exportDialog() {
         }
         if (kind != kLottie) {
         // Background: transparent where the format keeps alpha, a colour, a picture or the reference layers.
-        const bool alphaOk = kind == kGif || kind == kPng || kind == kApng || kind == kWebp || kind == kAwebp || kind == kSheet || (kind == kMov && st.encoding == 0);
+        const bool alphaOk = kind == kGif || kind == kPng || kind == kApng || kind == kWebp || kind == kAwebp || kind == kSheet || kind == kMov || kind == kAvi;
+        const bool encodingHasAlpha = !video || st.encoding == 0; // JPEG frames have none: choosing Transparent picks the other encoding
         label(tr("Background:"));
-        if (!alphaOk) st.transparent = false;
+        if (!alphaOk || !encodingHasAlpha) st.transparent = false;
         static const char* bgModes[] = {"Transparent", "Colour", "Image", "Reference layers"};
         const int bgMode = st.bgSource == 1 ? 2 : st.bgSource == 2 ? 3 : st.transparent ? 0 : 1;
         ImGui::SetNextItemWidth(150 * u);
         if (ImGui::BeginCombo("##expbgmode", tr(bgModes[bgMode]))) {
             for (int i = 0; i < 4; i++) {
                 ImGui::BeginDisabled(i == 0 && !alphaOk);
-                if (ImGui::Selectable(tr(bgModes[i]), bgMode == i)) { st.bgSource = i < 2 ? 0 : i - 1; st.transparent = i == 0; }
+                if (ImGui::Selectable(tr(bgModes[i]), bgMode == i)) { st.bgSource = i < 2 ? 0 : i - 1; st.transparent = i == 0; if (i == 0 && video) st.encoding = 0; }
                 ImGui::EndDisabled();
                 if (i == 0 && !alphaOk && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("This encoding has no alpha channel: the background colour is used"));
             }
@@ -517,6 +523,12 @@ void Editor::exportDialog() {
             ImGui::SameLine();
             ImGui::ColorEdit3("##expbg", st.bg, ImGuiColorEditFlags_NoInputs);
             if (bgMode >= 2 && ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Fills what the picture or the layers do not cover"));
+        }
+        if (kind == kMp4) {
+            label("");
+            ImGui::TextDisabled("%s", tr("MP4 cannot be transparent."));
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Use a transparent MOV"))) { st.kind = kMov; st.encoding = 0; st.bgSource = 0; st.transparent = true; }
         }
         if (st.bgSource == 1) {
             label(tr("Picture:"));
@@ -680,204 +692,235 @@ void Editor::exportDialog() {
     std::string outDir = isVideo(kind) || isAnimFile(kind) || kind == kHtml ? parentDir(st.file) : st.folder;
     if (outDir.empty() || !makeDirs(outDir)) { setStatus("Choose a valid output location"); return; }
     if (st.bgSource == 1 && kind != kHtml && !json && kind != kLottie && !gfx.image(st.bgImage)) { setStatus("The background picture cannot be read: " + st.bgImage); return; }
-    if (kind == kHtml) {
-        WebPageOptions o;
-        o.title = base;
-        o.animation = webAnimation;
-        o.skin = doc.skin >= 0 && doc.skin < (int)doc.data.skins.size() ? doc.data.skins[doc.skin].name : std::string();
-        o.loop = st.webLoop;
-        o.controls = st.webControls;
-        o.transparent = st.webTransparent;
-        for (int i = 0; i < 3; i++) o.background[i] = st.bg[i];
-        std::vector<std::string> runtime = {resourceText(303), resourceText(304)};
-        std::string err;
-        std::vector<std::string> warnings;
-        if (runtime[0].empty() || runtime[1].empty()) setStatus("The web runtime is missing from this build of Osteon");
-        else if (!doc.exportWebPage(st.file, o, runtime, err, &warnings)) setStatus(err);
-        else {
-            setStatus("Exported " + st.file + (warnings.empty() ? "" : " (" + std::to_string(warnings.size()) + " warning(s): " + warnings[0] + ")"));
-            if (st.openAfter) openUrl(st.file);
-        }
-        return;
-    }
-    if (json) {
-        std::string err, path = joinPath(st.folder, base + (binary ? ".skel" : ".json"));
-        if (binary) {
-            std::vector<std::string> warnings;
-            if (doc.exportBinary(path, st.nonessential, err, st.jsonScale, st.cleanUp, &warnings)) setStatus("Exported " + path + (warnings.empty() ? "" : " (" + std::to_string(warnings.size()) + " warning(s): " + warnings[0] + ")"));
-            else setStatus(err);
-        } else
-        if (doc.exportJson(path, st.pretty, st.nonessential, err, st.v43 ? std::string(st.version43) : std::string("4.2.00"), st.jsonScale, st.cleanUp)) setStatus("Exported " + path);
-        else setStatus(err);
-        doc.exportStateMachine(path); // <name>.states.json next to it when the project has a state machine
-        if (st.openAfter) openInExplorer(st.folder);
-        return;
-    }
-    std::vector<int> anims; // -1 = the setup pose
-    bool currentPose = st.exportType == 0;
-    if (doc.data.animations.empty()) anims = {-1};
-    else if (st.exportType == 2) for (size_t i = 0; i < doc.data.animations.size(); i++) anims.push_back((int)i);
-    else anims = {std::max(0, doc.animation)};
-    if (currentPose && doc.mode == Mode::Setup) anims = {-1};
-    int written = 0;
-    std::string problem; // why the last file failed, or a size warning
-    // Sprite sheets: with "All in one sheet" every animation's frames are kept until the last one is rendered.
-    const bool combineSheets = kind == kSheet && st.exportType == 2 && st.sheetCombine && anims.size() > 1;
-    struct RenderedAnim {
-        std::string name;
-        std::vector<std::vector<uint8_t>> frames;
-        int w = 0, h = 0;
-    };
-    std::vector<RenderedAnim> sheetAnims;
-    float sheetFps = 30;
-    SheetOptions sheetOpt;
-    sheetOpt.columns = st.sheetColumns;
-    sheetOpt.padding = st.sheetPadding;
-    sheetOpt.trim = st.sheetTrim;
-    sheetOpt.tight = st.sheetPack == 1;
-    sheetOpt.dedupe = st.sheetDedupe;
-    sheetOpt.pot = st.sheetPot;
-    sheetOpt.maxSize = st.sheetMaxSize;
-    sheetOpt.extrude = st.sheetExtrude;
-    sheetOpt.arrayFormat = st.sheetFormat == 1;
-    auto writeSheets = [&](const std::vector<SheetAnimation>& list, const std::string& fileBase, float fps) {
-        for (const SpriteSheet& sheet : buildSpriteSheets(list, sheetOpt, fileBase, fps)) {
-            if (!savePngFile(joinPath(st.folder, sheet.imageFile), sheet.w, sheet.h, sheet.rgba.data()) || !writeTextFile(joinPath(st.folder, sheet.jsonFile), sheet.json)) continue;
-            written += 2;
-            if (st.sheetMaxSize > 0 && (sheet.w > st.sheetMaxSize || sheet.h > st.sheetMaxSize))
-                problem = sheet.imageFile + " is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px: a frame is bigger than the max size; lower the size";
-            else if (sheet.w > 4096 || sheet.h > 4096)
-                problem = sheet.imageFile + " is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px; some engines and phones load at most 4096 px: lower the size or the frame range, or set a max size";
-        }
-    };
-    for (int ai : anims) {
-        if (kind == kLottie) {
-            LottieOptions lo;
-            lo.anim = ai;
-            lo.currentPose = currentPose;
-            lo.poseTime = doc.time;
-            lo.scale = st.sizeMode == 0 ? st.size / 100.0f : 1;
-            lo.sizeMode = st.sizeMode;
-            lo.sizePx = st.size;
-            lo.warmup = st.warmup;
-            lo.frameFrom = st.range ? st.rangeFrom : 0;
-            lo.frameTo = st.range ? st.rangeTo : -1;
-            lo.tightCrop = st.crop;
-            const std::string name = ai >= 0 ? doc.data.animations[ai].name : "setup";
-            const std::string file = st.exportType == 2 ? joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + ".json") : st.file;
+    // The work gets its own copy of the settings and runs behind the progress window.
+    runExport([this, st = Settings(st), webAnimation = std::string(webAnimation), kind, json, binary, base, outDir](ExportJob& job) {
+        int& written = job.result.files;
+        int& failed = job.result.failed;
+        std::string problem; // why the last file failed, or a size warning
+        std::string unwritten; // the first file that could not be written
+        auto count = [&](bool ok, const std::string& path) {
+            (ok ? written : failed)++;
+            if (!ok && unwritten.empty()) unwritten = fileName(path);
+        };
+        auto warningText = [](const std::vector<std::string>& w) { return w.empty() ? std::string() : std::to_string(w.size()) + " warning(s): " + w[0]; };
+        auto finish = [&](std::string note) {
+            if (!written && !failed) failed = 1;
+            if (!unwritten.empty() && note.empty())
+                note = unwritten + " " + tr("could not be written. Is it open in another program, or is the disk full?");
+            job.result.folder = outDir;
+            job.result.note = note;
+            setStatus(written ? "Exported " + std::to_string(written) + " file(s) to " + outDir + (note.empty() ? "" : ". Note: " + note)
+                              : "Export failed" + (note.empty() ? std::string() : ": " + note));
+        };
+        if (kind == kHtml) {
+            WebPageOptions o;
+            o.title = base;
+            o.animation = webAnimation;
+            o.skin = doc.skin >= 0 && doc.skin < (int)doc.data.skins.size() ? doc.data.skins[doc.skin].name : std::string();
+            o.loop = st.webLoop;
+            o.controls = st.webControls;
+            o.transparent = st.webTransparent;
+            for (int i = 0; i < 3; i++) o.background[i] = st.bg[i];
+            std::vector<std::string> runtime = {resourceText(303), resourceText(304)};
             std::string err;
             std::vector<std::string> warnings;
-            if (doc.exportLottie(file, lo, err, &warnings)) {
-                written++;
-                for (const std::string& wtext : warnings)
-                    if (problem.find(wtext) == std::string::npos) problem += (problem.empty() ? "" : "; ") + wtext;
-            } else {
-                problem = err;
-            }
-            continue;
+            if (runtime[0].empty() || runtime[1].empty()) err = "The web runtime is missing from this build of Osteon";
+            else if (doc.exportWebPage(st.file, o, runtime, err, &warnings)) written = 1;
+            finish(written ? warningText(warnings) : err);
+            if (written && st.openAfter) openUrl(st.file);
+            return;
         }
-        ExportRender r;
-        r.anim = ai;
-        r.currentPose = currentPose;
-        r.poseTime = doc.time;
-        r.fps = doc.data.fps > 0 ? doc.data.fps : 30;
-        r.scale = st.sizeMode == 0 ? st.size / 100.0f : 1;
-        r.sizeMode = st.sizeMode;
-        r.sizePx = st.size;
-        r.transparent = st.bgSource == 0 && st.transparent;
-        r.bgSource = st.bgSource;
-        r.bgImage = st.bgImage;
-        r.bgFit = st.bgFit;
-        r.fitToReferences = st.fitToReferences;
-        r.evenSize = kind == kMp4;
-        r.bg = Color(st.bg[0], st.bg[1], st.bg[2], 1);
-        r.warmup = st.warmup;
-        r.frameFrom = st.range ? st.rangeFrom : 0;
-        r.frameTo = st.range ? st.rangeTo : -1;
-        r.smoothing = st.smoothing == 0 ? 0.0f : 1.0f;
-        r.supersample = st.msaa == 0 ? 1 : st.msaa == 1 ? 2 : 4;
-        r.drawImages = st.renderImages;
-        r.tightCrop = st.crop;
-        std::vector<std::vector<uint8_t>> frames;
-        int w = 0, h = 0;
-        renderFrames(r, frames, w, h);
-        if (frames.empty()) {
-            problem = "the graphics card could not render an image this big; lower the size or the supersampling";
-            continue;
+        if (json) {
+            std::string err, path = joinPath(st.folder, base + (binary ? ".skel" : ".json"));
+            std::vector<std::string> warnings;
+            const bool ok = binary ? doc.exportBinary(path, st.nonessential, err, st.jsonScale, st.cleanUp, &warnings)
+                                   : doc.exportJson(path, st.pretty, st.nonessential, err, st.v43 ? std::string(st.version43) : std::string("4.2.00"), st.jsonScale, st.cleanUp);
+            count(ok, path);
+            if (ok && !doc.stateMachine.states.empty()) count(!doc.exportStateMachine(path).empty(), stripExtension(path) + ".states.json"); // <name>.states.json next to it
+            finish(ok ? warningText(warnings) : err);
+            if (ok && st.openAfter) openInExplorer(st.folder);
+            return;
         }
-        std::string name = ai >= 0 ? doc.data.animations[ai].name : "setup";
-        auto fileFor = [&](const std::string& suffix) {
-            if (st.exportType == 2 && (isVideo(kind) || isAnimFile(kind))) return joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + kindExt(kind));
-            return st.file.empty() ? joinPath(outDir, name + suffix) : st.file;
+        std::vector<int> anims; // -1 = the setup pose
+        bool currentPose = st.exportType == 0;
+        if (doc.data.animations.empty()) anims = {-1};
+        else if (st.exportType == 2) for (size_t i = 0; i < doc.data.animations.size(); i++) anims.push_back((int)i);
+        else anims = {std::max(0, doc.animation)};
+        if (currentPose && doc.mode == Mode::Setup) anims = {-1};
+        // Sprite sheets: with "All in one sheet" every animation's frames are kept until the last one is rendered.
+        const bool combineSheets = kind == kSheet && st.exportType == 2 && st.sheetCombine && anims.size() > 1;
+        struct RenderedAnim {
+            std::string name;
+            std::vector<std::vector<uint8_t>> frames;
+            int w = 0, h = 0;
         };
-        const int fps = std::max(1, (int)std::lround(r.fps));
-        const int quality = std::max(30, 100 - (st.compression - 1) * 7);
-        if (kind == kAwebp) {
-            if (saveAnimatedWebpFile(fileFor(".webp"), w, h, frames, std::max(1, (int)std::lround(1000.0f / r.fps)))) written++;
-        } else if (kind == kPng || kind == kJpeg || kind == kWebp) {
-            const bool jpeg = kind == kJpeg, webp = kind == kWebp;
-            const char* ext = jpeg ? ".jpg" : webp ? ".webp" : ".png";
-            for (size_t f = 0; f < frames.size(); f++) {
-                char suffix[32];
-                std::snprintf(suffix, sizeof suffix, "_%04zu%s", f, ext);
-                std::string p = joinPath(st.folder, name + (frames.size() > 1 ? std::string(suffix) : std::string(ext)));
-                bool ok = jpeg ? saveJpegFile(p, w, h, frames[f].data(), quality) : webp ? saveWebpFile(p, w, h, frames[f].data(), 100) : savePngFile(p, w, h, frames[f].data());
-                if (ok) written++;
+        std::vector<RenderedAnim> sheetAnims;
+        float sheetFps = 30;
+        SheetOptions sheetOpt;
+        sheetOpt.columns = st.sheetColumns;
+        sheetOpt.padding = st.sheetPadding;
+        sheetOpt.trim = st.sheetTrim;
+        sheetOpt.tight = st.sheetPack == 1;
+        sheetOpt.dedupe = st.sheetDedupe;
+        sheetOpt.pot = st.sheetPot;
+        sheetOpt.maxSize = st.sheetMaxSize;
+        sheetOpt.extrude = st.sheetExtrude;
+        sheetOpt.arrayFormat = st.sheetFormat == 1;
+        auto writeSheets = [&](const std::vector<SheetAnimation>& list, const std::string& fileBase, float fps) {
+            for (const SpriteSheet& sheet : buildSpriteSheets(list, sheetOpt, fileBase, fps)) {
+                if (!savePngFile(joinPath(st.folder, sheet.imageFile), sheet.w, sheet.h, sheet.rgba.data()) || !writeTextFile(joinPath(st.folder, sheet.jsonFile), sheet.json)) { count(false, sheet.imageFile); continue; }
+                written += 2;
+                if (st.sheetMaxSize > 0 && (sheet.w > st.sheetMaxSize || sheet.h > st.sheetMaxSize))
+                    problem = sheet.imageFile + " is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px: a frame is bigger than the max size; lower the size";
+                else if (sheet.w > 4096 || sheet.h > 4096)
+                    problem = sheet.imageFile + " is " + std::to_string(sheet.w) + " x " + std::to_string(sheet.h) + " px; some engines and phones load at most 4096 px: lower the size or the frame range, or set a max size";
             }
-        } else if (kind == kApng) {
-            std::vector<std::vector<uint8_t>> pngs(frames.size());
-            bool ok = true;
-            for (size_t f = 0; ok && f < frames.size(); f++) ok = encodeImageBytes(ImageFormat::Png, w, h, frames[f].data(), 0, pngs[f]);
-            uint16_t num = 1, den = 30;
-            apngDelay(r.fps, num, den);
-            std::vector<uint8_t> apng;
-            std::string err = "a frame could not be encoded";
-            if (ok && buildApng(pngs, num, den, apng, err) && writeTextFile(fileFor(".png"), std::string(apng.begin(), apng.end()))) written++;
-            else problem = err;
-        } else if (kind == kSheet) {
-            if (combineSheets) {
-                sheetFps = r.fps;
-                sheetAnims.push_back({name, std::move(frames), w, h});
-            } else {
-                writeSheets({{name, &frames, w, h}}, name, r.fps);
+        };
+        for (size_t n = 0; n < anims.size(); n++) {
+            const int ai = anims[n];
+            // Each animation gets its share of the bar: first its frames are drawn, then they are written.
+            const float from = (float)n / anims.size(), share = 1.0f / anims.size();
+            job.now = (ai >= 0 ? doc.data.animations[ai].name : std::string(tr("Setup pose"))) + (anims.size() > 1 ? "  (" + std::to_string(n + 1) + " / " + std::to_string(anims.size()) + ")" : "");
+            job.range(from, from + share * (kind == kLottie ? 1.0f : 0.6f));
+            reportProgress(0, 1); // a chance for the window to draw
+            if (kind == kLottie) {
+                LottieOptions lo;
+                lo.anim = ai;
+                lo.currentPose = currentPose;
+                lo.poseTime = doc.time;
+                lo.scale = st.sizeMode == 0 ? st.size / 100.0f : 1;
+                lo.sizeMode = st.sizeMode;
+                lo.sizePx = st.size;
+                lo.warmup = st.warmup;
+                lo.frameFrom = st.range ? st.rangeFrom : 0;
+                lo.frameTo = st.range ? st.rangeTo : -1;
+                lo.tightCrop = st.crop;
+                const std::string name = ai >= 0 ? doc.data.animations[ai].name : "setup";
+                const std::string file = st.exportType == 2 ? joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + ".json") : st.file;
+                std::string err;
+                std::vector<std::string> warnings;
+                if (doc.exportLottie(file, lo, err, &warnings)) {
+                    written++;
+                    for (const std::string& wtext : warnings)
+                        if (problem.find(wtext) == std::string::npos) problem += (problem.empty() ? "" : "; ") + wtext;
+                } else {
+                    failed++;
+                    problem = err;
+                }
+                continue;
             }
-        } else if (kind == kGif) {
-            if (saveGifFile(fileFor(".gif"), w, h, frames, std::max(2, (int)std::lround(100.0f / r.fps)))) written++;
-        } else if (kind == kAvi) {
-            FrameEncoder enc;
-            if (st.encoding == 1) enc = [quality](const uint8_t* px, int fw, int fh, std::vector<uint8_t>& o) { return encodeImageBytes(ImageFormat::Jpeg, fw, fh, px, quality, o); };
-            if (writeAvi(fileFor(".avi"), w, h, fps, frames, enc)) written++;
-        } else if (kind == kMov) {
-            const bool jpeg = st.encoding == 1;
-            FrameEncoder enc = [jpeg, quality](const uint8_t* px, int fw, int fh, std::vector<uint8_t>& o) {
-                return encodeImageBytes(jpeg ? ImageFormat::Jpeg : ImageFormat::Png, fw, fh, px, quality, o);
+            ExportRender r;
+            r.anim = ai;
+            r.currentPose = currentPose;
+            r.poseTime = doc.time;
+            r.fps = doc.data.fps > 0 ? doc.data.fps : 30;
+            r.scale = st.sizeMode == 0 ? st.size / 100.0f : 1;
+            r.sizeMode = st.sizeMode;
+            r.sizePx = st.size;
+            r.transparent = st.bgSource == 0 && st.transparent;
+            r.bgSource = st.bgSource;
+            r.bgImage = st.bgImage;
+            r.bgFit = st.bgFit;
+            r.fitToReferences = st.fitToReferences;
+            r.evenSize = kind == kMp4;
+            r.bg = Color(st.bg[0], st.bg[1], st.bg[2], 1);
+            r.warmup = st.warmup;
+            r.frameFrom = st.range ? st.rangeFrom : 0;
+            r.frameTo = st.range ? st.rangeTo : -1;
+            r.smoothing = st.smoothing == 0 ? 0.0f : 1.0f;
+            r.supersample = st.msaa == 0 ? 1 : st.msaa == 1 ? 2 : 4;
+            r.drawImages = st.renderImages;
+            r.tightCrop = st.crop;
+            std::vector<std::vector<uint8_t>> frames;
+            int w = 0, h = 0;
+            renderFrames(r, frames, w, h);
+            if (frames.empty()) {
+                problem = "the graphics card could not render an image this big; lower the size or the supersampling";
+                failed++;
+                continue;
+            }
+            job.range(from + share * 0.6f, from + share);
+            std::string name = ai >= 0 ? doc.data.animations[ai].name : "setup";
+            auto fileFor = [&](const std::string& suffix) {
+                if (st.exportType == 2 && (isVideo(kind) || isAnimFile(kind))) return joinPath(outDir, stripExtension(fileName(st.file)) + "_" + name + kindExt(kind));
+                return st.file.empty() ? joinPath(outDir, name + suffix) : st.file;
             };
-            if (writeMov(fileFor(".mov"), w, h, fps, frames, enc, jpeg ? "jpeg" : "png ", !jpeg && r.transparent)) written++;
-        } else if (kind == kMp4) {
-            Mp4Options mo;
-            mo.bitrate = mp4Bitrate(w, h, fps, st.compression);
-            auto track = ai >= 0 && !currentPose && st.mp4Audio ? doc.audioTracks.find(name) : doc.audioTracks.end();
-            if (track != doc.audioTracks.end() && !track->second.mute && !track->second.path.empty()) {
-                // The video starts at the first exported frame; the sound starts `offset` seconds into the animation.
-                const float afps = std::max(1.0f, r.fps);
-                const int total = std::max(1, (int)std::floor(doc.data.animations[ai].duration() * afps + 0.5f) + 1);
-                mo.audioPath = track->second.path;
-                mo.audioStart = std::max(0, std::min(r.frameFrom, total - 1)) / afps - track->second.offset;
-                mo.volume = track->second.volume;
+            const int fps = std::max(1, (int)std::lround(r.fps));
+            const int quality = std::max(30, 100 - (st.compression - 1) * 7);
+            if (kind == kAwebp) {
+                count(saveAnimatedWebpFile(fileFor(".webp"), w, h, frames, std::max(1, (int)std::lround(1000.0f / r.fps))), fileFor(".webp"));
+            } else if (kind == kPng || kind == kJpeg || kind == kWebp) {
+                const bool jpeg = kind == kJpeg, webp = kind == kWebp;
+                const char* ext = jpeg ? ".jpg" : webp ? ".webp" : ".png";
+                for (size_t f = 0; f < frames.size(); f++) {
+                    char suffix[32];
+                    std::snprintf(suffix, sizeof suffix, "_%04zu%s", f, ext);
+                    std::string p = joinPath(st.folder, name + (frames.size() > 1 ? std::string(suffix) : std::string(ext)));
+                    bool ok = jpeg ? saveJpegFile(p, w, h, frames[f].data(), quality) : webp ? saveWebpFile(p, w, h, frames[f].data(), 100) : savePngFile(p, w, h, frames[f].data());
+                    count(ok, p);
+                    reportProgress(f + 1, frames.size());
+                }
+            } else if (kind == kApng) {
+                std::vector<std::vector<uint8_t>> pngs(frames.size());
+                bool ok = true;
+                for (size_t f = 0; ok && f < frames.size(); f++) { ok = encodeImageBytes(ImageFormat::Png, w, h, frames[f].data(), 0, pngs[f]); reportProgress(f + 1, frames.size()); }
+                uint16_t num = 1, den = 30;
+                apngDelay(r.fps, num, den);
+                std::vector<uint8_t> apng;
+                std::string err = "a frame could not be encoded";
+                if (ok && buildApng(pngs, num, den, apng, err) && writeTextFile(fileFor(".png"), std::string(apng.begin(), apng.end()))) written++;
+                else if (ok && !apng.empty()) count(false, fileFor(".png"));
+                else { failed++; problem = err; }
+            } else if (kind == kSheet) {
+                if (combineSheets) {
+                    sheetFps = r.fps;
+                    sheetAnims.push_back({name, std::move(frames), w, h});
+                } else {
+                    writeSheets({{name, &frames, w, h}}, name, r.fps);
+                }
+            } else if (kind == kGif) {
+                count(saveGifFile(fileFor(".gif"), w, h, frames, std::max(2, (int)std::lround(100.0f / r.fps))), fileFor(".gif"));
+            } else if (kind == kAvi) {
+                FrameEncoder enc;
+                if (st.encoding == 1) enc = [quality](const uint8_t* px, int fw, int fh, std::vector<uint8_t>& o) { return encodeImageBytes(ImageFormat::Jpeg, fw, fh, px, quality, o); };
+                const bool alpha = r.transparent && !enc;
+                if (!enc && (double)w * h * (alpha ? 4 : 3) * frames.size() > 4.0e9) { // the format counts bytes in 32 bits
+                    failed++;
+                    problem = fileName(fileFor(".avi")) + " would be over 4 GB, more than an AVI can hold; use MOV, or lower the size";
+                } else {
+                    count(writeAvi(fileFor(".avi"), w, h, fps, frames, enc, alpha), fileFor(".avi"));
+                }
+            } else if (kind == kMov) {
+                const bool jpeg = st.encoding == 1;
+                FrameEncoder enc = [jpeg, quality](const uint8_t* px, int fw, int fh, std::vector<uint8_t>& o) {
+                    return encodeImageBytes(jpeg ? ImageFormat::Jpeg : ImageFormat::Png, fw, fh, px, quality, o);
+                };
+                count(writeMov(fileFor(".mov"), w, h, fps, frames, enc, jpeg ? "jpeg" : "png ", !jpeg && r.transparent), fileFor(".mov"));
+            } else if (kind == kMp4) {
+                Mp4Options mo;
+                mo.bitrate = mp4Bitrate(w, h, fps, st.compression);
+                auto track = ai >= 0 && !currentPose && st.mp4Audio ? doc.audioTracks.find(name) : doc.audioTracks.end();
+                if (track != doc.audioTracks.end() && !track->second.mute && !track->second.path.empty()) {
+                    // The video starts at the first exported frame; the sound starts `offset` seconds into the animation.
+                    const float afps = std::max(1.0f, r.fps);
+                    const int total = std::max(1, (int)std::floor(doc.data.animations[ai].duration() * afps + 0.5f) + 1);
+                    mo.audioPath = track->second.path;
+                    mo.audioStart = std::max(0, std::min(r.frameFrom, total - 1)) / afps - track->second.offset;
+                    mo.volume = track->second.volume;
+                }
+                std::string err, note;
+                if (writeMp4(fileFor(".mp4"), w, h, fps, frames, mo, err, &note)) { written++; if (!note.empty()) problem = note; }
+                else { failed++; problem = err; }
             }
-            std::string err, note;
-            if (writeMp4(fileFor(".mp4"), w, h, fps, frames, mo, err, &note)) { written++; if (!note.empty()) problem = note; }
-            else problem = err;
         }
-    }
-    if (combineSheets && !sheetAnims.empty()) {
-        std::vector<SheetAnimation> list;
-        for (const RenderedAnim& a : sheetAnims) list.push_back({a.name, &a.frames, a.w, a.h});
-        writeSheets(list, base, sheetFps);
-    }
-    setStatus(written ? "Exported " + std::to_string(written) + " file(s) to " + outDir + (problem.empty() ? "" : ". Note: " + problem)
-                      : "Export failed" + (problem.empty() ? std::string() : ": " + problem));
-    if (written && st.openAfter) openInExplorer(outDir);
+        if (combineSheets && !sheetAnims.empty()) {
+            std::vector<SheetAnimation> list;
+            for (const RenderedAnim& a : sheetAnims) list.push_back({a.name, &a.frames, a.w, a.h});
+            writeSheets(list, base, sheetFps);
+        }
+        finish(problem);
+        if (written && st.openAfter) openInExplorer(outDir);
+    });
 }
 
 } // namespace osteon

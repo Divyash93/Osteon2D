@@ -154,23 +154,173 @@ bool Editor::timelinePopup(const char* id) {
 }
 
 // The windows opened from the timeline (Animation Layers, Root Motion) come up there too, unless they are docked.
-void Editor::openFromTimeline(const char* window) {
-    const ImRect button = ImGui::GetCurrentContext()->LastItemData.Rect;
-    placeWindow = window;
-    placeAt = ImVec2(button.GetCenter().x, button.Min.y);
+std::vector<std::pair<const char*, bool*>> Editor::toolPanels() {
+    return {{"Reference Layers", &showReferences}, {"Animation Layers", &showAnimLayers}, {"Pose Library", &showPoses}, {"Root Motion", &showRootMotion}};
 }
 
-void Editor::placeOpenedWindow(const char* window, ImVec2 size) {
-    if (placeWindow != window) return;
-    placeWindow.clear();
-    const char* name = trWindow(window);
-    const ImGuiWindow* w = ImGui::FindWindowByName(name);
-    const ImGuiWindowSettings* saved = w ? nullptr : ImGui::FindWindowSettingsByID(ImHashStr(name));
-    if ((w && w->DockId) || (saved && saved->DockId)) return;
-    ImVec2 pos;
-    if (!placeOverViewport(size, placeAt.x, placeAt.y, pos)) return;
-    ImGui::SetNextWindowPos(pos);
-    ImGui::SetNextWindowSize(size);
+namespace {
+ImGuiID panelDockId(const char* name) {
+    const char* id = trWindow(name);
+    if (const ImGuiWindow* w = ImGui::FindWindowByName(id)) return w->DockId;
+    const ImGuiWindowSettings* saved = ImGui::FindWindowSettingsByID(ImHashStr(id)); // not opened yet since the program started
+    return saved ? saved->DockId : 0;
+}
+
+ImGuiDockNode* panelDockNode(const char* name) {
+    const ImGuiID id = panelDockId(name);
+    return id ? ImGui::DockBuilderGetNode(id) : nullptr;
+}
+
+bool rightOf(const ImGuiDockNode* n, const ImGuiDockNode* other) {
+    for (; n->ParentNode; n = n->ParentNode)
+        if (n->ParentNode->SplitAxis == ImGuiAxis_X && n->ParentNode->ChildNodes[1] == n)
+            for (const ImGuiDockNode* o = other; o; o = o->ParentNode)
+                if (o == n->ParentNode->ChildNodes[0]) return true;
+    return false;
+}
+} // namespace
+
+// Docks a panel in the column at the right of the viewport, as a tab when other tool panels are there already.
+void Editor::dockOnRight(const char* name) {
+    ImGuiDockNode* view = panelDockNode("Viewport");
+    if (!view) return;
+    const float want = std::min(340 * uiScale, 0.5f * view->Size.x);
+    const auto tools = toolPanels();
+    auto toolsOnly = [&](const ImGuiDockNode* n) { // a tab added to the Tree would hide the Tree
+        for (const auto& [panel, shown] : closablePanels())
+            if (panelDockId(panel) == n->ID && std::none_of(tools.begin(), tools.end(), [&](const auto& t) { return t.second == shown; })) return false;
+        return true;
+    };
+    for (const auto& [tool, shown] : tools) {
+        ImGuiDockNode* n = panelDockNode(tool);
+        if (shown == nullptr || !n || n == view || !n->IsLeafNode() || !rightOf(n, view) || !toolsOnly(n)) continue;
+        ImGui::DockBuilderDockWindow(trWindow(name), n->ID);
+        return;
+    }
+    const float share = std::clamp(want / std::max(1.0f, view->Size.x), 0.15f, 0.5f);
+    const ImGuiID column = ImGui::DockBuilderSplitNode(view->ID, ImGuiDir_Right, share, nullptr, nullptr);
+    ImGui::DockBuilderDockWindow(trWindow(name), column);
+}
+
+namespace {
+constexpr float kSlideSeconds = 0.22f;
+float easeOut(float t) { const float r = 1 - std::clamp(t, 0.0f, 1.0f); return 1 - r * r * r; }
+
+void setColumnWidth(ImGuiDockNode* n, float w) {
+    n->SizeRef.x = w;
+    if (n->ParentNode) n->ParentNode->ChildNodes[0]->SizeRef.x = std::max(1.0f, n->ParentNode->Size.x - ImGui::GetStyle().DockingSeparatorSize - w);
+}
+} // namespace
+
+void Editor::slidePanelOpen(const bool* shown, const char* name, bool widen) {
+    endPanelSlide(); // two opened at once: the first is at its full width straight away
+    slidePanel = shown;
+    slideTime = 0;
+    ImGuiDockNode* n = panelDockNode(name);
+    const ImGuiDockNode* view = panelDockNode("Viewport");
+    if (!widen || !n || !view || !n->ParentNode || n->ParentNode->SplitAxis != ImGuiAxis_X || n->ParentNode->ChildNodes[1] != n || !rightOf(n, view)) return;
+    slideNode = n->ID;
+    slideWidth = n->SizeRef.x;
+    setColumnWidth(n, 32);
+}
+
+void Editor::tickPanelSlide(float dt) {
+    if (!slidePanel) return;
+    // In a column with many tabs, keep the opened panel's own tab in view.
+    for (const auto& [name, shown] : closablePanels())
+        if (const ImGuiWindow* w = shown == slidePanel ? ImGui::FindWindowByName(trWindow(name)) : nullptr)
+            if (w->DockNode && w->DockNode->TabBar) w->DockNode->TabBar->NextScrollToTabId = w->TabId;
+    slideTime += std::min(dt, 1 / 30.0f) / kSlideSeconds; // a slow frame does not make it jump
+    if (slideTime >= 1 || !*slidePanel) { endPanelSlide(); return; }
+    ImGuiDockNode* n = slideNode ? ImGui::DockBuilderGetNode(slideNode) : nullptr;
+    if (n) setColumnWidth(n, std::floor(32 + (slideWidth - 32) * easeOut(slideTime)));
+}
+
+void Editor::endPanelSlide() {
+    if (ImGuiDockNode* n = slideNode ? ImGui::DockBuilderGetNode(slideNode) : nullptr) setColumnWidth(n, slideWidth);
+    slideNode = 0;
+    slidePanel = nullptr;
+    slideTime = 1;
+}
+
+void Editor::drawPanel(const bool& shown, void (Editor::*draw)()) {
+    if (!shown || !panelsOpen.count(&shown)) return;
+    // Dragged out of its column, a panel becomes a compact window (or as tall as it was the last time it floated).
+    for (const auto& [name, flag] : toolPanels()) {
+        const ImGuiWindow* w = flag == &shown ? ImGui::FindWindowByName(trWindow(name)) : nullptr;
+        if (!w) continue;
+        float& tall = floatHeight[flag];
+        if (w->DockId) panelsDocked.insert(flag);
+        else if (panelsDocked.erase(flag)) ImGui::SetWindowSize(trWindow(name), ImVec2(w->SizeFull.x, std::min(w->SizeFull.y, tall > 0 ? tall : 340 * uiScale)));
+        else tall = w->SizeFull.y;
+    }
+    (this->*draw)();
+    if (slidePanel != &shown) return;
+    // The fade: a sheet in the panel's own colour that clears. It covers everything alike, whatever the panel draws.
+    for (const auto& [name, flag] : toolPanels())
+        if (const ImGuiDockNode* n = flag == &shown ? panelDockNode(name) : nullptr) {
+            const float top = n->Pos.y + (n->IsHiddenTabBar() ? 0 : ImGui::GetFrameHeight());
+            ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(n->Pos.x, top), ImVec2(n->Pos.x + n->Size.x, n->Pos.y + n->Size.y), ImGui::GetColorU32(ImGuiCol_WindowBg, 1 - slideTime * slideTime));
+        }
+}
+
+void Editor::shrinkDraggedOut() {
+    // A wide panel (the Graph, the Dopesheet) dragged out would keep its full width and hang over the edge, its cross out of reach.
+    const ImVec2 most(ImGui::GetMainViewport()->WorkSize.x * 0.6f, ImGui::GetMainViewport()->WorkSize.y * 0.6f);
+    for (const auto& [name, shown] : closablePanels()) {
+        if (shown == &showStateMachine) continue;
+        const ImGuiWindow* w = ImGui::FindWindowByName(trWindow(name));
+        if (!w || !*shown) continue;
+        if (w->DockId) widePanels.insert(shown);
+        else if (widePanels.erase(shown)) ImGui::SetWindowSize(trWindow(name), ImVec2(std::min(w->SizeFull.x, most.x), std::min(w->SizeFull.y, most.y)));
+    }
+}
+
+void Editor::drawPanelEdges() {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImU32 edge = gLightUi ? IM_COL32(0, 0, 0, 110) : theme::hex(theme::kEdge);
+    const float line = std::max(1.0f, std::floor(uiScale));
+    auto onTop = [](ImGuiWindow* w, auto draw) {
+        w->DrawList->PushClipRectFullScreen();
+        draw(w->DrawList);
+        w->DrawList->PopClipRect();
+    };
+    // The gap between docked panels. It stays blue while its splitter is under the mouse or dragged.
+    for (const ImGuiStoragePair& p : g.DockContext.Nodes.Data) {
+        const ImGuiDockNode* n = (const ImGuiDockNode*)p.val_p;
+        if (!n || !n->IsSplitNode() || !n->HostWindow || !n->HostWindow->Active) continue;
+        const ImGuiDockNode *a = n->ChildNodes[0], *b = n->ChildNodes[1];
+        if (!a->IsVisible || !b->IsVisible) continue;
+        const int key = (int)n->ID;
+        const ImGuiID splitter = ImHashStr("##Splitter", 0, ImHashData(&key, sizeof key, n->HostWindow->ID));
+        if (g.HoveredId == splitter || g.ActiveId == splitter) continue;
+        ImVec2 lo = b->Pos, hi(b->Pos.x + b->Size.x, b->Pos.y + b->Size.y);
+        hi[n->SplitAxis] = b->Pos[n->SplitAxis];
+        lo[n->SplitAxis] = a->Pos[n->SplitAxis] + a->Size[n->SplitAxis];
+        onTop(n->HostWindow, [&](ImDrawList* dl) { dl->AddRectFilled(lo, hi, edge); });
+    }
+    // Floating panels and dialogs: the line runs just outside, so it never covers their content.
+    for (ImGuiWindow* w : g.Windows) {
+        if (!w->Active || w->Hidden || w->RootWindow != w || w->DockIsActive || (w->Flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoBackground))) continue;
+        const bool dockHost = w->DockNodeAsHost && !w->DockNodeAsHost->IsDockSpace(); // several panels floating as one window
+        if (!dockHost && (w->DockNodeAsHost || std::strncmp(w->Name, "##", 2) == 0 || std::strncmp(w->Name, "WindowOverViewport", 18) == 0 || std::strncmp(w->Name, "Debug##", 7) == 0)) continue;
+        if ((w->Flags & ImGuiWindowFlags_Popup) && !(w->Flags & ImGuiWindowFlags_Modal)) continue; // menus have their own outline
+        onTop(w, [&](ImDrawList* dl) {
+            dl->AddRect(ImVec2(w->Pos.x - line, w->Pos.y - line), ImVec2(w->Pos.x + w->Size.x + line, w->Pos.y + w->Size.y + line), edge, w->WindowRounding + line, line);
+        });
+    }
+}
+
+void Editor::dockOpenedPanels() {
+    for (const auto& [name, shown] : closablePanels()) {
+        if (!*shown || keepPanelPlaces || panelsOpen.count(shown) || shown == &showStateMachine) continue;
+        ImGuiDockNode* n = panelDockNode(name);
+        if (!n || !ImGui::DockNodeGetRootNode(n)->IsDockSpace()) { dockOnRight(name); n = panelDockNode(name); }
+        if (n) slidePanelOpen(shown, name, !n->IsVisible);
+    }
+    keepPanelPlaces = false;
+    panelsOpen.clear();
+    for (const auto& [name, shown] : closablePanels()) if (*shown) panelsOpen.insert(shown);
 }
 
 } // namespace osteon

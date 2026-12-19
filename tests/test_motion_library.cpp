@@ -82,6 +82,51 @@ TEST(motion_roles_found_from_slot_names_and_shape) {
     CHECK_NEAR(r.legLength, 200, 0.5f);
 }
 
+TEST(motion_walk_steps_evenly_when_the_legs_stand_apart) {
+    SkeletonData d = sideCharacter();
+    const RigRoles before = detectRigRoles(d);
+    d.bones[before.legs[0][0]].rotation += 15;
+    d.bones[before.legs[1][0]].rotation -= 15;
+    const RigRoles r = detectRigRoles(d);
+    Animation walk;
+    std::string err;
+    CHECK(makeMotion(d, r, "walk", {}, walk, err));
+    auto gap = [&](float t) {
+        const Skeleton s = posed(d, walk, t);
+        return (tipOf(d, s, r.legs[0][1]) - tipOf(d, s, r.legs[1][1])).x;
+    };
+    CHECK(gap(0) > 60);
+    CHECK_NEAR(-gap(0.5f) - gap(0), 80, 5); // only the hip joints, 40 apart, make them differ
+}
+
+TEST(motion_roles_follow_a_spine_of_several_bones) {
+    SkeletonData d;
+    auto bone = [&](const char* name, int parent, float x, float y, float rot, float len) {
+        BoneData b;
+        b.name = name; b.parent = parent; b.x = x; b.y = y; b.rotation = rot; b.length = len;
+        d.bones.push_back(b);
+        return (int)d.bones.size() - 1;
+    };
+    bone("root", -1, 0, 0, 0, 0);
+    const int hips = bone("hips", 0, 0, 200, 90, 40), torso = bone("torso", hips, 0, 0, 0, 60), chest = bone("chest", torso, 60, 0, 0, 60);
+    const int head = bone("head", chest, 70, 0, 0, 80);
+    bone("hair", head, 60, 0, 120, 30);
+    for (const char* side : {"_back", "_front"}) {
+        const int arm = bone((std::string("arm_upper") + side).c_str(), chest, 50, 0, 180, 60);
+        bone((std::string("arm_fore") + side).c_str(), arm, 60, 0, 0, 60);
+        const int leg = bone((std::string("thigh") + side).c_str(), hips, 0, 0, 180, 90);
+        bone((std::string("shin") + side).c_str(), leg, 90, 0, 0, 90);
+    }
+    const RigRoles r = detectRigRoles(d);
+    CHECK(r.hips == hips && r.torso == torso && r.head == head);
+    CHECK(r.arms.size() == 2 && r.legs.size() == 2 && r.flowing.size() == 1);
+    Animation a;
+    std::string err;
+    CHECK(makeMotion(d, r, "wave", {}, a, err));
+    CHECK(makeMotion(d, r, "walk", {}, a, err));
+    for (const auto& arm : r.arms) CHECK(a.find(TimelineType::Rotate, arm[0]) != nullptr);
+}
+
 TEST(motion_walk_swings_the_front_leg_forward_then_back_and_loops) {
     SkeletonData d = sideCharacter();
     RigRoles r = detectRigRoles(d);

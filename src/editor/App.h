@@ -1,6 +1,7 @@
 // The editor application: owns the document, renderer and all views (Dear ImGui, docked).
 #pragma once
 #include "Document.h"
+#include "RefTransform.h"
 #include "Ease.h"
 #include "MediaReader.h"
 #include <memory>
@@ -11,10 +12,12 @@
 #include "Layouts.h"
 #include "Splash.h"
 #include "Geometry.h"
+#include "Hitboxes.h"
 #include "Util.h"
 #include "I18n.h"
 #include "Update.h"
 #include "History.h"
+#include "ExportJob.h"
 #include "imgui.h"
 
 namespace osteon {
@@ -76,6 +79,7 @@ struct Editor {
         std::vector<uint8_t> frame;
         ID3D11ShaderResourceView* srv = nullptr;
         std::vector<std::string> sequence;
+        int w = 0, h = 0; // the picture last shown, in pixels
         std::string error;
         ~RefView() { if (srv) srv->Release(); }
     };
@@ -89,6 +93,22 @@ struct Editor {
     /** A reference layer's texture and world corners (as Gfx::drawImage takes them) at `now`; false when it has no picture there. */
     bool referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11ShaderResourceView*& srv, float world[8]);
     void addReference(Document::ReferenceLayer::Kind kind);
+    /** Centred in the view, upright, in its own proportions and small enough to fit: how a new layer starts. */
+    void placeReference(Document::ReferenceLayer& r);
+    // The transform box of the selected reference layer (RefTransform.h): on while its tick box is on and the window is open.
+    bool refTransform = false;
+    struct RefDrag {
+        RefHandle part; // what is held; None: no drag
+        Document::ReferenceLayer start;
+        Document::Extras before;
+        Vec2 from;
+        int layer = -1;
+    } refDrag;
+    Document::ReferenceLayer* transformedReference(float& w, float& h);
+    RefHandle refHandleAt(const Document::ReferenceLayer& r, float w, float h, ImVec2 mouse);
+    void drawReferenceBox(ImDrawList* dl);
+    bool referenceBoxInput(); // true: the mouse belongs to the box
+    void cancelReferenceDrag();
     void layersWindow();
     void poseLibraryWindow();
     char poseName[64] = "";      // Pose Library: the name of the next pose, and while renaming one
@@ -96,6 +116,13 @@ struct Editor {
     float poseAmount = 1;
     bool poseSelectedOnly = false;
     char bakeName[64] = "";
+    std::string bakeFor; // the animation bakeName was suggested for
+    // One undo step per gesture for the layers, references, audio track and root motion settings: call extrasEdited right
+    // after a change, with what was there before; the step closes when the control is let go.
+    bool extrasEditOpen = false;
+    unsigned int extrasEditItem = 0;
+    void extrasEdited(const char* label, const Document::Extras& before);
+    void finishExtrasEdit();
     std::string waveformPath, waveformError;
     AudioSummary waveform;
     const AudioSummary* currentWaveform();
@@ -296,6 +323,9 @@ struct Editor {
     /** Called before ImGui::NewFrame: swaps dock layouts when the mode changed (Spine keeps one per mode). */
     void beforeNewFrame();
     Mode layoutMode = Mode::Setup;
+    int settleFrames = 0; // frames still needed until a layout that was just loaded is complete
+    /** The panels are between two layouts: this frame is not shown, the previous picture stays on screen. */
+    bool layoutSettling() const { return settleFrames > 0 || doc.mode != layoutMode; }
     std::string layoutIni[2];
     struct PanelVis { bool dopesheet, graph, animations, preview; } panelVis[2] = {{false, false, false, false}, {true, true, true, false}};
     std::string layoutFile(Mode m) const;
@@ -471,14 +501,30 @@ struct Editor {
     void panelHeaderMenu();
     bool placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVec2& pos) const;
     bool timelinePopup(const char* id);
-    std::string placeWindow; // a window just opened from the timeline, put in place when it begins
-    ImVec2 placeAt;
-    void openFromTimeline(const char* window);
-    void placeOpenedWindow(const char* window, ImVec2 size);
     void orderToolbarWindows(); // the viewport's tool panels stay above the viewport and below every floating window
     void redockLeftovers(); // panels the other mode's layout does not know stay docked
-    std::vector<std::pair<std::string, bool>> redock; // window name, true = beside the viewport (else with Properties)
+    enum class Redock { BesideViewport, WithProperties, Right, Forget };
+    std::vector<std::pair<std::string, Redock>> redock;
+    // Panels open docked: where they were docked last, or else in a column at the right of the viewport. Dragging one out floats it.
+    std::vector<std::pair<const char*, bool*>> toolPanels(); // the panels the standard layout has no place for (the state machine stays a window of its own)
+    void dockOnRight(const char* name);
+    void dockOpenedPanels();
+    void drawPanel(const bool& shown, void (Editor::*draw)()); // one opened later in the frame waits for the next
+    // A panel that docks by itself slides open from the right edge of the viewport while its content fades in.
+    void slidePanelOpen(const bool* shown, const char* name, bool widen);
+    void tickPanelSlide(float dt);
+    void endPanelSlide();
+    unsigned slideNode = 0; // the dock node that is widening, if any
+    const bool* slidePanel = nullptr;
+    float slideTime = 1, slideWidth = 0;
+    std::set<const bool*> panelsDocked;
+    std::map<const bool*, float> floatHeight;
+    std::set<const bool*> panelsOpen; // open when the frame began
+    bool keepPanelPlaces = true;      // a layout was just loaded: its panels stay where it put them
     bool redockShowViewport = false;
+    void shrinkDraggedOut();
+    std::set<const bool*> widePanels; // docked panels, to notice one being dragged out
+    void drawPanelEdges(); // a thin dark line around every docked panel and window, so same-coloured panels stay apart
     void keepDockSizes(); // widen docked panels that are too small to read
     std::string smShowKey; // which state animation smState plays when the machine is stopped
     void stateMachinePreview(float dt);       // poses smSk
@@ -487,6 +533,12 @@ struct Editor {
     void stateMachineGhosts(const RenderOptions& opt);
     // File > Export to Game Engine (GameExportDialog.cpp)
     bool showGameExport = false;
+    ExportJob exportJob;          // the export being written, a little in every frame
+    bool exportWindow = false;    // its window: the bar, then what was exported
+    float exportShown = 0;        // how full the bar is drawn
+    /** Runs `work` behind the progress window; it fills in job.result. */
+    void runExport(std::function<void(ExportJob&)> work);
+    void exportProgressWindow(float dt);
     void gameExportDialog();
     // Root motion (RootMotionWindow.cpp): Window > Root Motion, and the travel shown in the Preview view.
     bool showRootMotion = false, rootMotionPreview = false;
@@ -494,6 +546,7 @@ struct Editor {
     ImVec2 previewTravel(); // how far the Preview character has walked (0 with Preview travel off)
     void drawTravelGround(ImVec2 origin, ImVec2 size, float camX, float camY, float zoom);
     // Hitboxes and hurtboxes (Hitboxes.cpp): Edit menu items, and the box section of Properties.
+    void addBox(int bone, BoxKind kind); // adds it and turns the Boxes view on
     void hitboxMenuItems();
     void hitboxProperties(int slot, Attachment& a);
     int boxFrames[2] = {0, 2}, boxFramesSlot = -1, boxFramesAnim = -1;

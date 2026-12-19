@@ -178,9 +178,15 @@ void Editor::gameExportDialog() {
         o.animation = f.animation;
         o.scale = f.scale;
         o.installRuntime = f.install;
+        runExport([this, o](ExportJob& job) {
         GameExportResult r;
         std::string err;
+        job.now = gameEngineName(o.engine);
+        job.range(0, 0.8f);
         if (exportToGameEngine(doc, o, embeddedRuntimeFiles, r, err)) {
+            job.result.files = (int)(r.written.size() + r.unchanged.size()) + r.runtimeFiles; // the unchanged ones are in place too
+            job.result.folder = r.targetDir;
+            job.result.note = r.summary;
             f.status = r.summary;
             f.statusError = false;
             f.lastTarget = r.targetDir;
@@ -188,10 +194,13 @@ void Editor::gameExportDialog() {
             if (state != doc.gameExport) { doc.gameExport = state; doc.dirty = true; } // remembered with the project
             writeTextFile(globalSettingsPath(), formJson(f, false));
         } else {
+            job.result.failed = 1;
+            job.result.note = err;
             f.status = err;
             f.statusError = true;
         }
         setStatus(f.status, 8);
+        });
     }
     ImGui::EndDisabled();
     ImGui::SameLine();

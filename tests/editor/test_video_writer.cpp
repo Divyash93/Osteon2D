@@ -62,6 +62,31 @@ TEST(avi_uncompressed_has_valid_structure_and_bottom_up_bgr_rows) {
     }
 }
 
+TEST(avi_uncompressed_keeps_alpha) {
+    const int w = 5, h = 3;
+    auto frames = testFrames(w, h, 2);
+    for (int p = 0; p < w * h; p++) frames[0][p * 4 + 3] = (uint8_t)(p * 17);
+    std::vector<uint8_t> avi;
+    CHECK(buildAvi(w, h, 12, frames, nullptr, avi, true));
+    size_t movi = 0, strf = 0;
+    for (size_t i = 12; i + 12 < avi.size() && !movi; i++) {
+        if (is(avi, i, "strf")) strf = i;
+        if (is(avi, i, "LIST") && is(avi, i + 8, "movi")) movi = i;
+    }
+    CHECK(movi > 0 && strf > 0);
+    CHECK((le32(avi, strf + 20) >> 16) == 32);  // bits per pixel
+    const size_t first = movi + 12;
+    CHECK(is(avi, first, "00db") && le32(avi, first + 4) == (uint32_t)w * 4 * h);
+    bool same = true;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint8_t* d = &avi[first + 8 + ((size_t)y * w + x) * 4];
+            const uint8_t* s = &frames[0][((size_t)(h - 1 - y) * w + x) * 4];
+            same = same && d[0] == s[2] && d[1] == s[1] && d[2] == s[0] && d[3] == s[3];
+        }
+    CHECK(same);
+}
+
 TEST(avi_mjpeg_and_mov_png_wrap_real_encoded_frames) {
     (void)CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const int w = 24, h = 16;

@@ -123,6 +123,39 @@ TEST(animation_layer_mask_limits_the_layer_to_its_bones) {
     CHECK(doc.previewLayers[0].animation == "walk");
 }
 
+TEST(layers_references_and_audio_are_undone_like_everything_else) {
+    Document doc;
+    if (!openSample(doc)) return;
+    doc.setMode(Mode::Animate);
+    doc.animation = doc.createAnimation("wave");
+    const int wave = doc.animation;
+    auto change = [&](auto&& f) { const Document::Extras before = doc.extras(); f(); doc.beginExtrasEdit("change", before); doc.commitEdit(); };
+    change([&] { doc.previewLayers.push_back({"walk", 1, false, true}); });
+    change([&] { doc.references.push_back({}); });
+    change([&] { doc.audioTracks["wave"].volume = 0.5f; });
+    change([&] { doc.rootMotion["wave"].y = true; });
+    const size_t steps = doc.undoStack.size();
+    change([&] {}); // nothing changed: no step
+    CHECK(doc.undoStack.size() == steps);
+    doc.undo();
+    CHECK(!doc.rootMotion["wave"].y && doc.audioTracks.size() == 1);
+    doc.undo();
+    CHECK(doc.audioTracks.empty() && doc.references.size() == 1);
+    doc.undo();
+    CHECK(doc.references.empty() && doc.previewLayers.size() == 1);
+    doc.undo();
+    CHECK(doc.previewLayers.empty());
+    for (int i = 0; i < 4; i++) doc.redo();
+    CHECK(doc.previewLayers.size() == 1 && doc.references.size() == 1 && doc.audioTracks.size() == 1 && doc.rootMotion["wave"].y);
+    // An empty animation plays as long as the layer under it.
+    CHECK_NEAR(doc.playDuration(), doc.data.animations[doc.data.findAnimation("walk")].duration(), 1e-5);
+    // Undoing a bake goes back to the animation it came from, with its layers on again.
+    CHECK(doc.bakeLayers("wave walk") >= 0);
+    CHECK(!doc.previewLayers[0].on && doc.animation != wave);
+    doc.undo();
+    CHECK(doc.previewLayers[0].on && doc.animation == wave);
+}
+
 TEST(pose_library_saves_applies_and_undoes) {
     Document doc;
     if (!openSample(doc)) return;
@@ -197,7 +230,7 @@ TEST(references_audio_and_layers_are_saved_with_the_project) {
     if (seq.size() == 4) CHECK(fileName(seq[0]) == "run_1.png" && fileName(seq[3]) == "run_10.png");
     Document::ReferenceLayer r;
     r.kind = Document::ReferenceLayer::Kind::Sequence;
-    r.path = first; r.x = 12; r.scale = 0.5f; r.opacity = 0.3f; r.front = true; r.startFrame = 4;
+    r.path = first; r.x = 12; r.scale = 0.5f; r.stretch = 1.5f; r.opacity = 0.3f; r.front = true; r.startFrame = 4;
     doc.references.push_back(r);
     doc.audioTracks["walk"] = {normalizePath((dir / "voice.wav").string()), 0.25f, 0.8f, false};
     doc.previewLayers.push_back({"idle", 0.4f, true, false, {"head"}});
@@ -210,7 +243,7 @@ TEST(references_audio_and_layers_are_saved_with_the_project) {
     CHECK(back.references.size() == 1 && back.audioTracks.size() == 1 && back.previewLayers.size() == 1);
     if (back.references.size() == 1) {
         auto& b = back.references[0];
-        CHECK(b.kind == r.kind && b.path == r.path && b.x == 12 && b.scale == 0.5f && b.front && b.startFrame == 4);
+        CHECK(b.kind == r.kind && b.path == r.path && b.x == 12 && b.scale == 0.5f && b.stretch == 1.5f && b.front && b.startFrame == 4);
     }
     if (back.audioTracks.count("walk")) CHECK(back.audioTracks["walk"].offset == 0.25f && back.audioTracks["walk"].volume == 0.8f);
     if (!back.previewLayers.empty()) CHECK(back.previewLayers[0].animation == "idle" && back.previewLayers[0].additive && !back.previewLayers[0].on && back.previewLayers[0].bones == std::vector<std::string>{"head"});

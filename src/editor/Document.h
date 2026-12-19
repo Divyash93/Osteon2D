@@ -95,9 +95,6 @@ struct Document {
     std::vector<SavedPose> poses;
 
     // ---- history ----
-    struct Snapshot { SkeletonData data; std::vector<Sel> selection; std::string label; StateMachine machine; std::vector<SavedPose> poses; size_t bytes = 0; };
-    std::deque<Snapshot> undoStack, redoStack;
-    std::optional<Snapshot> openEdit;
     /** Undo keeps at most 200 steps and at most this much memory (the oldest steps go first, but the last 10 always
      *  stay): a big project with heavy meshes cannot fill the computer's memory with history. */
     size_t undoBudgetBytes = size_t(768) << 20;
@@ -109,10 +106,11 @@ struct Document {
     void beginEdit(const std::string& label);
     /** The same for the state machine, which was `before` when the edit started (the window notices a change only after it is made). */
     void beginMachineEdit(const std::string& label, const StateMachine& before);
+    /** The same for the layers, references, audio tracks and root motion settings. */
+    struct Extras;
+    void beginExtrasEdit(const std::string& label, const Extras& before);
     void commitEdit();
     void cancelEdit();
-    /** Names outside the skeleton's data (layers and their masks, audio, root motion) follow what undo or redo renamed back. */
-    void followRenames(const SkeletonData& before);
     bool canUndo() const { return !undoStack.empty(); }
     bool canRedo() const { return !redoStack.empty(); }
     void undo();
@@ -125,6 +123,8 @@ struct Document {
     void updatePose(float physicsDelta = 0);
     Animation* currentAnimation();
     float animationDuration();
+    /** How long Play runs: the animation, or while it is still empty the longest layer under it. */
+    float playDuration();
     void setTime(float t);
     void setMode(Mode m);
 
@@ -346,9 +346,11 @@ struct Document {
         std::string path;        // the image, the first image of the sequence, or the video
         float x = 0, y = 0;      // centre, in world units
         float scale = 1, rotation = 0, opacity = 0.5f;
+        float stretch = 1;       // height against width: 1 keeps the picture's own proportions
         bool visible = true, front = false; // front: drawn over the character
         float startFrame = 0;    // the animation frame where a sequence or video starts
         float rate = 0;          // sequence frames per second (0: the project's fps)
+        bool operator==(const ReferenceLayer&) const = default;
     };
     std::vector<ReferenceLayer> references;
     /** The files of a numbered image sequence, from any one of them (walk_0001.png, walk_0002.png...), in order. */
@@ -360,6 +362,7 @@ struct Document {
         float offset = 0;   // seconds into the animation where the sound starts
         float volume = 1;
         bool mute = false;
+        bool operator==(const AudioTrack&) const = default;
     };
     std::map<std::string, AudioTrack> audioTracks; // by animation name
     /** File > Export to Game Engine settings for this project (engine, game folder, subfolder, scale...) as a JSON object
@@ -382,6 +385,7 @@ struct Document {
         bool additive = false; // added on top of the layers below it instead of replacing them
         bool on = true;
         std::vector<std::string> bones; // a mask: only these bones and the ones below them follow the layer; empty = all
+        bool operator==(const PreviewLayer&) const = default;
     };
     std::vector<PreviewLayer> previewLayers;
     /** Keeps the current pose (Animate mode) in the pose library: every bone, or only the selected ones. One undo step.
@@ -402,6 +406,21 @@ struct Document {
         RootMotionCurve removed; // what Make In Place took out last: Preview travel and Restore Travel use it
     };
     std::map<std::string, RootMotionSetting> rootMotion; // by animation name
+
+    /** What the project keeps outside the skeleton and undo brings back with it. */
+    struct Extras {
+        std::vector<ReferenceLayer> references;
+        std::map<std::string, AudioTrack> audioTracks;
+        std::vector<PreviewLayer> previewLayers;
+        std::map<std::string, RootMotionSetting> rootMotion;
+    };
+    Extras extras() const { return {references, audioTracks, previewLayers, rootMotion}; }
+    struct Snapshot { SkeletonData data; std::vector<Sel> selection; std::string label; StateMachine machine; std::vector<SavedPose> poses; Extras extras; int animation = -1; size_t bytes = 0; };
+    std::deque<Snapshot> undoStack, redoStack;
+    std::optional<Snapshot> openEdit;
+    Snapshot snapshot(const std::string& label) const { return {data, selection, label, stateMachine, poses, extras(), animation}; }
+    /** Puts a snapshot back (undo, redo). The open animation stays open when it still exists. */
+    void restore(Snapshot&& s);
     /** The bone root motion is taken from in animation `anim`: the chosen one, else the default; -1 for none. */
     int rootMotionBone(int anim) const;
     /** Takes the travel out of each animation in `anims` with its settings (RootMotion.h), as one undo step. Returns

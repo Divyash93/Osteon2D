@@ -1,4 +1,5 @@
 #include "Document.h"
+#include "Progress.h"
 #include "Ease.h"
 #include "Geometry.h"
 #include "Gfx.h"
@@ -47,18 +48,32 @@ void Document::trimUndo() {
 
 void Document::checkpoint(const std::string& label) {
     commitEdit(); // an edit still open keeps its pre-edit state as its own step
-    undoStack.push_back({data, selection, label, stateMachine, poses, approxMemoryBytes(data)});
+    undoStack.push_back(snapshot(label));
+    undoStack.back().bytes = approxMemoryBytes(data);
     redoStack.clear();
     trimUndo();
     dirty = true;
 }
 
 void Document::beginEdit(const std::string& label) {
-    if (!openEdit) openEdit = Snapshot{data, selection, label, stateMachine, poses};
+    if (!openEdit) openEdit = snapshot(label);
 }
 
 void Document::beginMachineEdit(const std::string& label, const StateMachine& before) {
-    if (!openEdit) openEdit = Snapshot{data, selection, label, before, poses};
+    if (openEdit) return;
+    openEdit = snapshot(label);
+    openEdit->machine = before;
+}
+
+void Document::beginExtrasEdit(const std::string& label, const Extras& before) {
+    if (openEdit) return;
+    openEdit = snapshot(label);
+    openEdit->extras = before;
+}
+
+static bool sameExtras(const Document::Extras& a, const Document::Extras& b) {
+    return a.references == b.references && a.audioTracks == b.audioTracks && a.previewLayers == b.previewLayers &&
+           rootMotionToJson(a.rootMotion) == rootMotionToJson(b.rootMotion);
 }
 
 static std::string fingerprint(const SkeletonData& d) {
@@ -71,7 +86,7 @@ void Document::commitEdit() {
     // A gesture that changed nothing (a click on a slider) must not become an undo step.
     // The binary form is about 20x faster to write; it does not hold every editor field, so only when it is the same
     // is the full JSON compared.
-    if (writeStateMachine(openEdit->machine, false) == writeStateMachine(stateMachine, false) && writeSkeletonBinary(openEdit->data) == writeSkeletonBinary(data) && fingerprint(openEdit->data) == fingerprint(data)) {
+    if (sameExtras(openEdit->extras, extras()) && writeStateMachine(openEdit->machine, false) == writeStateMachine(stateMachine, false) && writeSkeletonBinary(openEdit->data) == writeSkeletonBinary(data) && fingerprint(openEdit->data) == fingerprint(data)) {
         openEdit.reset();
         return;
     }
@@ -85,50 +100,44 @@ void Document::commitEdit() {
 
 void Document::cancelEdit() { openEdit.reset(); }
 
-void Document::followRenames(const SkeletonData& before) {
-    if (before.bones.size() == data.bones.size())
-        for (size_t i = 0; i < data.bones.size(); i++) {
-            const std::string &from = before.bones[i].name, &to = data.bones[i].name;
-            if (from != to && data.findBone(from) < 0)
-                for (auto& l : previewLayers) std::replace(l.bones.begin(), l.bones.end(), from, to);
-        }
-    if (before.animations.size() == data.animations.size())
-        for (size_t i = 0; i < data.animations.size(); i++) {
-            const std::string &from = before.animations[i].name, &to = data.animations[i].name;
-            if (from == to || data.findAnimation(from) >= 0) continue;
-            for (auto& l : previewLayers) if (l.animation == from) l.animation = to;
-            if (auto n = audioTracks.extract(from)) { n.key() = to; audioTracks.insert(std::move(n)); }
-            if (auto n = rootMotion.extract(from)) { n.key() = to; rootMotion.insert(std::move(n)); }
-        }
+void Document::restore(Snapshot&& s) {
+    const Animation* open = currentAnimation();
+    const std::string name = open ? open->name : std::string();
+    const size_t count = data.animations.size();
+    data = std::move(s.data);
+    poses = std::move(s.poses);
+    stateMachine = std::move(s.machine);
+    selection = std::move(s.selection);
+    references = std::move(s.extras.references);
+    audioTracks = std::move(s.extras.audioTracks);
+    previewLayers = std::move(s.extras.previewLayers);
+    rootMotion = std::move(s.extras.rootMotion);
+    if (open) {
+        if (const int same = data.findAnimation(name); same >= 0) animation = same;
+        else if (count != data.animations.size()) animation = s.animation; // it was made by this step: back to the one before it
+    }
+    clearPending();
+    dirty = true;
+    validateSelection();
 }
 
 void Document::undo() {
     commitEdit();
     if (undoStack.empty()) return;
-    redoStack.push_back({data, selection, undoStack.back().label, stateMachine, poses, undoStack.back().bytes});
-    data = std::move(undoStack.back().data);
-    poses = std::move(undoStack.back().poses);
-    followRenames(redoStack.back().data);
-    stateMachine = std::move(undoStack.back().machine);
-    selection = undoStack.back().selection;
+    Snapshot s = std::move(undoStack.back());
     undoStack.pop_back();
-    clearPending();
-    dirty = true;
-    validateSelection();
+    redoStack.push_back(snapshot(s.label));
+    redoStack.back().bytes = s.bytes;
+    restore(std::move(s));
 }
 
 void Document::redo() {
     if (redoStack.empty()) return;
-    undoStack.push_back({data, selection, redoStack.back().label, stateMachine, poses, redoStack.back().bytes});
-    data = std::move(redoStack.back().data);
-    poses = std::move(redoStack.back().poses);
-    followRenames(undoStack.back().data);
-    stateMachine = std::move(redoStack.back().machine);
-    selection = redoStack.back().selection;
+    Snapshot s = std::move(redoStack.back());
     redoStack.pop_back();
-    clearPending();
-    dirty = true;
-    validateSelection();
+    undoStack.push_back(snapshot(s.label));
+    undoStack.back().bytes = s.bytes;
+    restore(std::move(s));
 }
 
 // ---- pose ----
@@ -140,6 +149,15 @@ Animation* Document::currentAnimation() {
 float Document::animationDuration() {
     Animation* a = currentAnimation();
     return a ? a->duration() : 0;
+}
+
+float Document::playDuration() {
+    const float own = animationDuration();
+    if (own > 0 || !currentAnimation()) return own;
+    float longest = 0;
+    for (const PreviewLayer& l : previewLayers)
+        if (const int ai = data.findAnimation(l.animation); l.on && l.alpha > 0 && ai >= 0) longest = std::max(longest, data.animations[ai].duration());
+    return longest;
 }
 
 void Document::setTime(float t) {
@@ -1491,6 +1509,7 @@ int Document::bakeLayers(const std::string& name) {
     o.duration = duration;
     reduceKeys(baked, o);
     data.animations.push_back(std::move(baked));
+    for (PreviewLayer& l : previewLayers) l.on = false; // the new animation holds what they did: on, it would be doubled
     animation = (int)data.animations.size() - 1;
     updatePose();
     return animation;
@@ -2094,6 +2113,7 @@ std::string Document::editorState(const std::string& projectDir) const {
     for (const ReferenceLayer& r : references) {
         nlohmann::json jr = {{"kind", (int)r.kind}, {"path", r.path}, {"x", r.x}, {"y", r.y}, {"scale", r.scale}, {"rotation", r.rotation},
                              {"opacity", r.opacity}, {"visible", r.visible}, {"front", r.front}, {"startFrame", r.startFrame}, {"rate", r.rate}};
+        if (r.stretch != 1) jr["stretch"] = r.stretch;
         if (!rel(r.path).empty()) jr["relPath"] = rel(r.path);
         j["references"].push_back(jr);
     }
@@ -2183,6 +2203,8 @@ void Document::applyEditorState(const std::string& text) {
                 r.path = findFile(jr);
                 r.x = num(jr, "x", 0); r.y = num(jr, "y", 0);
                 r.scale = num(jr, "scale", 1); r.rotation = num(jr, "rotation", 0);
+                r.stretch = num(jr, "stretch", 1);
+                if (!std::isfinite(r.stretch) || r.stretch <= 0) r.stretch = 1;
                 r.opacity = std::clamp(num(jr, "opacity", 0.5f), 0.0f, 1.0f);
                 r.visible = flag(jr, "visible", true); r.front = flag(jr, "front", false);
                 r.startFrame = num(jr, "startFrame", 0); r.rate = std::max(0.0f, num(jr, "rate", 0));
@@ -2481,6 +2503,7 @@ bool Document::exportLottie(const std::string& path, const LottieOptions& o, std
         pose(timeOf(i));
         orders.push_back(s.drawOrder);
         drawn.emplace_back();
+        reportProgress(drawn.size(), (size_t)(to - from + 1));
         for (int si : s.drawOrder) {
             const Slot& slot = s.slots[si];
             if (!s.bones[slot.bone].active) continue;

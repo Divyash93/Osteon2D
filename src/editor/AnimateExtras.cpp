@@ -1,5 +1,6 @@
 // Reference layers, animation layers and the audio track of an animation.
 #include "App.h"
+#include "imgui_internal.h"
 #include "Icons.h"
 #include "Audio.h"
 #include <algorithm>
@@ -27,8 +28,7 @@ void Editor::addReference(RefKind kind) {
     Document::ReferenceLayer r;
     r.kind = kind;
     r.path = p;
-    r.x = camX;
-    r.y = camY;
+    doc.checkpoint("Add reference");
     doc.references.push_back(r);
     refSelected = (int)doc.references.size() - 1;
     RefView& v = refView(doc.references.back());
@@ -37,12 +37,20 @@ void Editor::addReference(RefKind kind) {
         if (!v.video.open(p, v.error)) setStatus(v.error);
     }
     if (kind == RefKind::Sequence) setStatus(std::to_string(v.sequence.size()) + " " + tr("images in the sequence"));
-    // Fit it to the view.
-    int w = 0, h = 0;
-    if (kind == RefKind::Video) { w = v.video.width(); h = v.video.height(); }
-    else if (Image* img = gfx.image(kind == RefKind::Sequence && !v.sequence.empty() ? v.sequence.front() : p)) { w = img->w; h = img->h; }
-    if (w > 0 && h > 0 && zoom > 0) doc.references.back().scale = std::min(1.0f, 0.8f * std::min(vpSize.x / zoom / w, vpSize.y / zoom / h));
+    placeReference(doc.references.back());
     doc.dirty = true;
+}
+
+void Editor::placeReference(Document::ReferenceLayer& r) {
+    RefView& v = refView(r);
+    r.x = camX;
+    r.y = camY;
+    r.rotation = 0;
+    r.scale = r.stretch = 1;
+    int w = 0, h = 0;
+    if (r.kind == RefKind::Video) { w = v.video.width(); h = v.video.height(); }
+    else if (Image* img = gfx.image(r.kind == RefKind::Sequence && !v.sequence.empty() ? v.sequence.front() : r.path)) { w = img->w; h = img->h; }
+    if (w > 0 && h > 0 && zoom > 0) r.scale = std::min(1.0f, 0.8f * std::min(vpSize.x / zoom / w, vpSize.y / zoom / h));
 }
 
 void Editor::drawReferences(bool front) { drawReferencesAt(front, doc.mode == Mode::Animate ? doc.time : 0); }
@@ -61,6 +69,7 @@ bool Editor::referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11S
     RefView& v = refView(r);
     srv = nullptr;
     int w = 0, h = 0;
+    v.w = v.h = 0;
     const float local = now - r.startFrame / fps; // seconds into the sequence or video
     if (r.kind == RefKind::Video) {
         if (!v.videoTried) { v.videoTried = true; v.video.open(r.path, v.error); }
@@ -81,7 +90,8 @@ bool Editor::referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11S
         if (Image* img = gfx.image(path)) { srv = img->srv; w = img->w; h = img->h; }
     }
     if (!srv || w <= 0 || h <= 0) return false;
-    const float hw = w * r.scale / 2, hh = h * r.scale / 2;
+    v.w = w; v.h = h;
+    const float hw = w * r.scale / 2, hh = h * r.scale * r.stretch / 2;
     const float c = std::cos(r.rotation * 3.14159265f / 180), s = std::sin(r.rotation * 3.14159265f / 180);
     const float corners[8] = {-hw, -hh, -hw, hh, hw, hh, hw, -hh};
     for (int i = 0; i < 4; i++) {
@@ -89,6 +99,142 @@ bool Editor::referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11S
         world[i * 2 + 1] = r.y + corners[i * 2] * s + corners[i * 2 + 1] * c;
     }
     return true;
+}
+
+// ---- The transform box on the canvas ----
+
+Document::ReferenceLayer* Editor::transformedReference(float& w, float& h) {
+    if (!refTransform || !showReferences || refSelected < 0 || refSelected >= (int)doc.references.size()) return nullptr;
+    Document::ReferenceLayer& r = doc.references[refSelected];
+    const RefView& v = refView(r); // its size, from when it was last drawn
+    if (!r.visible || r.opacity <= 0 || v.w <= 0 || v.h <= 0) return nullptr;
+    w = (float)v.w;
+    h = (float)v.h;
+    return &r;
+}
+
+namespace {
+constexpr float kRefKnob = 24; // the turning knob, this far above the top side
+ImVec2 refKnob(ImVec2 top, ImVec2 centre, float u) { // on the line from the centre through the middle of the top side
+    const float dx = top.x - centre.x, dy = top.y - centre.y, l = std::max(1e-3f, std::sqrt(dx * dx + dy * dy));
+    return ImVec2(top.x + dx / l * kRefKnob * u, top.y + dy / l * kRefKnob * u);
+}
+float dist(ImVec2 a, ImVec2 b) { return std::hypot(a.x - b.x, a.y - b.y); }
+} // namespace
+
+RefHandle Editor::refHandleAt(const Document::ReferenceLayer& r, float w, float h, ImVec2 mouse) {
+    using K = RefHandle::Kind;
+    const float u = uiScale, grab = 8 * u;
+    auto at = [&](float sx, float sy) { return toScreen(refPoint(r, w, h, sx, sy)); };
+    if (dist(mouse, refKnob(at(0, 1), at(0, 0), u)) <= grab + 1) return {K::Rotate};
+    for (int sx : {-1, 1}) // corners before sides: on a tiny picture they lie close together
+        for (int sy : {-1, 1}) if (dist(mouse, at((float)sx, (float)sy)) <= grab) return {K::Resize, sx, sy};
+    // The sides can be held anywhere along their length.
+    const float a = r.rotation * 3.14159265f / 180, c = std::cos(a), s = std::sin(a);
+    const Vec2 m = toWorld(mouse);
+    const float lx = ((m.x - r.x) * c + (m.y - r.y) * s) * zoom, ly = (-(m.x - r.x) * s + (m.y - r.y) * c) * zoom; // pixels from the centre, unturned
+    const float hw = w * r.scale * zoom / 2, hh = h * r.scale * r.stretch * zoom / 2, edge = 5 * u;
+    const bool inX = std::fabs(lx) <= hw, inY = std::fabs(ly) <= hh;
+    if (inY && std::fabs(std::fabs(lx) - hw) <= edge) return {K::Resize, lx < 0 ? -1 : 1, 0};
+    if (inX && std::fabs(std::fabs(ly) - hh) <= edge) return {K::Resize, 0, ly < 0 ? -1 : 1};
+    if (inX && inY) return {K::Move};
+    for (int sx : {-1, 1}) // just outside a corner turns, as in picture editors
+        for (int sy : {-1, 1}) if (dist(mouse, at((float)sx, (float)sy)) <= 24 * u) return {K::Rotate};
+    return {};
+}
+
+void Editor::drawReferenceBox(ImDrawList* dl) {
+    float w, h;
+    const Document::ReferenceLayer* r = transformedReference(w, h);
+    if (!r) return;
+    const float u = uiScale;
+    const ImU32 line = IM_COL32(64, 160, 255, 255), shade = IM_COL32(0, 0, 0, 130), fill = IM_COL32(255, 255, 255, 255);
+    auto at = [&](float sx, float sy) { return toScreen(refPoint(*r, w, h, sx, sy)); };
+    const ImVec2 q[4] = {at(-1, -1), at(-1, 1), at(1, 1), at(1, -1)}, top = at(0, 1), knob = refKnob(top, at(0, 0), u);
+    // A thin line on a soft dark one: it shows on light and dark pictures alike.
+    dl->AddPolyline(q, 4, shade, ImDrawFlags_Closed, 2.5f * u);
+    dl->AddLine(top, knob, shade, 2.5f * u);
+    dl->AddPolyline(q, 4, line, ImDrawFlags_Closed, 1.0f * u);
+    dl->AddLine(top, knob, line, 1.0f * u);
+    const RefHandle hot = refDrag.part.kind != RefHandle::Kind::None ? refDrag.part : vpHovered ? refHandleAt(*r, w, h, ImGui::GetMousePos()) : RefHandle{};
+    const float a = r->rotation * 3.14159265f / 180, c = std::cos(a), s = std::sin(a);
+    auto square = [&](ImVec2 p, bool on) { // turned with the picture
+        auto quad = [&](float d, ImU32 col) {
+            auto corner = [&](float x, float y) { return ImVec2(p.x + (x * c - y * s) * d, p.y - (x * s + y * c) * d); };
+            dl->AddQuadFilled(corner(-1, -1), corner(-1, 1), corner(1, 1), corner(1, -1), col);
+        };
+        quad(4.5f * u, line);
+        if (!on) quad(3.3f * u, fill);
+    };
+    for (int sx = -1; sx <= 1; sx++)
+        for (int sy = -1; sy <= 1; sy++)
+            if (sx || sy) square(at((float)sx, (float)sy), hot.kind == RefHandle::Kind::Resize && hot.sx == sx && hot.sy == sy);
+    dl->AddCircleFilled(knob, 4.8f * u, line);
+    if (hot.kind != RefHandle::Kind::Rotate) dl->AddCircleFilled(knob, 3.6f * u, fill);
+    const ImVec2 mid = at(0, 0); // the centre it turns about
+    dl->AddLine(ImVec2(mid.x - 4 * u, mid.y), ImVec2(mid.x + 4 * u, mid.y), line, 1.0f * u);
+    dl->AddLine(ImVec2(mid.x, mid.y - 4 * u), ImVec2(mid.x, mid.y + 4 * u), line, 1.0f * u);
+}
+
+void Editor::cancelReferenceDrag() {
+    if (refDrag.part.kind == RefHandle::Kind::None) return;
+    if (refDrag.layer >= 0 && refDrag.layer < (int)doc.references.size()) doc.references[refDrag.layer] = refDrag.start;
+    refDrag = {};
+    doc.commitEdit(); // back where it was: leaves no undo step
+}
+
+bool Editor::referenceBoxInput() {
+    using K = RefHandle::Kind;
+    float w, h;
+    Document::ReferenceLayer* r = transformedReference(w, h);
+    const bool held = refDrag.part.kind != K::None;
+    if (held && (!r || refDrag.layer != refSelected || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) { // let go
+        refDrag = {};
+        doc.commitEdit();
+        return true;
+    }
+    if (!r || drag.active || picking() || bindMode) return false;
+    const ImGuiIO& io = ImGui::GetIO();
+    RefHandle part = refDrag.part;
+    if (held) {
+        const Document::ReferenceLayer now = dragReference(refDrag.start, w, h, part, refDrag.from, toWorld(io.MousePos), {io.KeyShift, io.KeyAlt}, 8 * uiScale / zoom);
+        if (!(now == *r)) {
+            doc.beginExtrasEdit("Transform reference", refDrag.before);
+            *r = now;
+            doc.dirty = true;
+        }
+    } else {
+        if (!vpHovered || ImGui::IsKeyDown(ImGuiKey_J)) return false;
+        part = refHandleAt(*r, w, h, io.MousePos);
+        if (part.kind == K::None) return false;
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) refDrag = {part, *r, doc.extras(), toWorld(io.MousePos), refSelected};
+    }
+    hoverBone = hoverSlot = -1; // a click here takes the picture, not the bone under it
+    hoverHandle = 0;
+    if (part.kind == K::Move) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    else if (part.kind == K::Rotate) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    else {
+        // The arrow that points most nearly the way this side or corner moves on screen.
+        const ImVec2 p = toScreen(refPoint(*r, w, h, (float)part.sx, (float)part.sy)), m = toScreen({r->x, r->y});
+        float deg = part.sx && part.sy ? r->rotation + (part.sx == part.sy ? 45.0f : -45.0f) : std::atan2(m.y - p.y, p.x - m.x) * 180 / 3.14159265f;
+        const int way = (((int)std::lround(deg / 45) % 4) + 4) % 4;
+        static const ImGuiMouseCursor arrows[4] = {ImGuiMouseCursor_ResizeEW, ImGuiMouseCursor_ResizeNESW, ImGuiMouseCursor_ResizeNS, ImGuiMouseCursor_ResizeNWSE};
+        ImGui::SetMouseCursor(arrows[way]);
+    }
+    return true;
+}
+
+void Editor::extrasEdited(const char* label, const Document::Extras& before) {
+    doc.beginExtrasEdit(label, before);
+    doc.dirty = true;
+    extrasEditOpen = true;
+    extrasEditItem = ImGui::GetActiveID();
+}
+
+void Editor::finishExtrasEdit() {
+    if (!extrasEditOpen || (extrasEditItem != 0 && ImGui::GetActiveID() == extrasEditItem)) return;
+    extrasEditOpen = false;
+    doc.commitEdit();
 }
 
 void Editor::referencesWindow() {
@@ -102,12 +248,14 @@ void Editor::referencesWindow() {
     ImGui::SameLine();
     if (ImGui::Button(tr("Add Video..."))) addReference(RefKind::Video);
     ImGui::Separator();
+    const Document::Extras before = doc.extras();
+    bool ch = false;
     auto& refs = doc.references;
     if (refs.empty()) ImGui::TextDisabled("%s", tr("No reference layers yet."));
     int removeAt = -1, moveUp = -1;
     for (int i = 0; i < (int)refs.size(); i++) {
         ImGui::PushID(i);
-        if (ImGui::Checkbox("##vis", &refs[i].visible)) doc.dirty = true;
+        if (ImGui::Checkbox("##vis", &refs[i].visible)) ch = true;
         ImGui::SameLine();
         const char* kind = refs[i].kind == RefKind::Video ? tr("Video") : refs[i].kind == RefKind::Sequence ? tr("Sequence") : tr("Image");
         std::string label = std::string(kind) + ": " + fileName(refs[i].path);
@@ -120,16 +268,20 @@ void Editor::referencesWindow() {
         }
         ImGui::PopID();
     }
-    if (moveUp > 0) { std::swap(refs[moveUp], refs[moveUp - 1]); if (refSelected == moveUp) refSelected--; doc.dirty = true; }
-    if (removeAt >= 0) { refs.erase(refs.begin() + removeAt); refSelected = -1; doc.dirty = true; }
+    if (moveUp > 0) { std::swap(refs[moveUp], refs[moveUp - 1]); if (refSelected == moveUp) refSelected--; ch = true; }
+    if (removeAt >= 0) { refs.erase(refs.begin() + removeAt); refSelected = -1; ch = true; }
     if (refSelected >= (int)refs.size()) refSelected = -1;
     if (refSelected >= 0) {
         Document::ReferenceLayer& r = refs[refSelected];
         ImGui::Separator();
-        bool ch = false;
         const float w = 200 * uiScale;
+        ImGui::Checkbox(tr("Transform on the canvas"), &refTransform);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", tr("Shows a box around the picture in the viewport.\nDrag inside it to move, a corner or side to resize, the round knob to turn.\nShift: free corner, straight move, 15 degree steps. Alt: resize about the centre. Esc: cancel."));
         ImGui::SetNextItemWidth(w); ch |= ImGui::DragFloat2(tr("Position"), &r.x, 1);
         ImGui::SetNextItemWidth(w); ch |= ImGui::DragFloat(tr("Scale"), &r.scale, 0.005f, 0.01f, 100, "%.3f");
+        ImGui::SetNextItemWidth(w); ch |= ImGui::DragFloat(tr("Stretch"), &r.stretch, 0.005f, 0.01f, 100, "%.3f");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The height against the width. 1 keeps the picture's own proportions."));
         ImGui::SetNextItemWidth(w); ch |= ImGui::DragFloat(tr("Rotation"), &r.rotation, 0.5f, -360, 360, "%.1f");
         ImGui::SetNextItemWidth(w); ch |= ImGui::SliderFloat(tr("Opacity"), &r.opacity, 0, 1, "%.2f");
         ch |= ImGui::Checkbox(tr("In front of the character"), &r.front);
@@ -144,11 +296,15 @@ void Editor::referencesWindow() {
             }
         }
         r.scale = std::max(0.001f, r.scale);
+        r.stretch = std::max(0.001f, r.stretch);
         if (ImGui::Button(tr("Centre in the view"))) { r.x = camX; r.y = camY; ch = true; }
         ImGui::SameLine();
+        if (ImGui::Button(tr("Reset Position"))) { placeReference(r); ch = true; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Puts the picture back as when it was added: in the middle of the view, upright and at a size that fits."));
+        ImGui::SameLine();
         if (ImGui::Button(tr("Remove"))) { refs.erase(refs.begin() + refSelected); refSelected = -1; ch = true; }
-        if (ch) doc.dirty = true;
     }
+    if (ch) extrasEdited("Reference layers", before);
     ImGui::End();
 }
 
@@ -157,10 +313,10 @@ void Editor::referencesWindow() {
 void Editor::layersWindow() {
     ImGui::SetNextWindowSize(ImVec2(420 * uiScale, 360 * uiScale), ImGuiCond_FirstUseEver);
     minPanelSize(uiScale);
-    placeOpenedWindow("Animation Layers", ImVec2(350 * uiScale, 260 * uiScale));
     if (!ImGui::Begin(trWindow("Animation Layers"), &showAnimLayers, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     Animation* an = doc.currentAnimation();
     ImGui::TextWrapped("%s", tr("Other animations played under the one you edit (Animate mode): the bones you key follow your animation, the rest follow the layers. Example: walk as a layer, wave on top."));
+    const Document::Extras before = doc.extras();
     auto& layers = doc.previewLayers;
     int removeAt = -1, moveUp = -1;
     bool changed = false;
@@ -255,7 +411,11 @@ void Editor::layersWindow() {
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("%s", tr("Bake: a new animation with what you see, keyed every frame and then simplified."));
     ImGui::PopTextWrapPos();
-    if (!bakeName[0] && an) snprintf(bakeName, sizeof bakeName, "%s baked", an->name.c_str());
+    if (changed) { extrasEdited("Animation layers", before); doc.updatePose(); }
+    if (an && (bakeFor != an->name || (!bakeName[0] && !ImGui::IsAnyItemActive()))) { // a suggestion for this animation
+        bakeFor = an->name;
+        snprintf(bakeName, sizeof bakeName, "%s baked", an->name.c_str());
+    }
     ImGui::SetNextItemWidth(150 * uiScale);
     ImGui::InputText("##bakename", bakeName, sizeof bakeName);
     sameLineIfFits(ImGui::CalcTextSize(tr("Bake to New Animation")).x + 2 * ImGui::GetStyle().FramePadding.x);
@@ -265,8 +425,6 @@ void Editor::layersWindow() {
     if (ImGui::Button(tr("Bake to New Animation"))) {
         const std::string name = bakeName;
         if (doc.bakeLayers(name) >= 0) {
-            // The new animation already holds what the layers did: switch them off so it is not doubled.
-            for (auto& l : layers) l.on = false;
             selKeys.clear();
             previewState = AnimationState(&doc.data);
             setStatus(std::string(tr("Baked to")) + " " + doc.currentAnimation()->name);
@@ -274,7 +432,6 @@ void Editor::layersWindow() {
         }
     }
     ImGui::EndDisabled();
-    if (changed) { doc.dirty = true; doc.updatePose(); }
     ImGui::End();
 }
 
@@ -284,7 +441,6 @@ void Editor::poseLibraryWindow() {
     const float u = uiScale;
     ImGui::SetNextWindowSize(ImVec2(300 * u, 360 * u), ImGuiCond_FirstUseEver);
     minPanelSize(uiScale);
-    placeOpenedWindow("Pose Library", ImVec2(280 * u, 260 * u));
     if (!ImGui::Begin(trWindow("Pose Library"), &showPoses, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     const bool ready = doc.mode == Mode::Animate && doc.currentAnimation();
     const bool noBones = poseSelectedOnly && doc.selectedBones().empty();
@@ -330,7 +486,7 @@ void Editor::poseLibraryWindow() {
         bool rename = false;
         if (ImGui::BeginPopupContextItem("##posemenu")) {
             if (ImGui::MenuItem(tr("Rename..."))) rename = true;
-            if (ImGui::MenuItem(tr("Update from the Current Pose"), nullptr, false, ready)) doc.updateSavedPose(i);
+            if (ImGui::MenuItem(tr("Update from the Current Pose"), nullptr, false, ready) && doc.updateSavedPose(i)) setStatus(std::string(tr("Pose updated:")) + " " + doc.poses[i].name);
             ImGui::EndPopup();
         }
         if (rename) { snprintf(poseRename, sizeof poseRename, "%s", doc.poses[i].name.c_str()); ImGui::OpenPopup("##poserename"); }
@@ -338,7 +494,9 @@ void Editor::poseLibraryWindow() {
             if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
             ImGui::SetNextItemWidth(180 * u);
             if (ImGui::InputText("##newname", poseRename, sizeof poseRename, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
-                doc.renamePose(i, poseRename);
+                const bool taken = std::any_of(doc.poses.begin(), doc.poses.end(), [&](const Document::SavedPose& p) { return &p != &doc.poses[i] && p.name == poseRename; });
+                if (taken) setStatus(std::string(tr("Another pose already has this name:")) + " " + poseRename);
+                else doc.renamePose(i, poseRename);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -347,7 +505,10 @@ void Editor::poseLibraryWindow() {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool hot = ImGui::IsMouseHoveringRect(at, ImVec2(at.x + fh, at.y + fh));
         if (iconOnlyButton("##delpose", Icon::Trash, false, fh, tr("Delete"), hot ? IM_COL32(240, 95, 85, 255) : IM_COL32(150, 153, 162, 255))) remove = i;
-        if (use && doc.applySavedPose(i, poseAmount, poseSelectedOnly) == 0) setStatus(tr("None of this pose's bones could be set"));
+        if (use) {
+            if (doc.applySavedPose(i, poseAmount, poseSelectedOnly) == 0) setStatus(tr("None of this pose's bones could be set"));
+            else if (!doc.autoKey) setStatus(tr("Pose applied, not keyed yet: press K to key it, or turn on Auto Key"));
+        }
         ImGui::PopID();
     }
     if (remove >= 0) doc.deletePose(remove);
@@ -376,6 +537,8 @@ void Editor::chooseAudioTrack() {
     AudioSummary s;
     std::string err;
     if (!readAudioSummary(p, s, err)) { setStatus(err); return; }
+    doc.checkpoint("Audio track");
+    an = doc.currentAnimation();
     Document::AudioTrack& t = doc.audioTracks[an->name];
     t.path = p;
     waveformPath = p;
@@ -401,6 +564,7 @@ void Editor::audioPopup() {
     if (const AudioSummary* w = currentWaveform()) ImGui::TextDisabled("%.2f s", w->duration);
     else if (!waveformError.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", waveformError.c_str());
     bool ch = false;
+    const Document::Extras before = doc.extras();
     const float fps = std::max(1.0f, doc.data.fps);
     float offFrames = t->offset * fps;
     ImGui::SetNextItemWidth(160 * uiScale);
@@ -419,7 +583,7 @@ void Editor::audioPopup() {
         ch = true;
         ImGui::CloseCurrentPopup();
     }
-    if (ch) { doc.dirty = true; if (trackOn) { stopTrack(); trackOn = false; } }
+    if (ch) { extrasEdited("Audio track", before); if (trackOn) { stopTrack(); trackOn = false; } }
 }
 
 // Starts, restarts and stops the audio track with playback. newTime: the time this frame moves to.

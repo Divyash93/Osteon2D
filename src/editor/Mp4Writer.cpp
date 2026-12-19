@@ -1,4 +1,5 @@
 #include "Mp4Writer.h"
+#include "Progress.h"
 #include "Util.h"
 #include <windows.h>
 #include <mfapi.h>
@@ -296,6 +297,7 @@ bool writeMp4(const std::string& path, int w, int h, int fps, const std::vector<
             }
         });
         if (ok && withAudio) ok = writeAudioUntil(std::min(audioTotal, (long long)(i + 1) * kAudioRate / fps));
+        reportProgress(i + 1, frames.size());
     }
     if (ok && withAudio) ok = writeAudioUntil(audioTotal);
     ok = ok && SUCCEEDED(sw->Finalize());

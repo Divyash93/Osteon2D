@@ -1,4 +1,5 @@
 #include "GameExport.h"
+#include "Progress.h"
 #include "Document.h"
 #include "Geometry.h"
 #include "Gfx.h"
@@ -407,7 +408,9 @@ bool exportToGameEngine(const Document& doc, const GameExportOptions& options, c
     std::vector<std::string> names;
     std::vector<std::vector<uint8_t>> pixels;
     std::vector<std::pair<int, int>> sizes;
+    size_t read = 0;
     for (const std::string& n : used) {
+        reportProgress(read++, used.size());
         int w = 0, h = 0;
         std::vector<uint8_t> px;
         const std::string file = doc.imageFileFor(n);

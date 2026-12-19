@@ -21,7 +21,7 @@ void Editor::applyLayout(const SavedLayout& l) {
     bool* flags[kLayoutPanels] = {&showTree, &showProps, &showDopesheet, &showGraph, &showAnimations, &showSkins, &showEvents, &showMeshTools,
                                   &showWeights, &showPreview, &showMetrics, &showOutline, &showProblems};
     for (int i = 0; i < kLayoutPanels; i++) *flags[i] = l.panels[i];
-    if (!l.ini.empty()) loadLayoutIni(l.ini);
+    if (!l.ini.empty()) { loadLayoutIni(l.ini); keepPanelPlaces = true; settleFrames = 4; }
     layoutIni[(int)layoutMode] = l.ini;
 }
 

@@ -1,4 +1,5 @@
 #include "AnimExport.h"
+#include "Progress.h"
 #include "Update.h"
 #include "json.hpp"
 #include <algorithm>
@@ -330,6 +331,7 @@ std::vector<SpriteSheet> buildPages(const std::vector<SheetAnimation>& anims, co
     for (const SheetAnimation& a : anims) {
         if (!a.frames || a.w <= 0 || a.h <= 0) continue;
         for (size_t f = 0; f < a.frames->size(); f++) {
+            reportProgress(f, a.frames->size() * 2);
             const std::vector<uint8_t>& px = (*a.frames)[f];
             if (px.size() < (size_t)a.w * a.h * 4) continue;
             SheetItem it;

@@ -24,7 +24,6 @@ std::vector<int> animationsToChange(const Document& doc) {
 void Editor::rootMotionWindow() {
     ImGui::SetNextWindowSize(ImVec2(400 * uiScale, 0), ImGuiCond_FirstUseEver);
     minPanelSize(uiScale);
-    placeOpenedWindow("Root Motion", ImVec2(350 * uiScale, 300 * uiScale));
     if (!ImGui::Begin(trWindow("Root Motion"), &showRootMotion, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX()); // every text below wraps too
     ImGui::TextDisabled("%s", tr("For games: a walk or run that moves forward can play in place, and the game moves the character by the same amount."));
@@ -37,7 +36,9 @@ void Editor::rootMotionWindow() {
     }
     const Animation& an = doc.data.animations[ai];
     Document::RootMotionSetting& s = doc.rootMotion[an.name];
+    const Document::Extras before = doc.extras(); // after the line above made the entry
     const int bone = doc.rootMotionBone(ai);
+    bool ch = false;
     ImGui::Text("%s %s", tr("Animation:"), an.name.c_str());
 
     // The bone: the default (first child of the root that moves) or any bone with translate keys.
@@ -47,17 +48,17 @@ void Editor::rootMotionWindow() {
     ImGui::SetNextItemWidth(std::min(200 * uiScale, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(tr("Bone")).x - ImGui::GetStyle().ItemInnerSpacing.x));
     if (ImGui::BeginCombo(tr("Bone"), label.c_str())) {
         std::string defLabel = std::string(tr("Default")) + (def >= 0 ? ": " + doc.data.bones[def].name : std::string());
-        if (ImGui::Selectable(defLabel.c_str(), s.bone.empty())) { s.bone.clear(); doc.dirty = true; }
+        if (ImGui::Selectable(defLabel.c_str(), s.bone.empty())) { s.bone.clear(); ch = true; }
         ImGui::Separator();
         for (int b = 0; b < (int)doc.data.bones.size(); b++) {
             const bool keyed = hasTranslateKeys(an, b);
             if (!keyed && b != 0) continue; // only bones that move (and the root)
-            if (ImGui::Selectable(doc.data.bones[b].name.c_str(), !s.bone.empty() && b == bone)) { s.bone = doc.data.bones[b].name; doc.dirty = true; }
+            if (ImGui::Selectable(doc.data.bones[b].name.c_str(), !s.bone.empty() && b == bone)) { s.bone = doc.data.bones[b].name; ch = true; }
         }
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The bone that carries the whole body, usually hips or root. If the feet IK targets hang from the root, pick root."));
-    bool ch = false;
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Axes"));
     ImGui::SameLine(); ch |= ImGui::Checkbox("X", &s.x);
     ImGui::SameLine(); ch |= ImGui::Checkbox("Y", &s.y);
@@ -67,13 +68,14 @@ void Editor::rootMotionWindow() {
     sameLineIfFits(ImGui::GetFrameHeight() + ImGui::CalcTextSize(tr("All motion")).x + 8 * uiScale);
     if (ImGui::RadioButton(tr("All motion"), mode == 1)) { s.allMotion = true; ch = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Takes out every bit of motion on the chosen axes: the bone holds still there."));
-    if (ch) doc.dirty = true;
+    if (ch) extrasEdited("Root motion", before);
 
     // What it travels now.
     ImGui::Separator();
     const float duration = an.duration();
     float dx = 0, dy = 0;
     if (bone >= 0) rootMotionDistance(an, bone, duration, {s.x, s.y}, dx, dy);
+    for (float* v : {&dx, &dy}) if (std::fabs(*v) < 0.05f) *v = 0; // never "-0.0"
     const float dist = std::sqrt(dx * dx + dy * dy);
     const bool inPlace = dist < kMoves;
     ImGui::Text("%s  X %.1f   Y %.1f", tr("Distance per loop:"), dx, dy);
@@ -93,7 +95,7 @@ void Editor::rootMotionWindow() {
     if (ImGui::Button(makeLabel.c_str())) {
         const int n = doc.makeRootMotionInPlace(targets);
         selKeys.clear();
-        setStatus(n > 0 ? std::string(tr("In place:")) + " " + std::to_string(n) + " " + tr("animations") : std::string(tr("Nothing to take out: no travel on those axes.")));
+        setStatus(n > 0 ? std::string(tr("In place:")) + " " + (n == 1 ? doc.data.animations[ai].name : std::to_string(n) + " " + tr("animations")) : std::string(tr("Nothing to take out: no travel on those axes.")));
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Takes the travel out of the bone's keys (this animation and the other selected animations). One undo step."));

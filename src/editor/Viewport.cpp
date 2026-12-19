@@ -134,6 +134,7 @@ void Editor::viewport() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
     drawOverlay(dl);
+    drawReferenceBox(dl);
     viewportInput();
     objectContextMenu();
     // Mode label, top-left, as in Spine: a figure icon (standing for Setup, running for Animate) and the
@@ -778,6 +779,8 @@ void Editor::viewportInput() {
         zoom = nz;
         mw = toWorld(mouse);
     }
+
+    if (referenceBoxInput()) return; // the box around a reference picture comes first while its Transform is on
 
     if (doc.tool == Tool::Rotate || doc.tool == Tool::Translate || doc.tool == Tool::Scale || doc.tool == Tool::Shear) lastTransformTool = doc.tool;
     int selSlot = -1;
@@ -2168,7 +2171,8 @@ void Editor::viewportToolbar() { viewportToolbarImpl(); }
 
 void Editor::viewportToolbarImpl() {
     const float full = uiScale;
-    const float shrink = toolPanelSize <= 1 ? 0.74f : toolPanelSize == 2 ? 0.86f : 1.0f; // Settings > User interface > Tool panel size
+    float shrink = toolPanelSize <= 1 ? 0.74f : toolPanelSize == 2 ? 0.86f : 1.0f; // Settings > User interface > Tool panel size
+    if (!tbCustom) shrink = std::min(shrink, std::max(0.74f, (vpSize.x - 70 * full) / (710 * full))); // a narrow viewport: a little smaller, to stay one row
     const float u = full * shrink;
     if (ImGui::GetTime() < weightsNoticeUntil) { // the Weights view is in the way of Edit Mesh
         const char* msg = "Leave the Weights view to edit the mesh: click Apply in Weights, or double-click empty space";
@@ -2204,19 +2208,22 @@ void Editor::viewportToolbarImpl() {
     std::copy(panelW, panelW + 4, lastPanelW);
     if (resetToolbarPanels) { resetToolbarPanels = false; toolbarLocked = true; tbCustom = false; }
     static int dragPanel = -1;
-    for (int i = 0; i < 4; i++) { // a position not set yet: the row along the bottom, as before
-        if (tbCustom) continue; // the default row is worked out every frame, so it always sits on the bottom
-        float total = gap * 3, before = 0;
-        for (int k = 0; k < 4; k++) total += panelW[k];
-        for (int k = 0; k < i; k++) before += panelW[k] + gap;
-        tbPos[i] = ImVec2(std::max(0.0f, (vpSize.x - total) / 2 + before), vpSize.y - panelH - 8);
+    const ImVec2 zoomSize(70 * full, std::min(vpSize.y, 240 * full)); // the zoom controls, bottom-left
+    if (!tbCustom) { // no places of the user's own: centred along the bottom, worked out every frame. Too narrow for one row: several, beside the zoom controls.
+        auto rowWidth = [&](int from, int to) { float w = -gap; for (int k = from; k < to; k++) w += panelW[k] + gap; return w; };
+        const float left = (vpSize.x - rowWidth(0, 4)) / 2 >= zoomSize.x ? 0 : zoomSize.x, room = vpSize.x - left;
+        int first[5] = {0}, rows = 0;
+        for (int i = 1; i <= 4; i++)
+            if (i == 4 || rowWidth(first[rows], i + 1) > room) first[++rows] = i;
+        for (int r = 0; r < rows; r++)
+            for (int i = first[r]; i < first[r + 1]; i++)
+                tbPos[i] = ImVec2(left + std::max(0.0f, (room - rowWidth(first[r], first[r + 1])) / 2) + rowWidth(first[r], i) + gap, vpSize.y - (panelH + gap) * (rows - r) + gap - 8);
     }
     for (int i = 0; i < 4; i++) {
         tbPos[i].x = clampf(tbPos[i].x, 0, std::max(0.0f, vpSize.x - panelW[i]));
         tbPos[i].y = clampf(tbPos[i].y, 0, std::max(0.0f, vpSize.y - panelH));
     }
     // The panels never overlap each other or the zoom controls (bottom-left): a panel that would is pushed out to the nearest side.
-    const ImVec2 zoomSize(70 * full, std::min(vpSize.y, 240 * full));
     auto pushOut = [&](int i, const ImVec2& op, const ImVec2& os) {
         ImVec2& p = tbPos[i];
         float l = op.x - panelW[i], r = op.x + os.x, t = op.y - panelH, b = op.y + os.y; // the positions that just clear it

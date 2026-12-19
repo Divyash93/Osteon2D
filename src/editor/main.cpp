@@ -2,6 +2,7 @@
 #include <functional>
 #include "App.h"
 #include "Icons.h"
+#include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 #include <d3d11.h>
@@ -207,6 +208,7 @@ static LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     case WM_CLOSE:
+        if (g_editor && g_editor->exportJob.running()) return 0; // the files are still being written
         if (g_editor && !g_editor->confirmDiscard()) return 0;
         DestroyWindow(hwnd);
         return 0;
@@ -230,6 +232,7 @@ void osteon::applyUiTheme(float scale, bool light) {
     s.WindowPadding = ImVec2(8, 8); s.FramePadding = ImVec2(8, 4); s.ItemSpacing = ImVec2(7, 5); s.IndentSpacing = 14;
     s.ScrollbarSize = 11; s.GrabMinSize = 10; s.SeparatorTextBorderSize = 1;
     s.WindowBorderSize = 0; s.ChildBorderSize = 0; s.FrameBorderSize = 0; s.TabBorderSize = 0; s.PopupBorderSize = 1;
+    s.TabMinWidthShrink = 60; // four tabs fit in a side column before its tab bar needs to scroll
     ImVec4* c = s.Colors;
     ImVec4 panel, tree, strip, menu, frame, border, raised, raisedHi, text, textDim, popup, headerSel, headerHover, tabHover, grab, grabHover, frameHover, frameActive;
     const ImVec4 accent(0.071f, 0.302f, 0.678f, 1), accentHi(0.122f, 0.400f, 0.851f, 1); // the icon's blue, darker
@@ -292,7 +295,13 @@ void osteon::applyUiTheme(float scale, bool light) {
     c[ImGuiCol_NavHighlight] = accent;
     s.TreeLinesFlags = ImGuiTreeNodeFlags_DrawLinesToNodes; // Spine-style hierarchy lines in the tree
     s.TreeLinesSize = 1.0f;
+    const ImGuiStyle plain = s;
     s.ScaleAllSizes(scale);
+    // Scaling rounds down, so below 100% every 1 px line became 0 and the outlines disappeared.
+    for (float ImGuiStyle::*line : {&ImGuiStyle::WindowBorderSize, &ImGuiStyle::FrameBorderSize, &ImGuiStyle::PopupBorderSize, &ImGuiStyle::SeparatorSize,
+                                    &ImGuiStyle::SeparatorTextBorderSize, &ImGuiStyle::TabBarBorderSize, &ImGuiStyle::DockingSeparatorSize})
+        if (plain.*line > 0) s.*line = std::max(1.0f, s.*line);
+    s._MainScale = std::max(1.0f, s._MainScale); // ImGui only uses it for line widths: the close crosses vanished the same way
     s.FontScaleDpi = scale / g_fontScale; // fonts were built at g_fontScale; ImGui renders new sizes on demand
 }
 
@@ -499,6 +508,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGui::GetCurrentContext()->ConfigNavWindowingKeyNext = ImGui::GetCurrentContext()->ConfigNavWindowingKeyPrev = 0; // Ctrl+Tab switches Setup / Animate here, not panels
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
     io.IniFilename = nullptr; // layouts are saved per mode by the editor (layout_setup.ini / layout_animate.ini)
@@ -620,7 +630,8 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
     g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_ctx->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    if (deviceLost(g_swap->Present(1, 0))) g_lostDevice = true; // recovered at the start of the next frame
+    if (editor.layoutSettling()) { if (editor.settleFrames > 0) editor.settleFrames--; } // half-built panels would flicker
+    else if (deviceLost(g_swap->Present(editor.exportJob.running() ? 0 : 1, 0))) g_lostDevice = true; // recovered at the start of the next frame
     std::wstring title = L"Osteon - " + widen(editor.doc.projectPath.empty() ? "Untitled" : fileName(editor.doc.projectPath)) +
                          (editor.doc.dirty ? L" *" : L"");
     static std::wstring lastTitle;
@@ -643,7 +654,12 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
             if (msg.message == WM_QUIT) running = false;
         }
         if (!running) break;
-        if (IsIconic(hwnd)) { Sleep(30); continue; }
+        if (IsIconic(hwnd)) { // nothing to draw; an export goes on
+            g_inStep = true;
+            if (!editor.exportJob.step(30)) Sleep(30);
+            g_inStep = false;
+            continue;
+        }
         g_step();
     }
 
