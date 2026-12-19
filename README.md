@@ -76,16 +76,16 @@ Get the latest installer from the **[Releases page](https://github.com/Divyash93
 | File | What it is |
 |---|---|
 | `OsteonSetup.exe` | Installer. Installs for the current user (no admin rights), adds Start Menu and Desktop shortcuts, a `.ost` file association and an uninstall entry. |
-| `Osteon-0.3.1-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
-| `com.osteon2d.runtime-0.3.1.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
-| `Osteon2D-Godot-0.3.1.zip` | Godot 4 runtime: unzip into your project. |
-| `Osteon2D-Web-0.3.1.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
-| `Osteon2D-C-0.3.1.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
+| `Osteon-0.3.2-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
+| `com.osteon2d.runtime-0.3.2.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
+| `Osteon2D-Godot-0.3.2.zip` | Godot 4 runtime: unzip into your project. |
+| `Osteon2D-Web-0.3.2.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
+| `Osteon2D-C-0.3.2.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
 | `SHA256SUMS.txt` | Checksums of all the files above. |
 
 **Requirements:** Windows 10 or 11 (x64) and a Direct3D 11 GPU. Without a suitable GPU it falls back to the WARP software renderer.
 
-Osteon2D is early software (**version 0.3.1**). It is already usable for real rigs, but expect rough edges and please report anything you find.
+Osteon2D is early software (**version 0.3.2**). It is already usable for real rigs, but expect rough edges and please report anything you find.
 
 ## Features
 
@@ -148,7 +148,7 @@ A runtime is the small library a game uses to load and play your animations. **O
 | Engine / platform | Install | Status |
 |---|---|---|
 | Godot 4.3+ | Unzip `Osteon2D-Godot-<version>.zip` into your project | GDScript core checked against the C++ engine with headless Godot; the `Osteon2DSprite` node is checked picture by picture |
-| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.1` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
+| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.2` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
 | Web: WebGL, PixiJS 8, Phaser 3 | `Osteon2D-Web-<version>.zip` | JavaScript core checked in Node; pictures checked against the editor in Edge |
 | C / C++: SDL 3, raylib, any engine | `Osteon2D-C-<version>.zip` | C99 single header checked against the C++ engine; SDL 3 and raylib pictures checked against the editor |
 | libGDX, Cocos | Planned | |
