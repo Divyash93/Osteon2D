@@ -140,6 +140,10 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 
 **Window > State Machine** shows how a game switches between animations: idle to walk, any state to jump. The graph is on the left, on a dot grid; a live preview of the character and the settings are on the right, so everything stays in one window. (In a narrow window the right side moves under the graph.)
 
+![The State Machine window: a move state that blends idle, walk and run, a jump state, and the live preview](images/state-machine.png)
+
+In the picture: **move** blends idle, walk and run by `speed` (1.50 is halfway between walking and running). The `jump` trigger starts the jump, and `exit 1.00` goes back to **move** when it has finished.
+
 - **Add states:** right-click the graph and pick an animation. Each animation has its own colour, so you can see at a glance what a state plays. Drag a state to move it. The green **Entry** tag marks the state the machine starts in.
 - **Blend states** mix several animations along a number, so the character goes smoothly from standing to walking to running. Select a state, set **Plays** to **A blend**, choose the **Parameter** (one called `speed` is made if you have none) and give each animation the value where it plays alone: idle at 0, walk at 1, run at 2. Between the values the two nearest animations are mixed and kept in step. Drag the parameter's slider to see it in the preview.
 - **Draw arrows:** hover a state, then drag from the dot on its right edge onto another state. (Right-click a state > **Add Transition** works too.) Arrows that go both ways bend apart, and each arrow shows its conditions, like `speed > 0.1`, `jump` or `exit 0.90`. Click an arrow to select it; **Delete**, or right-click > **Delete Transition**, removes it.

@@ -94,6 +94,11 @@ def convert(md):
             out.append(f'<h{level} id="{sid}">{text}</h{level}>')
             i += 1
             continue
+        m = re.match(r"^!\[([^\]]*)\]\(([^)\s]+)\)\s*$", line)   # a picture on a line of its own, relative to docs/
+        if m:
+            out.append(f'<img class="shot" src="{html.escape(m.group(2))}" alt="{html.escape(m.group(1))}">')
+            i += 1
+            continue
         if line.strip() == "---":
             out.append("<hr>"); i += 1; continue
         if line.startswith("|"):

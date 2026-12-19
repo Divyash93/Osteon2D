@@ -120,6 +120,9 @@ Osteon2D is early software (**version 0.3.2**). It is already usable for real ri
 
 ### Game tools
 - **State machine** (Window > State Machine): states in their animation's colour on a dot-grid graph, arrows you draw by dragging, conditions shown on the arrows, and a live preview of the character in the same window. **Blend states** mix idle, walk and run along a speed value. Play it and change the parameters to see the game logic work, then run the same machine in your game: every runtime reads it.
+
+<p align="center"><img src="docs/images/state-machine.png" alt="The State Machine window: a move state that blends idle, walk and run, a jump state, and the live preview" width="900"></p>
+
 - **Transition blending preview:** scrub or loop any crossfade, with faint ghosts of the two poses.
 - **Hitboxes and hurtboxes:** boxes on bones, active only on the frames you choose, exported with the skeleton and readable by every runtime.
 - **Root motion:** see how far a walk or run travels, make it play in place, and let the game move the character instead.
