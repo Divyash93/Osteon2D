@@ -89,6 +89,98 @@ TEST(animation_layers_pose_unkeyed_bones_and_bake_them_in) {
     CHECK(doc.data.animations.size() == count);
 }
 
+TEST(animation_layer_mask_limits_the_layer_to_its_bones) {
+    Document doc;
+    if (!openSample(doc)) return;
+    doc.setMode(Mode::Animate);
+    doc.animation = doc.createAnimation("look");
+    const int arm = doc.data.findBone("arm_upper_front");
+    CHECK(arm > 0);
+    if (arm <= 0) return;
+    const Animation walk = doc.data.animations[doc.data.findAnimation("walk")];
+    doc.previewLayers.push_back({"walk", 1, false, true, {"arm_upper_front"}});
+    doc.setTime(0.3f);
+    doc.updatePose();
+    bool others = false, moved = std::fabs(doc.sk.bones[arm].rotation - doc.data.bones[arm].rotation) > 0.1f;
+    for (int b = 0; b < (int)doc.data.bones.size(); b++) {
+        bool inside = false;
+        for (int p = b; p >= 0; p = doc.data.bones[p].parent) inside |= p == arm;
+        if (!inside) others |= std::fabs(doc.sk.bones[b].rotation - doc.data.bones[b].rotation) > 1e-3f;
+    }
+    CHECK(moved && !others);
+    // A renamed bone stays in the mask, also after undo and redo.
+    doc.select({SelType::Bone, arm, ""});
+    CHECK(doc.renameSelection("upper"));
+    CHECK(doc.previewLayers[0].bones[0] == "upper");
+    doc.undo();
+    CHECK(doc.previewLayers[0].bones[0] == "arm_upper_front");
+    doc.redo();
+    CHECK(doc.previewLayers[0].bones[0] == "upper");
+    // So does a renamed animation.
+    doc.select({SelType::Animation, doc.data.findAnimation("walk"), ""});
+    CHECK(doc.renameSelection("stroll"));
+    doc.undo();
+    CHECK(doc.previewLayers[0].animation == "walk");
+}
+
+TEST(pose_library_saves_applies_and_undoes) {
+    Document doc;
+    if (!openSample(doc)) return;
+    CHECK(doc.savePose("nope", false) == -1); // Setup mode
+    doc.setMode(Mode::Animate);
+    doc.animation = doc.createAnimation("poses");
+    doc.autoKey = true;
+    const int head = doc.data.findBone("head"), arm = doc.data.findBone("arm_upper_front");
+    CHECK(head > 0 && arm > 0);
+    if (head <= 0 || arm <= 0) return;
+    const float h0 = doc.data.bones[head].rotation, a0 = doc.data.bones[arm].rotation;
+    doc.setTime(0);
+    doc.updatePose();
+    auto turn = [&](int b, float by) {
+        Document::LocalPose p = doc.bonePose(b);
+        p.rotation = doc.data.bones[b].rotation + by;
+        doc.setBonePose(b, p, (int)Channel::Rotate);
+        doc.updatePose();
+    };
+    turn(head, 20);
+    turn(arm, 170);
+    const int i = doc.savePose("hello", false);
+    CHECK(i == 0 && doc.savePose("hello", false) == 1);
+    CHECK(doc.poses.size() == 2 && doc.poses[1].name == "hello 2");
+    doc.deletePose(1);
+    doc.undo();
+    CHECK(doc.poses.size() == 2);
+    doc.redo();
+    CHECK(doc.poses.size() == 1);
+    // Another animation: half of it, then all of it; the arm goes the short way from -170 to 170.
+    doc.animation = doc.createAnimation("other");
+    doc.setTime(0.5f);
+    doc.updatePose();
+    turn(arm, -170);
+    CHECK(doc.applySavedPose(0, 0.5f, false) == (int)doc.data.bones.size());
+    CHECK_NEAR(doc.sk.bones[head].rotation, h0 + 10, 1e-2);
+    CHECK_NEAR(doc.sk.bones[arm].rotation, a0 - 180, 1e-2);
+    CHECK(doc.currentAnimation()->timelines.size() == 2); // only what the pose moves is keyed
+    doc.undo();
+    doc.updatePose();
+    CHECK_NEAR(doc.sk.bones[head].rotation, h0, 1e-2);
+    doc.select({SelType::Bone, head, ""});
+    CHECK(doc.applySavedPose(0, 1, true) == 1);
+    CHECK_NEAR(doc.sk.bones[head].rotation, h0 + 20, 1e-2);
+    // Saved with the project; a renamed bone stays in the pose and a deleted one is left out.
+    CHECK(doc.renameSelection("skull"));
+    Document back;
+    back.data = doc.data;
+    back.applyEditorState(doc.editorState());
+    CHECK(back.poses.size() == 1);
+    if (back.poses.size() == 1) {
+        CHECK(back.poses[0].bones.size() == doc.data.bones.size() && back.poses[0].bones[head].bone == "skull");
+        CHECK_NEAR(back.poses[0].bones[head].rotation, 20, 1e-2);
+    }
+    doc.deleteSelection();
+    CHECK(doc.applySavedPose(0, 1, false) < (int)back.data.bones.size());
+}
+
 TEST(references_audio_and_layers_are_saved_with_the_project) {
     namespace fs = std::filesystem;
     Document doc;
@@ -108,7 +200,7 @@ TEST(references_audio_and_layers_are_saved_with_the_project) {
     r.path = first; r.x = 12; r.scale = 0.5f; r.opacity = 0.3f; r.front = true; r.startFrame = 4;
     doc.references.push_back(r);
     doc.audioTracks["walk"] = {normalizePath((dir / "voice.wav").string()), 0.25f, 0.8f, false};
-    doc.previewLayers.push_back({"idle", 0.4f, true, false});
+    doc.previewLayers.push_back({"idle", 0.4f, true, false, {"head"}});
     std::string err;
     const std::string path = normalizePath((dir / "proj.ost").string());
     CHECK(doc.saveProject(path, err));
@@ -121,7 +213,7 @@ TEST(references_audio_and_layers_are_saved_with_the_project) {
         CHECK(b.kind == r.kind && b.path == r.path && b.x == 12 && b.scale == 0.5f && b.front && b.startFrame == 4);
     }
     if (back.audioTracks.count("walk")) CHECK(back.audioTracks["walk"].offset == 0.25f && back.audioTracks["walk"].volume == 0.8f);
-    if (!back.previewLayers.empty()) CHECK(back.previewLayers[0].animation == "idle" && back.previewLayers[0].additive && !back.previewLayers[0].on);
+    if (!back.previewLayers.empty()) CHECK(back.previewLayers[0].animation == "idle" && back.previewLayers[0].additive && !back.previewLayers[0].on && back.previewLayers[0].bones == std::vector<std::string>{"head"});
     // Renaming the animation carries its audio track and layers along.
     back.select({SelType::Animation, back.data.findAnimation("walk"), ""});
     back.renameSelection("stroll");

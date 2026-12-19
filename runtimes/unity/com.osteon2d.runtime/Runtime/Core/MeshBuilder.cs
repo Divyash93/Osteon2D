@@ -22,7 +22,8 @@ namespace Osteon2D
         public readonly List<SubMesh> subMeshes = new List<SubMesh>();
         public int vertexCount, indexCount;
 
-        float[] world = new float[2 * 1024];
+        float[] world = new float[2 * 1024], pageUvs = new float[2 * 1024];
+        List<CV> clipIn = new List<CV>(), clipOut = new List<CV>();
         readonly List<float> clipPoly = new List<float>();
         List<float[]> clipConvex = new List<float[]>();
         string clipEndSlot;
@@ -49,9 +50,13 @@ namespace Osteon2D
         {
             string path = string.IsNullOrEmpty(a.path) ? a.name : a.path;
             if (a.seqCount <= 0) return path;
+            if (a.frameNames == null) a.frameNames = new string[a.seqCount];
+            bool known = frame >= 0 && frame < a.frameNames.Length;
+            if (known && a.frameNames[frame] != null) return a.frameNames[frame];
             string digits = (a.seqStart + frame).ToString();
             while (digits.Length < a.seqDigits) digits = "0" + digits;
-            return path + digits;
+            if (known) a.frameNames[frame] = path + digits;
+            return known ? a.frameNames[frame] : path + digits;
         }
 
         /// <summary>Rebuilds all geometry from the current pose.</summary>
@@ -156,7 +161,8 @@ namespace Osteon2D
             }
 
             // Source vertices with page uvs.
-            var uv = new float[vcount * 2];
+            if (pageUvs.Length < vcount * 2) pageUvs = new float[vcount * 2];
+            var uv = pageUvs;
             for (int i = 0; i < vcount; i++)
             {
                 float pu, pv;
@@ -258,17 +264,17 @@ namespace Osteon2D
         {
             foreach (var convex in clipConvex)
             {
-                var poly = new List<CV>
-                {
-                    new CV { x = w[i0 * 2], y = w[i0 * 2 + 1], u = uv[i0 * 2], v = uv[i0 * 2 + 1] },
-                    new CV { x = w[i1 * 2], y = w[i1 * 2 + 1], u = uv[i1 * 2], v = uv[i1 * 2 + 1] },
-                    new CV { x = w[i2 * 2], y = w[i2 * 2 + 1], u = uv[i2 * 2], v = uv[i2 * 2 + 1] }
-                };
+                var poly = clipIn;
+                poly.Clear();
+                poly.Add(new CV { x = w[i0 * 2], y = w[i0 * 2 + 1], u = uv[i0 * 2], v = uv[i0 * 2 + 1] });
+                poly.Add(new CV { x = w[i1 * 2], y = w[i1 * 2 + 1], u = uv[i1 * 2], v = uv[i1 * 2 + 1] });
+                poly.Add(new CV { x = w[i2 * 2], y = w[i2 * 2 + 1], u = uv[i2 * 2], v = uv[i2 * 2 + 1] });
                 for (int e = 0; e < 3 && poly.Count > 0; e++)
                 {
                     float ex = convex[e * 2], ey = convex[e * 2 + 1];
                     float fx = convex[((e + 1) % 3) * 2], fy = convex[((e + 1) % 3) * 2 + 1];
-                    var next = new List<CV>();
+                    var next = clipOut;
+                    next.Clear();
                     for (int i = 0; i < poly.Count; i++)
                     {
                         CV cur = poly[i], prev = poly[(i + poly.Count - 1) % poly.Count];
@@ -280,7 +286,7 @@ namespace Osteon2D
                         }
                         else if (sp >= 0) next.Add(Lerp(prev, cur, sp / (sp - sc)));
                     }
-                    poly = next;
+                    clipOut = poly; clipIn = poly = next;
                 }
                 if (poly.Count < 3) continue;
                 EnsureVertices(poly.Count); EnsureIndices((poly.Count - 2) * 3);

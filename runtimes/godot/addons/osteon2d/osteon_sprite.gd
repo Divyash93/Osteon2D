@@ -13,6 +13,11 @@ enum UpdateMode { PROCESS, PHYSICS, MANUAL }
 signal animation_event(track: int, event_name: String, int_value: int, float_value: float, string_value: String)
 ## Emitted when a non looping animation reached its end.
 signal animation_completed(track: int, animation_name: String)
+## Emitted each time a looping animation starts over.
+signal animation_looped(track: int, animation_name: String)
+## Emitted when the state machine enters or leaves a state.
+signal state_entered(state_name: String)
+signal state_exited(state_name: String)
 ## Emitted after the pose and world transforms were updated, before drawing. Use it to move bones.
 signal world_updated
 ## Emitted after the animations were applied, before the world transforms: change local bone transforms here
@@ -29,6 +34,13 @@ signal skeleton_loaded
 @export_file("*.atlas") var atlas_path := "":
 	set(v):
 		atlas_path = v
+		if is_inside_tree():
+			reload()
+## Optional: the state machine made in Osteon2D (name.states.json). It then picks the animations; set its parameters with
+## set_float(), set_bool(), set_int() and set_trigger().
+@export_file("*.states.json") var states_path := "":
+	set(v):
+		states_path = v
 		if is_inside_tree():
 			reload()
 @export var skin := "default":
@@ -48,6 +60,8 @@ signal skeleton_loaded
 @export var flip_h := false
 @export var flip_v := false
 @export var clipping := true
+## How much physics constraints (hair, clothes) react when this node moves in the game. 0: only to the animation.
+@export_range(0.0, 1.0) var movement_physics := 1.0
 ## Draw bone lines in the editor and the running game (debugging).
 @export var debug_bones := false:
 	set(v):
@@ -63,7 +77,10 @@ var _builder: OsteonMeshBuilder = null
 var _batch_nodes: Array[OsteonBatchNode] = []
 var _materials := {}
 var _overrides := {}
-var _completed := {}  # entry -> true once animation_completed was emitted
+var _ended: Array = []  # [track, entry] of animations that ended in this update
+var _machine: OsteonStateMachineRunner = null
+var _last_position := Vector2.ZERO
+var _has_last_position := false
 
 
 func _ready() -> void:
@@ -77,20 +94,19 @@ func reload() -> void:
 	_skeleton = null
 	skeleton = null
 	_state = null
-	_completed.clear()
+	_ended.clear()
+	_machine = null
+	_has_last_position = false
 	_clear_batches()
 	if skeleton_path == "" or atlas_path == "":
 		return
 	if not FileAccess.file_exists(skeleton_path) or not FileAccess.file_exists(atlas_path):
 		push_warning("Osteon2D: skeleton or atlas file not found (%s, %s). Exported games must include *.osteon, *.json and *.atlas in the export filters." % [skeleton_path, atlas_path])
 		return
-	data = OsteonData.from_json(FileAccess.get_file_as_string(skeleton_path))
+	data = OsteonData.load_file(skeleton_path)
 	if data == null:
 		return
-	for w in data.warnings:
-		push_warning("Osteon2D: " + w)
-	atlas = OsteonAtlas.parse(FileAccess.get_file_as_string(atlas_path))
-	atlas.load_textures(atlas_path)
+	atlas = OsteonAtlas.load_file(atlas_path)
 	_skeleton = OsteonSkeleton.new(data)
 	skeleton = _skeleton
 	_apply_flip()
@@ -98,8 +114,15 @@ func reload() -> void:
 		_skeleton.set_skin_by_name(skin)
 	_state = OsteonState.new(data)
 	_state.event.connect(_on_state_event)
+	_state.completed.connect(func(track: int, entry: OsteonState.Entry) -> void: _ended.append([track, entry]))
+	if states_path != "":
+		var machine := OsteonStateMachine.load_file(states_path)
+		if machine != null:
+			_machine = OsteonStateMachineRunner.new(machine)
+			_machine.entered.connect(func(n: String) -> void: state_entered.emit(n))
+			_machine.exited.connect(func(n: String) -> void: state_exited.emit(n))
 	_builder = OsteonMeshBuilder.new(atlas)
-	if animation != "" and data.find_animation(animation) >= 0:
+	if _machine == null and animation != "" and data.find_animation(animation) >= 0:
 		_state.set_animation_by_name(0, animation, loop)
 	advance(0.0)
 	skeleton_loaded.emit()
@@ -123,7 +146,17 @@ func _physics_process(delta: float) -> void:
 func advance(delta: float) -> void:
 	if _skeleton == null:
 		return
-	_state.update(delta * speed_scale)
+	if _machine != null:
+		_machine.update(delta * speed_scale, _state)
+	else:
+		_state.update(delta * speed_scale)
+	_skeleton.update(delta * speed_scale)
+	if not data.physics.is_empty() and is_inside_tree():
+		if _has_last_position and movement_physics > 0.0:
+			var step := global_transform.affine_inverse().basis_xform(global_position - _last_position) * _flip_scale() * movement_physics
+			_skeleton.physics_translate(step.x, -step.y)
+		_last_position = global_position
+		_has_last_position = true
 	_skeleton.set_bones_to_setup_pose()
 	_skeleton.set_slots_to_setup_pose()
 	_state.apply(_skeleton)
@@ -137,13 +170,14 @@ func advance(delta: float) -> void:
 
 
 func _check_completed() -> void:
-	for ti in _state.tracks.size():
-		var e: OsteonState.Entry = _state.tracks[ti]
-		if e == null or e.loop or e.animation < 0:
-			continue
-		if e.track_time >= data.animations[e.animation].duration and not _completed.has(e):
-			_completed[e] = true
-			animation_completed.emit(ti, data.animations[e.animation].name)
+	var ended := _ended
+	_ended = []
+	for item in ended:
+		var e: OsteonState.Entry = item[1]
+		if e.loop:
+			animation_looped.emit(item[0], data.animations[e.animation].name)
+		else:
+			animation_completed.emit(item[0], data.animations[e.animation].name)
 
 
 # ---- API ----
@@ -164,6 +198,63 @@ func add_animation(animation_name: String, loop_animation := true, delay := 0.0,
 	if _state == null:
 		return null
 	return _state.add_animation_by_name(track, animation_name, loop_animation, delay)
+
+## Plays a 1D blend: {"idle": 0.0, "walk": 1.0, "run": 3.0} mixes the two animations around `value` and keeps them in step.
+## Change the value with set_blend_value().
+func play_blend(clips: Dictionary, value: float, loop_animation := true, track := 0) -> OsteonState.Entry:
+	if _state == null:
+		return null
+	playing = true
+	return _state.set_blend(track, clips, value, loop_animation)
+
+func set_blend_value(value: float, track := 0) -> void:
+	if _state != null and track < _state.tracks.size():
+		_state.set_blend_value(_state.tracks[track], value)
+
+## Fades a track out over `mix` seconds, back to the tracks below it (the setup pose for track 0).
+func fade_out(mix := 0.2, track := 0) -> void:
+	if _state != null:
+		_state.set_empty(track, mix)
+
+## Limits a track to some bones and everything on them: set_track_mask(1, ["arm"]). An empty list means all bones.
+func set_track_mask(track: int, bone_names: Array) -> void:
+	if _state != null:
+		_state.set_track_mask(track, bone_names)
+
+## An additive track adds its animations to the tracks below instead of replacing them (breathing, recoil).
+func set_track_additive(track: int, additive: bool) -> void:
+	if _state != null:
+		_state.set_track_additive(track, additive)
+
+## The running state machine, or null (see states_path).
+func get_state_machine() -> OsteonStateMachineRunner:
+	return _machine
+
+## The state machine's current state, or "".
+func get_current_state() -> String:
+	return _machine.current_state if _machine != null else ""
+
+func set_bool(parameter: String, value: bool) -> void:
+	if _machine != null:
+		_machine.set_bool(parameter, value)
+
+func set_float(parameter: String, value: float) -> void:
+	if _machine != null:
+		_machine.set_float(parameter, value)
+
+func set_int(parameter: String, value: int) -> void:
+	if _machine != null:
+		_machine.set_int(parameter, value)
+
+func set_trigger(parameter: String) -> void:
+	if _machine != null:
+		_machine.set_trigger(parameter)
+
+## Stops physics motion. Call it after teleporting the character, so its hair does not whip across the screen.
+func reset_physics() -> void:
+	_has_last_position = false
+	if _skeleton != null:
+		_skeleton.reset_physics()
 
 func stop(track := 0) -> void:
 	if _state != null:

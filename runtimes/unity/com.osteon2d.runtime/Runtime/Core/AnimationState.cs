@@ -20,6 +20,8 @@ namespace Osteon2D
             return i;
         }
 
+        static double BezierX(double q, double t0, double x1, double x2, double t1) { double u = 1 - q; return u * u * u * t0 + 3 * u * u * q * x1 + 3 * u * q * q * x2 + q * q * q * t1; }
+
         public static float BezierValue(float time, float t0, float v0, float cx1, float cy1, float cx2, float cy2, float t1, float v1)
         {
             if (time <= t0) return v0;
@@ -35,11 +37,10 @@ namespace Osteon2D
                 if (ns < 0 || ns > 1) break;
                 s = ns;
             }
-            Func<double, double> bx = q => { double u = 1 - q; return u * u * u * t0 + 3 * u * u * q * cx1 + 3 * u * q * q * cx2 + q * q * q * t1; };
-            if (Math.Abs(bx(s) - time) > 1e-6)
+            if (Math.Abs(BezierX(s, t0, cx1, cx2, t1) - time) > 1e-6)
             {
                 double lo = 0, hi = 1;
-                for (int i = 0; i < 50; i++) { s = (lo + hi) / 2; if (bx(s) < time) lo = s; else hi = s; }
+                for (int i = 0; i < 50; i++) { s = (lo + hi) / 2; if (BezierX(s, t0, cx1, cx2, t1) < time) lo = s; else hi = s; }
             }
             double w = 1 - s;
             return (float)(w * w * w * v0 + 3 * w * w * s * cy1 + 3 * w * s * s * cy2 + s * s * s * v1);
@@ -186,7 +187,7 @@ namespace Osteon2D
             {
                 if (before) { if (blend == MixBlend.Setup || blend == MixBlend.First) s.attachment = sd.attachment; return; }
                 string name = tl.keys[KeyBefore(tl.keys, time)].str;
-                if (s.attachment != name) { s.attachment = name; s.deform = new float[0]; s.deformFor = null; }
+                if (s.attachment != name) { s.attachment = name; s.deformFor = null; }
                 return;
             }
             if (before)
@@ -232,33 +233,26 @@ namespace Osteon2D
             var geom = sk.Geometry(s, cur);
             if (geom == null) return;
             int n = geom.DeformLength;
-            if (s.deformFor != cur.name) { s.deform = new float[0]; s.deformFor = cur.name; }
             if (s.deform.Length != n) s.deform = new float[n];
-            var target = new float[n];
+            else if (s.deformFor != cur.name) Array.Clear(s.deform, 0, n);
+            s.deformFor = cur.name;
+            float[] ka = null, kb = null; float p = 0;
             if (time >= tl.keys[0].time)
             {
                 int i = KeyBefore(tl.keys, time);
-                if (i + 1 >= tl.keys.Length)
-                    for (int j = 0; j < n; j++) target[j] = j < tl.keys[i].deform.Length ? tl.keys[i].deform[j] : 0;
-                else
-                {
-                    float p = CurvePercent(tl, i, time);
-                    var ka = tl.keys[i].deform; var kb = tl.keys[i + 1].deform;
-                    for (int j = 0; j < n; j++)
-                    {
-                        float a = j < ka.Length ? ka[j] : 0, b = j < kb.Length ? kb[j] : 0;
-                        target[j] = a + (b - a) * p;
-                    }
-                }
+                ka = tl.keys[i].deform;
+                if (i + 1 < tl.keys.Length) { kb = tl.keys[i + 1].deform; p = CurvePercent(tl, i, time); }
             }
             else if (blend != MixBlend.Setup && blend != MixBlend.First) return;
             for (int j = 0; j < n; j++)
             {
+                float target = ka != null && j < ka.Length ? ka[j] : 0;
+                if (kb != null) target += ((j < kb.Length ? kb[j] : 0) - target) * p;
                 switch (blend)
                 {
-                    case MixBlend.Setup: s.deform[j] = target[j] * alpha; break;
-                    case MixBlend.Add: s.deform[j] += target[j] * alpha; break;
-                    default: s.deform[j] += (target[j] - s.deform[j]) * alpha; break;
+                    case MixBlend.Setup: s.deform[j] = target * alpha; break;
+                    case MixBlend.Add: s.deform[j] += target * alpha; break;
+                    default: s.deform[j] += (target - s.deform[j]) * alpha; break;
                 }
             }
         }
@@ -344,13 +338,44 @@ namespace Osteon2D
             {
                 if (tl.target >= sk.transforms.Length) return;
                 var c = sk.transforms[tl.target]; var d = sk.data.transforms[tl.target];
-                Func<int, float> v = i => before ? 0 : Value(tl, i, time);
-                c.mixRotate = MixValue(c.mixRotate, d.mixRotate, v(0), before, alpha, blend);
-                c.mixX = MixValue(c.mixX, d.mixX, v(1), before, alpha, blend);
-                c.mixY = MixValue(c.mixY, d.mixY, v(2), before, alpha, blend);
-                c.mixScaleX = MixValue(c.mixScaleX, d.mixScaleX, v(3), before, alpha, blend);
-                c.mixScaleY = MixValue(c.mixScaleY, d.mixScaleY, v(4), before, alpha, blend);
-                c.mixShearY = MixValue(c.mixShearY, d.mixShearY, v(5), before, alpha, blend);
+                c.mixRotate = MixValue(c.mixRotate, d.mixRotate, (before ? 0 : Value(tl, 0, time)), before, alpha, blend);
+                c.mixX = MixValue(c.mixX, d.mixX, (before ? 0 : Value(tl, 1, time)), before, alpha, blend);
+                c.mixY = MixValue(c.mixY, d.mixY, (before ? 0 : Value(tl, 2, time)), before, alpha, blend);
+                c.mixScaleX = MixValue(c.mixScaleX, d.mixScaleX, (before ? 0 : Value(tl, 3, time)), before, alpha, blend);
+                c.mixScaleY = MixValue(c.mixScaleY, d.mixScaleY, (before ? 0 : Value(tl, 4, time)), before, alpha, blend);
+                c.mixShearY = MixValue(c.mixShearY, d.mixShearY, (before ? 0 : Value(tl, 5, time)), before, alpha, blend);
+            }
+        }
+
+        static void MixPhysics(ref float value, float setup, float target, bool before, float alpha, MixBlend blend) { value = MixValue(value, setup, target, before, alpha, blend); }
+
+        static void ApplyPhysics(Timeline tl, Skeleton sk, float lastTime, float time, float alpha, MixBlend blend)
+        {
+            bool all = tl.target < 0; // the row for all: the constraints that marked the property global
+            if (tl.type == TimelineType.PhysicsReset)
+            {
+                bool hit = false;
+                foreach (var k in tl.keys) hit |= lastTime == time ? Math.Abs(k.time - time) < 1e-4f : k.time > lastTime && k.time <= time;
+                if (hit) for (int i = 0; i < sk.physics.Length; i++) if (all || i == tl.target) sk.physics[i].reset = true;
+                return;
+            }
+            bool before = time < tl.keys[0].time;
+            float v = Value(tl, 0, time);
+            for (int i = all ? 0 : tl.target; i < (all ? sk.physics.Length : tl.target + 1); i++)
+            {
+                if (i >= sk.physics.Length) return;
+                var c = sk.physics[i]; var d = sk.data.physics[i];
+                if (!c.active || d.global[tl.type - TimelineType.PhysicsInertia] != all) continue;
+                switch (tl.type)
+                {
+                    case TimelineType.PhysicsInertia: MixPhysics(ref c.inertia, d.inertia, v, before, alpha, blend); break;
+                    case TimelineType.PhysicsStrength: MixPhysics(ref c.strength, d.strength, v, before, alpha, blend); break;
+                    case TimelineType.PhysicsDamping: MixPhysics(ref c.damping, d.damping, v, before, alpha, blend); break;
+                    case TimelineType.PhysicsMass: MixPhysics(ref c.massInverse, d.massInverse, v > 1e-6f ? 1 / v : 1e6f, before, alpha, blend); break;
+                    case TimelineType.PhysicsWind: MixPhysics(ref c.wind, d.wind, v, before, alpha, blend); break;
+                    case TimelineType.PhysicsGravity: MixPhysics(ref c.gravity, d.gravity, v, before, alpha, blend); break;
+                    case TimelineType.PhysicsMix: MixPhysics(ref c.mix, d.mix, v, before, alpha, blend); break;
+                }
             }
         }
 
@@ -366,8 +391,17 @@ namespace Osteon2D
             return value + (target - value) * alpha;
         }
 
+        /// <summary>A mask for <see cref="Apply"/>: true for each named bone and, with <paramref name="children"/>, every bone below it.
+        /// Only those bones and the slots on them are animated; draw order and constraint keys are left out.</summary>
+        public static bool[] BoneMask(SkeletonData data, ICollection<string> names, bool children)
+        {
+            var m = new bool[data.bones.Count];
+            for (int i = 0; i < m.Length; i++) m[i] = names.Contains(data.bones[i].name) || (children && data.bones[i].parent >= 0 && m[data.bones[i].parent]);
+            return m;
+        }
+
         /// <summary>Applies <paramref name="anim"/> to the skeleton's local pose. Events passed by the playhead go to <paramref name="events"/>.</summary>
-        public static void Apply(Animation anim, Skeleton sk, float lastTime, float time, bool loop, List<FiredEvent> events, float alpha, MixBlend blend)
+        public static void Apply(Animation anim, Skeleton sk, float lastTime, float time, bool loop, List<FiredEvent> events, float alpha, MixBlend blend, bool[] mask = null)
         {
             float duration = anim.duration;
             if (loop && duration > 0)
@@ -378,6 +412,11 @@ namespace Osteon2D
             foreach (var tl in anim.timelines)
             {
                 if (tl.keys.Length == 0) continue;
+                if (mask != null && tl.type != TimelineType.Event)
+                {
+                    if (tl.type > TimelineType.Sequence) continue;
+                    if (!mask[tl.type >= TimelineType.Attachment ? sk.slots[tl.target].bone : tl.target]) continue;
+                }
                 switch (tl.type)
                 {
                     case TimelineType.Event:
@@ -402,10 +441,168 @@ namespace Osteon2D
                     case TimelineType.DrawOrder:
                         if (alpha >= 0.5f || blend == MixBlend.Setup) ApplyDrawOrder(tl, sk, time, blend);
                         break;
-                    default: ApplyConstraint(tl, sk, time, alpha, blend); break;
+                    case TimelineType.Ik: case TimelineType.Transform: ApplyConstraint(tl, sk, time, alpha, blend); break;
+                    default: ApplyPhysics(tl, sk, lastTime, time, alpha, blend); break;
                 }
             }
         }
+    }
+
+    /// <summary>Everything an animation can change on a skeleton, for mixing whole poses. The arrays are kept between frames.</summary>
+    sealed class SkeletonPose
+    {
+        struct SlotPose { public Color4 color, dark; public string attachment, deformFor; public float[] deform; public int sequenceIndex; }
+
+        float[] bones = new float[0], ik = new float[0], transforms = new float[0], physics = new float[0];
+        Inherit[] inherit = new Inherit[0];
+        IkConstraint[] ikFlags = new IkConstraint[0];
+        bool[] resets = new bool[0];
+        SlotPose[] slots = new SlotPose[0];
+        int[] drawOrder = new int[0];
+
+        void Fit(Skeleton sk)
+        {
+            if (inherit.Length != sk.bones.Length) { inherit = new Inherit[sk.bones.Length]; bones = new float[sk.bones.Length * 7]; }
+            if (slots.Length != sk.slots.Length) { slots = new SlotPose[sk.slots.Length]; drawOrder = new int[sk.slots.Length]; }
+            if (ikFlags.Length != sk.ik.Length)
+            {
+                ikFlags = new IkConstraint[sk.ik.Length]; ik = new float[sk.ik.Length * 2];
+                for (int i = 0; i < ikFlags.Length; i++) ikFlags[i] = new IkConstraint();
+            }
+            if (transforms.Length != sk.transforms.Length * 6) transforms = new float[sk.transforms.Length * 6];
+            if (resets.Length != sk.physics.Length) { resets = new bool[sk.physics.Length]; physics = new float[sk.physics.Length * 7]; }
+        }
+
+        public void Save(Skeleton sk)
+        {
+            Fit(sk);
+            int o = 0;
+            for (int i = 0; i < sk.bones.Length; i++)
+            {
+                var b = sk.bones[i];
+                bones[o++] = b.x; bones[o++] = b.y; bones[o++] = b.rotation; bones[o++] = b.scaleX; bones[o++] = b.scaleY; bones[o++] = b.shearX; bones[o++] = b.shearY;
+                inherit[i] = b.inherit;
+            }
+            for (int i = 0; i < sk.slots.Length; i++)
+            {
+                var s = sk.slots[i];
+                slots[i].color = s.color; slots[i].dark = s.dark; slots[i].attachment = s.attachment; slots[i].deformFor = s.deformFor; slots[i].sequenceIndex = s.sequenceIndex;
+                if (s.deformFor == null) continue;
+                if (slots[i].deform == null || slots[i].deform.Length != s.deform.Length) slots[i].deform = new float[s.deform.Length];
+                Array.Copy(s.deform, slots[i].deform, s.deform.Length);
+            }
+            Array.Copy(sk.drawOrder, drawOrder, drawOrder.Length);
+            for (int i = 0; i < sk.ik.Length; i++)
+            {
+                var c = sk.ik[i]; var f = ikFlags[i];
+                ik[i * 2] = c.mix; ik[i * 2 + 1] = c.softness; f.bendDirection = c.bendDirection; f.compress = c.compress; f.stretch = c.stretch;
+            }
+            o = 0;
+            for (int i = 0; i < sk.transforms.Length; i++)
+            {
+                var c = sk.transforms[i];
+                transforms[o++] = c.mixRotate; transforms[o++] = c.mixX; transforms[o++] = c.mixY; transforms[o++] = c.mixScaleX; transforms[o++] = c.mixScaleY; transforms[o++] = c.mixShearY;
+            }
+            o = 0;
+            for (int i = 0; i < sk.physics.Length; i++)
+            {
+                var c = sk.physics[i];
+                physics[o++] = c.inertia; physics[o++] = c.strength; physics[o++] = c.damping; physics[o++] = c.massInverse; physics[o++] = c.wind; physics[o++] = c.gravity; physics[o++] = c.mix;
+                resets[i] = c.reset;
+            }
+        }
+
+        public void Restore(Skeleton sk)
+        {
+            int o = 0;
+            for (int i = 0; i < sk.bones.Length; i++)
+            {
+                var b = sk.bones[i];
+                b.x = bones[o++]; b.y = bones[o++]; b.rotation = bones[o++]; b.scaleX = bones[o++]; b.scaleY = bones[o++]; b.shearX = bones[o++]; b.shearY = bones[o++];
+                b.inherit = inherit[i];
+            }
+            for (int i = 0; i < sk.slots.Length; i++)
+            {
+                var s = sk.slots[i];
+                s.color = slots[i].color; s.dark = slots[i].dark; s.attachment = slots[i].attachment; s.deformFor = slots[i].deformFor; s.sequenceIndex = slots[i].sequenceIndex;
+                if (s.deformFor == null) continue;
+                if (s.deform.Length != slots[i].deform.Length) s.deform = new float[slots[i].deform.Length];
+                Array.Copy(slots[i].deform, s.deform, s.deform.Length);
+            }
+            Array.Copy(drawOrder, sk.drawOrder, drawOrder.Length);
+            for (int i = 0; i < sk.ik.Length; i++)
+            {
+                var c = sk.ik[i]; var f = ikFlags[i];
+                c.mix = ik[i * 2]; c.softness = ik[i * 2 + 1]; c.bendDirection = f.bendDirection; c.compress = f.compress; c.stretch = f.stretch;
+            }
+            Mix(sk, 0); // the numbers of transform and physics constraints: all of this pose
+        }
+
+        static float Mix(float to, float from, float w) { return from + (to - from) * w; }
+
+        void Mix(Skeleton sk, float w)
+        {
+            int o = 0;
+            for (int i = 0; i < sk.transforms.Length; i++)
+            {
+                var c = sk.transforms[i];
+                c.mixRotate = Mix(c.mixRotate, transforms[o++], w); c.mixX = Mix(c.mixX, transforms[o++], w); c.mixY = Mix(c.mixY, transforms[o++], w);
+                c.mixScaleX = Mix(c.mixScaleX, transforms[o++], w); c.mixScaleY = Mix(c.mixScaleY, transforms[o++], w); c.mixShearY = Mix(c.mixShearY, transforms[o++], w);
+            }
+            o = 0;
+            for (int i = 0; i < sk.physics.Length; i++)
+            {
+                var c = sk.physics[i];
+                c.inertia = Mix(c.inertia, physics[o++], w); c.strength = Mix(c.strength, physics[o++], w); c.damping = Mix(c.damping, physics[o++], w);
+                c.massInverse = Mix(c.massInverse, physics[o++], w); c.wind = Mix(c.wind, physics[o++], w); c.gravity = Mix(c.gravity, physics[o++], w); c.mix = Mix(c.mix, physics[o++], w);
+                c.reset |= resets[i];
+            }
+        }
+
+        /// <summary>sk = this pose + (sk - this pose) * w. Rotations take the short way; <paramref name="turns"/> remembers the way
+        /// chosen at the start so it does not flip half way. Things that cannot be mixed (attachments, draw order) are sk's.</summary>
+        public void MixInto(Skeleton sk, float w, ref float[] turns)
+        {
+            if (turns == null || turns.Length != sk.bones.Length) turns = new float[sk.bones.Length];
+            int o = 0;
+            for (int i = 0; i < sk.bones.Length; i++, o += 7)
+            {
+                var b = sk.bones[i];
+                b.x = Mix(b.x, bones[o], w); b.y = Mix(b.y, bones[o + 1], w);
+                float turn = b.rotation - bones[o + 2];
+                turn -= (float)Math.Round((turn - turns[i]) / 360f, MidpointRounding.AwayFromZero) * 360f;
+                turns[i] = turn;
+                b.rotation = bones[o + 2] + turn * w;
+                b.scaleX = Mix(b.scaleX, bones[o + 3], w); b.scaleY = Mix(b.scaleY, bones[o + 4], w);
+                b.shearX = Mix(b.shearX, bones[o + 5], w); b.shearY = Mix(b.shearY, bones[o + 6], w);
+            }
+            for (int i = 0; i < sk.slots.Length; i++)
+            {
+                var s = sk.slots[i]; Color4 c = slots[i].color, d = slots[i].dark;
+                s.color.r = Mix(s.color.r, c.r, w); s.color.g = Mix(s.color.g, c.g, w); s.color.b = Mix(s.color.b, c.b, w); s.color.a = Mix(s.color.a, c.a, w);
+                s.dark.r = Mix(s.dark.r, d.r, w); s.dark.g = Mix(s.dark.g, d.g, w); s.dark.b = Mix(s.dark.b, d.b, w);
+                if (s.attachment != slots[i].attachment) continue;
+                bool here = s.deformFor != null, there = slots[i].deformFor != null;
+                if (!here && !there) continue;
+                if (here && there && (s.deform.Length != slots[i].deform.Length || s.deformFor != slots[i].deformFor)) continue;
+                if (!here) // no deform is a deform of zeros
+                {
+                    if (s.deform.Length != slots[i].deform.Length) s.deform = new float[slots[i].deform.Length]; else Array.Clear(s.deform, 0, s.deform.Length);
+                    s.deformFor = slots[i].deformFor;
+                }
+                for (int k = 0; k < s.deform.Length; k++) s.deform[k] = Mix(s.deform[k], there ? slots[i].deform[k] : 0, w);
+            }
+            for (int i = 0; i < sk.ik.Length; i++) { var c = sk.ik[i]; c.mix = Mix(c.mix, ik[i * 2], w); c.softness = Mix(c.softness, ik[i * 2 + 1], w); }
+            Mix(sk, w);
+        }
+    }
+
+    /// <summary>One clip of a 1D blend: the animation plays alone when the blend's value is <see cref="at"/>.</summary>
+    [Serializable]
+    public struct BlendClip
+    {
+        public string animation; public float at;
+        public BlendClip(string animation, float at) { this.animation = animation; this.at = at; }
     }
 
     /// <summary>Track based playback with crossfades.</summary>
@@ -416,13 +613,25 @@ namespace Osteon2D
             public int animation = -1; public bool loop = true;
             public float trackTime, lastTime = -1, timeScale = 1, alpha = 1, mixTime, mixDuration, delay, animationStart, animationEnd;
             public Entry from, next;
+            /// <summary>A 1D blend's animations (null for a normal entry), sorted by <see cref="blendAt"/>. See SetBlend.</summary>
+            public int[] blendAnimations; public float[] blendAt; public float blendValue;
+            internal float[] mixTurns, blendTurns; internal int blendPair = -1; internal bool started;
         }
+
+        struct Options { public bool additive; public bool[] mask; }
 
         public readonly SkeletonData data;
         public float timeScale = 1, defaultMix = 0.2f;
         public readonly Dictionary<long, float> mixes = new Dictionary<long, float>();
         public readonly List<Entry> tracks = new List<Entry>();
         public Action<int, FiredEvent> onEvent;
+        /// <summary>Called when a track's animation reaches its end: once for an animation that does not loop, every pass for one that does.</summary>
+        public Action<int, Entry> onComplete;
+
+        readonly List<Options> options = new List<Options>();
+        readonly List<Entry> chain = new List<Entry>();
+        readonly List<FiredEvent> events = new List<FiredEvent>();
+        SkeletonPose basePose, mixed, blendStart, blendLow;
 
         public AnimationState(SkeletonData data) { this.data = data; }
 
@@ -443,10 +652,12 @@ namespace Osteon2D
             var e = new Entry { animation = animation, loop = loop };
             if (animation >= 0) e.animationEnd = data.animations[animation].duration;
             var cur = tracks[track];
-            if (cur != null && cur.animation >= 0)
+            if (cur != null)
             {
-                e.from = cur; cur.next = null;
                 e.mixDuration = MixDuration(cur.animation, animation);
+                cur.next = null;
+                while (cur.from != null && cur.mixTime <= 0 && cur.mixDuration > 0) cur = cur.from; // a crossfade that has not advanced does not show
+                e.from = cur;
             }
             tracks[track] = e;
             return e;
@@ -470,6 +681,75 @@ namespace Osteon2D
             return e;
         }
 
+        /// <summary>Fades the track out over <paramref name="mix"/> seconds, back to the pose of the tracks below it (the setup pose for track 0).</summary>
+        public Entry SetEmpty(int track, float mix)
+        {
+            var e = SetAnimation(track, -1, false);
+            e.mixDuration = Math.Max(0f, mix);
+            if (e.mixDuration <= 0) e.from = null;
+            return e;
+        }
+
+        /// <summary>Plays a 1D blend, for example idle at 0, walk at 1 and run at 3. The two clips around <paramref name="value"/>
+        /// are mixed and kept in step. Change the value with <see cref="SetBlendValue"/>.</summary>
+        public Entry SetBlend(int track, IList<BlendClip> clips, float value, bool loop = true)
+        {
+            var anims = new List<int>(); var at = new List<float>();
+            for (int i = 0; i < clips.Count; i++)
+            {
+                int a = data.FindAnimation(clips[i].animation);
+                if (a < 0) continue;
+                int pos = at.Count;
+                while (pos > 0 && at[pos - 1] > clips[i].at) pos--;
+                anims.Insert(pos, a); at.Insert(pos, clips[i].at);
+            }
+            var e = SetAnimation(track, anims.Count > 0 ? anims[0] : -1, loop);
+            if (anims.Count > 0) { e.blendAnimations = anims.ToArray(); e.blendAt = at.ToArray(); }
+            e.blendValue = value;
+            e.animationEnd = EntryDuration(e);
+            return e;
+        }
+
+        /// <summary>Moves a blend to another value, keeping its place in the cycle.</summary>
+        public void SetBlendValue(Entry e, float value)
+        {
+            if (e == null || e.blendAnimations == null || e.blendValue == value) return;
+            float before = EntryDuration(e);
+            e.blendValue = value;
+            float after = EntryDuration(e);
+            if (before > 0 && after > 0) { e.trackTime *= after / before; if (e.lastTime > 0) e.lastTime *= after / before; }
+            e.animationEnd = after;
+        }
+
+        /// <summary>How long one pass of the entry lasts now, in seconds.</summary>
+        public float EntryDuration(Entry e)
+        {
+            if (e.blendAnimations == null) return e.animation >= 0 && e.animation < data.animations.Count ? data.animations[e.animation].duration : 0;
+            int a, b; float w;
+            BlendClips(e, out a, out b, out w);
+            float da = data.animations[e.blendAnimations[a]].duration;
+            return da + (data.animations[e.blendAnimations[b]].duration - da) * w;
+        }
+
+        internal static void BlendClips(Entry e, out int a, out int b, out float w) // w: the weight of the second
+        {
+            int n = e.blendAt.Length;
+            b = 0; w = 0;
+            while (b < n && e.blendAt[b] <= e.blendValue) b++;
+            if (b == 0) { a = 0; return; }
+            if (b == n) { a = b = n - 1; return; }
+            a = b - 1;
+            float span = e.blendAt[b] - e.blendAt[a];
+            w = span > 0 ? (e.blendValue - e.blendAt[a]) / span : 0;
+        }
+
+        Options Option(int track) { while (options.Count <= track) options.Add(new Options()); return options[track]; }
+        /// <summary>An additive track adds its animations to the tracks below instead of replacing them (breathing, recoil).</summary>
+        public void SetTrackAdditive(int track, bool additive) { var o = Option(track); o.additive = additive; options[track] = o; }
+        /// <summary>Limits a track to some bones and the slots on them: SetTrackMask(1, "arm") animates the arm and everything below it.
+        /// No names means all bones. It stays when the track's animation changes.</summary>
+        public void SetTrackMask(int track, params string[] bones) { var o = Option(track); o.mask = bones != null && bones.Length > 0 ? AnimationApply.BoneMask(data, bones, true) : null; options[track] = o; }
+
         public void ClearTrack(int track) { if (track < tracks.Count) tracks[track] = null; }
         public void ClearTracks() { tracks.Clear(); }
 
@@ -480,15 +760,19 @@ namespace Osteon2D
             {
                 var t = tracks[i];
                 if (t == null) continue;
-                float d = delta * t.timeScale;
-                t.lastTime = t.trackTime;
-                t.trackTime += d;
-                if (t.from != null)
+                // Every clip still fading out keeps its own speed; crossfades run in real time whatever the clips' speeds are.
+                for (var e = t; e != null; e = e.from)
                 {
-                    t.mixTime += d;
-                    if (t.mixTime >= t.mixDuration) t.from = null;
-                    else { t.from.lastTime = t.from.trackTime; t.from.trackTime += d; }
+                    e.lastTime = e.trackTime;
+                    e.trackTime += delta * e.timeScale;
+                    if (e.from == null) break;
+                    e.mixTime += delta;
+                    if (e.mixTime >= e.mixDuration) e.from = null;
                 }
+                float length = EntryDuration(t);
+                bool ended = length > 0 ? (t.loop ? Math.Floor(t.trackTime / length) > Math.Floor(t.lastTime / length) : t.lastTime < length && t.trackTime >= length)
+                                        : !t.loop && !t.started && t.animation >= 0;
+                t.started = true;
                 if (t.next != null)
                 {
                     float dur = t.animationEnd - t.animationStart;
@@ -501,31 +785,65 @@ namespace Osteon2D
                         tracks[i] = n;
                     }
                 }
+                if (ended && onComplete != null) onComplete(i, t);
             }
+        }
+
+        // scale: this clip's seconds per second of the entry
+        void ApplyClip(Entry t, int animation, float scale, Skeleton sk, MixBlend blend, bool[] mask, List<FiredEvent> output)
+        {
+            var a = data.animations[animation];
+            float dur = a.duration, track = t.trackTime * scale, last = t.lastTime < 0 ? -1 : t.lastTime * scale;
+            AnimationApply.Apply(a, sk, last < 0 ? -1 : (t.loop ? last : Math.Min(last, dur)), t.loop ? track : Math.Min(track, dur), t.loop, output, t.alpha, blend, mask);
+        }
+
+        float ClipScale(Entry t, int i, float duration) { return duration > 0 ? data.animations[t.blendAnimations[i]].duration / duration : 1; }
+
+        void ApplyEntry(Entry t, Skeleton sk, MixBlend blend, bool[] mask, List<FiredEvent> output)
+        {
+            if (t.animation < 0 || t.animation >= data.animations.Count) return;
+            if (t.blendAnimations == null) { ApplyClip(t, t.animation, 1, sk, blend, mask, output); return; }
+            int a, b; float w, dur = EntryDuration(t);
+            BlendClips(t, out a, out b, out w);
+            if (a == b || w <= 0) { ApplyClip(t, t.blendAnimations[a], ClipScale(t, a, dur), sk, blend, mask, output); return; }
+            if (t.blendPair != a) { t.blendPair = a; if (t.blendTurns != null) Array.Clear(t.blendTurns, 0, t.blendTurns.Length); }
+            if (blendStart == null) { blendStart = new SkeletonPose(); blendLow = new SkeletonPose(); }
+            blendStart.Save(sk);
+            ApplyClip(t, t.blendAnimations[a], ClipScale(t, a, dur), sk, blend, mask, w < 0.5f ? output : null); // the stronger clip's events
+            blendLow.Save(sk);
+            blendStart.Restore(sk);
+            ApplyClip(t, t.blendAnimations[b], ClipScale(t, b, dur), sk, blend, mask, w < 0.5f ? null : output);
+            blendLow.MixInto(sk, w, ref t.blendTurns);
         }
 
         public void Apply(Skeleton sk)
         {
-            var events = new List<FiredEvent>();
             for (int ti = 0; ti < tracks.Count; ti++)
             {
                 var t = tracks[ti];
-                if (t == null || t.animation < 0 || t.animation >= data.animations.Count) continue;
-                var blend = ti == 0 ? MixBlend.First : MixBlend.Replace;
-                float alpha = t.alpha;
-                if (t.from != null && t.from.animation >= 0 && t.from.animation < data.animations.Count)
+                if (t == null) continue;
+                bool additive = ti < options.Count && options[ti].additive;
+                bool[] mask = ti < options.Count ? options[ti].mask : null;
+                var blend = additive ? MixBlend.Add : ti == 0 ? MixBlend.First : MixBlend.Replace;
+                events.Clear();
+                if (t.from == null) ApplyEntry(t, sk, blend, mask, events);
+                else
                 {
-                    AnimationApply.Apply(data.animations[t.from.animation], sk, t.from.lastTime, t.from.trackTime, t.from.loop, null, 1, blend);
-                    blend = MixBlend.Replace;
-                    alpha *= t.mixDuration > 0 ? Math.Min(1f, t.mixTime / t.mixDuration) : 1f;
+                    // A crossfade mixes whole poses, each clip applied on its own to the pose below the track. So a bone that only the
+                    // old clip moves glides back, and a crossfade that is cut short goes on from the pose it had reached.
+                    if (basePose == null) { basePose = new SkeletonPose(); mixed = new SkeletonPose(); }
+                    chain.Clear();
+                    for (var e = t; e != null; e = e.from) chain.Add(e);
+                    basePose.Save(sk);
+                    for (int i = chain.Count - 1; i >= 0; i--)
+                    {
+                        var e = chain[i]; bool oldest = i == chain.Count - 1;
+                        if (!oldest) { mixed.Save(sk); basePose.Restore(sk); }
+                        ApplyEntry(e, sk, blend, mask, i == 0 ? events : null);
+                        if (!oldest) mixed.MixInto(sk, e.mixDuration > 0 ? Math.Min(1f, e.mixTime / e.mixDuration) : 1f, ref e.mixTurns);
+                    }
                 }
-                var a = data.animations[t.animation];
-                float dur = a.duration;
-                float time = t.loop ? t.trackTime : Math.Min(t.trackTime, dur);
-                float last = t.lastTime < 0 ? -1 : (t.loop ? t.lastTime : Math.Min(t.lastTime, dur));
-                int before = events.Count;
-                AnimationApply.Apply(a, sk, last, time, t.loop, events, alpha, blend);
-                if (onEvent != null) for (int i = before; i < events.Count; i++) onEvent(ti, events[i]);
+                if (onEvent != null) for (int i = 0; i < events.Count; i++) onEvent(ti, events[i]);
             }
         }
     }

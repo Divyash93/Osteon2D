@@ -47,12 +47,23 @@ namespace Osteon2D
         public bool hasDark;
         public string attachment;
         public float[] deform = new float[0];
+        /// <summary>The attachment `deform` belongs to; null when nothing is deformed (the array is kept for the next time).</summary>
         public string deformFor;
         public int sequenceIndex = -1;
     }
 
     public class IkConstraint { public float mix = 1, softness; public int bendDirection = 1; public bool compress, stretch, active = true; }
     public class TransformConstraint { public float mixRotate = 1, mixX = 1, mixY = 1, mixScaleX = 1, mixScaleY = 1, mixShearY = 1; public bool active = true; }
+
+    public class PhysicsConstraint
+    {
+        public float inertia = 1, strength = 100, damping = 1, massInverse = 1, wind, gravity, mix = 1;
+        public bool active = true;
+        /// <summary>True: the spring's reference is taken from the pose of the next update, without a jump.</summary>
+        public bool reset = true;
+        internal float ux, uy, cx, cy, xOffset, xVelocity, yOffset, yVelocity, rotateOffset, rotateVelocity, scaleOffset, scaleVelocity, remaining;
+        internal double lastTime;
+    }
 
     public class Skeleton
     {
@@ -62,11 +73,14 @@ namespace Osteon2D
         public int[] drawOrder;
         public readonly IkConstraint[] ik;
         public readonly TransformConstraint[] transforms;
+        public readonly PhysicsConstraint[] physics;
+        /// <summary>The clock physics constraints run on; see <see cref="Update"/>.</summary>
+        public double time;
         public int skin;                     // index into data.skins
         public float x, y, scaleX = 1, scaleY = 1;
         public Color4 color = Color4.White;
         float rootA = 1, rootD = 1;
-        enum CacheType { Bone, Ik, Transform }
+        enum CacheType { Bone, Ik, Transform, Physics }
         struct CacheItem { public CacheType type; public int index; }
         readonly List<CacheItem> cache = new List<CacheItem>();
 
@@ -81,8 +95,26 @@ namespace Osteon2D
             drawOrder = new int[slots.Length];
             ik = new IkConstraint[data.ik.Count]; for (int i = 0; i < ik.Length; i++) ik[i] = new IkConstraint();
             transforms = new TransformConstraint[data.transforms.Count]; for (int i = 0; i < transforms.Length; i++) transforms[i] = new TransformConstraint();
+            physics = new PhysicsConstraint[data.physics.Count]; for (int i = 0; i < physics.Length; i++) physics[i] = new PhysicsConstraint();
             UpdateCache();
             SetToSetupPose();
+        }
+
+        /// <summary>Moves the physics clock on by <paramref name="delta"/> seconds. Without it physics constraints stay still.</summary>
+        public void Update(float delta) { time += delta; }
+
+        /// <summary>Tells physics constraints that the whole character moved by (dx, dy) skeleton units in the world, so that hair and
+        /// clothes swing when the game moves it. Call it before <see cref="UpdateWorldTransform"/>.</summary>
+        public void PhysicsTranslate(float dx, float dy) { foreach (var c in physics) { c.ux -= dx; c.uy -= dy; c.cx -= dx; c.cy -= dy; } }
+
+        /// <summary>Stops all physics motion: call it after moving the character somewhere else at once.</summary>
+        public void ResetPhysics()
+        {
+            foreach (var c in physics)
+            {
+                c.xOffset = c.xVelocity = c.yOffset = c.yVelocity = c.rotateOffset = c.rotateVelocity = c.scaleOffset = c.scaleVelocity = c.remaining = 0;
+                c.lastTime = time; c.reset = true;
+            }
         }
 
         public void SetSkin(string name)
@@ -132,6 +164,7 @@ namespace Osteon2D
             var order = new List<KeyValuePair<int, CacheItem>>();
             for (int i = 0; i < data.ik.Count; i++) order.Add(new KeyValuePair<int, CacheItem>(data.ik[i].order, new CacheItem { type = CacheType.Ik, index = i }));
             for (int i = 0; i < data.transforms.Count; i++) order.Add(new KeyValuePair<int, CacheItem>(data.transforms[i].order, new CacheItem { type = CacheType.Transform, index = i }));
+            for (int i = 0; i < data.physics.Count; i++) order.Add(new KeyValuePair<int, CacheItem>(data.physics[i].order, new CacheItem { type = CacheType.Physics, index = i }));
             // stable sort by order
             var sorted = new List<KeyValuePair<int, CacheItem>>();
             foreach (var item in order)
@@ -166,6 +199,17 @@ namespace Osteon2D
                         sortReset(bones[parent].children);
                         bones[child].sorted = true;
                     }
+                }
+                else if (c.type == CacheType.Physics)
+                {
+                    var cd = data.physics[c.index];
+                    bool act = bones[cd.bone].active && (!cd.skinRequired || skinHasConstraint(cd.name));
+                    physics[c.index].active = act;
+                    if (!act) continue;
+                    sortBone(cd.bone);
+                    cache.Add(c);
+                    sortReset(bones[cd.bone].children);
+                    bones[cd.bone].sorted = true;
                 }
                 else
                 {
@@ -207,6 +251,11 @@ namespace Osteon2D
                 var c = data.transforms[i]; var t = transforms[i];
                 t.mixRotate = c.mixRotate; t.mixX = c.mixX; t.mixY = c.mixY; t.mixScaleX = c.mixScaleX; t.mixScaleY = c.mixScaleY; t.mixShearY = c.mixShearY;
             }
+            for (int i = 0; i < physics.Length; i++)
+            {
+                var c = data.physics[i]; var p = physics[i];
+                p.inertia = c.inertia; p.strength = c.strength; p.damping = c.damping; p.massInverse = c.massInverse; p.wind = c.wind; p.gravity = c.gravity; p.mix = c.mix;
+            }
         }
 
         public void SetSlotsToSetupPose()
@@ -216,7 +265,7 @@ namespace Osteon2D
                 var s = slots[i]; var sd = data.slots[i];
                 drawOrder[i] = i;
                 s.color = sd.color; s.hasDark = sd.hasDark; s.dark = sd.dark;
-                if (s.attachment != sd.attachment) { s.deform = new float[0]; s.deformFor = null; }
+                s.deformFor = null; // the setup pose has no deform, whatever was shown before
                 s.attachment = sd.attachment;
                 s.sequenceIndex = -1;
             }
@@ -239,8 +288,90 @@ namespace Osteon2D
                     case CacheType.Bone: UpdateBone(bones[item.index], bones[item.index].x, bones[item.index].y, bones[item.index].rotation, bones[item.index].scaleX, bones[item.index].scaleY, bones[item.index].shearX, bones[item.index].shearY); break;
                     case CacheType.Ik: ApplyIk(item.index); break;
                     case CacheType.Transform: ApplyTransform(item.index); break;
+                    case CacheType.Physics: ApplyPhysics(item.index); break;
                 }
             }
+        }
+
+        // ---- physics: a spring and damper on one bone, in fixed steps ----
+
+        static void Limit(ref float dx, ref float dy, float max)
+        {
+            float l2 = dx * dx + dy * dy;
+            if (l2 > max * max && l2 > 0) { float s = max / M.Sqrt(l2); dx *= s; dy *= s; }
+        }
+
+        static void Spring(ref float offset, ref float velocity, float force, float strength, float mass, float step, float damp)
+        {
+            velocity += (force - offset * strength) * mass;
+            offset += velocity * step;
+            velocity *= damp;
+        }
+
+        void ApplyPhysics(int index)
+        {
+            var d = data.physics[index]; var c = physics[index];
+            if (!c.active) return;
+            var bone = bones[d.bone];
+            bool moveX = d.x > 0, moveY = d.y > 0, turns = d.rotate > 0 || d.shearX > 0, scales = d.scaleX > 0;
+            float length = data.bones[d.bone].length;
+            float armX = bone.a * length, armY = bone.c * length, arm = M.Sqrt(armX * armX + armY * armY);
+            bool angular = (turns || scales) && arm > 0.0001f;
+            float bx = bone.worldX, by = bone.worldY;
+            float delta = (float)(time - c.lastTime);
+            c.lastTime = time;
+            if (c.reset || delta < 0) c.reset = false;
+            else if (delta > 0)
+            {
+                float maxMove = d.limit * Math.Min(delta, 1f);
+                if (moveX || moveY)
+                {
+                    float dx = c.ux - bx, dy = c.uy - by;
+                    Limit(ref dx, ref dy, maxMove);
+                    if (moveX) c.xOffset += dx * c.inertia;
+                    if (moveY) c.yOffset += dy * c.inertia;
+                }
+                if (angular)
+                {
+                    float dx = c.cx - bx - armX, dy = c.cy - by - armY;
+                    Limit(ref dx, ref dy, maxMove);
+                    float px = armX + dx, py = armY + dy;
+                    if (turns) c.rotateOffset += M.Atan2(armX * py - armY * px, armX * px + armY * py) * c.inertia;
+                    if (scales) c.scaleOffset += ((px * armX + py * armY) / (arm * arm) - 1) * c.inertia;
+                }
+                c.remaining += Math.Min(delta, 1f);
+                float step = d.step > 0 ? d.step : 1f / 60, m = c.massInverse * step;
+                float damp = (float)Math.Pow(M.Clamp(c.damping, 0, 1), 60 * step);
+                float fx = c.wind * data.referenceScale * scaleX, fy = -c.gravity * data.referenceScale * scaleY;
+                float nx = arm > 0 ? armX / arm : 1, ny = arm > 0 ? armY / arm : 0;
+                float torque = angular ? (nx * fy - ny * fx) / arm : 0, stretch = angular ? (nx * fx + ny * fy) / arm : 0;
+                while (c.remaining >= step - 1e-4f)
+                {
+                    c.remaining -= step;
+                    if (moveX) Spring(ref c.xOffset, ref c.xVelocity, fx, c.strength, m, step, damp);
+                    if (moveY) Spring(ref c.yOffset, ref c.yVelocity, fy, c.strength, m, step, damp);
+                    if (turns) Spring(ref c.rotateOffset, ref c.rotateVelocity, torque, c.strength, m, step, damp);
+                    if (scales) Spring(ref c.scaleOffset, ref c.scaleVelocity, stretch, c.strength, m, step, damp);
+                }
+            }
+            c.ux = bx; c.uy = by; c.cx = bx + armX; c.cy = by + armY; // the pose without physics, for the next frame's motion
+            float mix = c.mix;
+            if (mix == 0) return;
+            if (moveX) bone.worldX += c.xOffset * mix * d.x;
+            if (moveY) bone.worldY += c.yOffset * mix * d.y;
+            if (angular)
+            {
+                float r = c.rotateOffset * mix * d.rotate;
+                if (r != 0)
+                {
+                    float cs = M.Cos(r), sn = M.Sin(r), a = bone.a, b = bone.b, cc = bone.c, dd = bone.d;
+                    bone.a = cs * a - sn * cc; bone.b = cs * b - sn * dd; bone.c = sn * a + cs * cc; bone.d = sn * b + cs * dd;
+                }
+                float sh = c.rotateOffset * mix * d.shearX;
+                if (sh != 0) { float cs = M.Cos(sh), sn = M.Sin(sh), a = bone.a, cc = bone.c; bone.a = cs * a - sn * cc; bone.c = sn * a + cs * cc; }
+                if (scales) { float s = 1 + c.scaleOffset * mix * d.scaleX; if (s > 0) { bone.a *= s; bone.c *= s; } }
+            }
+            UpdateAppliedTransform(bone);
         }
 
         // Parent matrix of a bone (the skeleton scale for the root).
@@ -336,6 +467,16 @@ namespace Osteon2D
             else { sx = 0; sy = ly; shy = 0; rot = 90 - M.Atan2Deg(rd, rb); }
         }
 
+        // The bone's world matrix in the space of the matrix (ma, mb, mc, md).
+        static void MulInv(Bone bone, float ma, float mb, float mc, float md, out float ra, out float rb, out float rc, out float rd)
+        {
+            float det = ma * md - mb * mc;
+            float id = M.Abs(det) < 1e-12f ? 0 : 1 / det;
+            float ia = md * id, ib = -mb * id, ic = -mc * id, idd = ma * id;
+            ra = ia * bone.a + ib * bone.c; rb = ia * bone.b + ib * bone.d;
+            rc = ic * bone.a + idd * bone.c; rd = ic * bone.b + idd * bone.d;
+        }
+
         /// <summary>Recomputes the applied local pose from the bone's current world transform.</summary>
         public void UpdateAppliedTransform(Bone bone)
         {
@@ -347,27 +488,19 @@ namespace Osteon2D
             bone.ax = (dx * pd - dy * pb) * pid;
             bone.ay = (dy * pa - dx * pc) * pid;
             float skX = scaleX, skY = scaleY;
-            float ra = 0, rb = 0, rc = 0, rd = 0;
-            Action<float, float, float, float> mulInv = (ma, mb, mc, md) =>
-            {
-                float det = ma * md - mb * mc;
-                float id = M.Abs(det) < 1e-12f ? 0 : 1 / det;
-                float ia = md * id, ib = -mb * id, ic = -mc * id, idd = ma * id;
-                ra = ia * bone.a + ib * bone.c; rb = ia * bone.b + ib * bone.d;
-                rc = ic * bone.a + idd * bone.c; rd = ic * bone.b + idd * bone.d;
-            };
+            float ra, rb, rc, rd;
             bone.ashearX = 0;
             Inherit mode = bone.parent < 0 ? Inherit.Normal : bone.inherit;
             float rot, sx, sy, shy;
             switch (mode)
             {
                 case Inherit.Normal:
-                    mulInv(pa, pb, pc, pd);
+                    MulInv(bone, pa, pb, pc, pd, out ra, out rb, out rc, out rd);
                     Decompose(ra, rb, rc, rd, out rot, out sx, out sy, out shy);
                     bone.arotation = rot; bone.ascaleX = sx; bone.ascaleY = sy; bone.ashearY = shy;
                     return;
                 case Inherit.OnlyTranslation:
-                    mulInv(skX, 0, 0, skY);
+                    MulInv(bone, skX, 0, 0, skY, out ra, out rb, out rc, out rd);
                     Decompose(ra, rb, rc, rd, out rot, out sx, out sy, out shy);
                     bone.arotation = rot; bone.ascaleX = sx; bone.ascaleY = sy; bone.ashearY = shy;
                     return;
@@ -383,7 +516,7 @@ namespace Osteon2D
                             prx = M.Atan2Deg(qc, qa);
                         }
                         else { qa = 0; qc = 0; prx = 90 - M.Atan2Deg(pd, pb); }
-                        mulInv(skX * qa, -skX * qb, skY * qc, skY * qd);
+                        MulInv(bone, skX * qa, -skX * qb, skY * qc, skY * qd, out ra, out rb, out rc, out rd);
                         Decompose(ra, rb, rc, rd, out rot, out sx, out sy, out shy);
                         bone.arotation = rot + prx; bone.ascaleX = sx; bone.ascaleY = sy; bone.ashearY = shy;
                         return;
@@ -405,7 +538,7 @@ namespace Osteon2D
                         if (bone.inherit == Inherit.NoScale && (pa * pd - pb * pc < 0) != ((skX < 0) != (skY < 0))) sgn = -1;
                         float zr = M.PI / 2 + M.Atan2(zc, za);
                         float zb = M.Cos(zr) * sgn, zd = M.Sin(zr) * sgn;
-                        mulInv(skX * za, skX * zb, skY * zc, skY * zd);
+                        MulInv(bone, skX * za, skX * zb, skY * zc, skY * zd, out ra, out rb, out rc, out rd);
                         float shx;
                         Decompose(ra, rb, rc, rd, out shx, out sx, out sy, out shy);
                         bone.arotation = r * M.RadDeg; bone.ashearX = shx; bone.ascaleX = sx; bone.ascaleY = sy; bone.ashearY = shy;
@@ -712,10 +845,11 @@ namespace Osteon2D
             {
                 float hw = att.width / 2 * att.scaleX, hh = att.height / 2 * att.scaleY;
                 float c = M.CosDeg(att.rotation), s = M.SinDeg(att.rotation);
-                float[] pts = { -hw, -hh, -hw, hh, hw, hh, hw, -hh };
+                outV[0] = outV[2] = -hw; outV[4] = outV[6] = hw;
+                outV[1] = outV[7] = -hh; outV[3] = outV[5] = hh;
                 for (int i = 0; i < 8; i += 2)
                 {
-                    float lx = pts[i] * c - pts[i + 1] * s + att.x, ly = pts[i] * s + pts[i + 1] * c + att.y;
+                    float lx = outV[i] * c - outV[i + 1] * s + att.x, ly = outV[i] * s + outV[i + 1] * c + att.y;
                     outV[i] = lx * bone.a + ly * bone.b + bone.worldX;
                     outV[i + 1] = lx * bone.c + ly * bone.d + bone.worldY;
                 }

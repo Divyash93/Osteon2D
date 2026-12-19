@@ -9,7 +9,7 @@
 namespace osteon {
 
 namespace {
-constexpr size_t kMaxStates = 4096, kMaxParams = 4096, kMaxTransitions = 16384, kMaxConditions = 256;
+constexpr size_t kMaxStates = 4096, kMaxParams = 4096, kMaxTransitions = 16384, kMaxConditions = 256, kMaxBlendClips = 64;
 constexpr float kMaxMix = 60, kMaxSpeed = 100;
 } // namespace
 
@@ -31,7 +31,7 @@ int StateMachine::entryState() const {
     return e >= 0 ? e : 0;
 }
 
-void StateMachine::renameState(const std::string& from, const std::string& to) {
+void StateMachine::renameState(std::string from, std::string to) {
     if (from == to) return;
     for (SmState& s : states) if (s.name == from) s.name = to;
     for (SmTransition& t : transitions) {
@@ -41,15 +41,19 @@ void StateMachine::renameState(const std::string& from, const std::string& to) {
     if (entry == from) entry = to;
 }
 
-void StateMachine::renameParam(const std::string& from, const std::string& to) {
+void StateMachine::renameParam(std::string from, std::string to) {
     if (from == to) return;
     for (SmParam& p : params) if (p.name == from) p.name = to;
+    for (SmState& s : states) if (s.blendParam == from) s.blendParam = to;
     for (SmTransition& t : transitions)
         for (SmCondition& c : t.conditions) if (c.param == from) c.param = to;
 }
 
-void StateMachine::renameAnimation(const std::string& from, const std::string& to) {
-    for (SmState& s : states) if (s.animation == from) s.animation = to;
+void StateMachine::renameAnimation(std::string from, std::string to) {
+    for (SmState& s : states) {
+        if (s.animation == from) s.animation = to;
+        for (SmState::Clip& c : s.blend) if (c.animation == from) c.animation = to;
+    }
 }
 
 void StateMachine::removeState(int index) {
@@ -66,6 +70,7 @@ void StateMachine::removeParam(int index) {
     if (index < 0 || index >= (int)params.size()) return;
     const std::string name = params[index].name;
     params.erase(params.begin() + index);
+    for (SmState& s : states) if (s.blendParam == name) s.blendParam.clear();
     for (SmTransition& t : transitions)
         t.conditions.erase(std::remove_if(t.conditions.begin(), t.conditions.end(), [&](const SmCondition& c) { return c.param == name; }),
                            t.conditions.end());
@@ -136,6 +141,14 @@ bool validateStateMachine(const StateMachine& m, std::string& error) {
     std::set<std::string> names;
     for (const SmState& s : m.states) {
         if (s.name.empty()) { error = "A state has no name"; return false; }
+        if (s.blend.size() > kMaxBlendClips) { error = "State \"" + s.name + "\" blends too many animations"; return false; }
+        for (const SmState::Clip& c : s.blend)
+            if (!std::isfinite(c.at)) { error = "State \"" + s.name + "\" has a bad number"; return false; }
+        if (!s.blendParam.empty()) {
+            const int p = m.findParam(s.blendParam);
+            if (p < 0) { error = "State \"" + s.name + "\" blends by the unknown parameter \"" + s.blendParam + "\""; return false; }
+            if (m.params[p].type != SmParamType::Float && m.params[p].type != SmParamType::Int) { error = "State \"" + s.name + "\" must blend by a float or int parameter"; return false; }
+        }
         if (!names.insert(s.name).second) { error = "Two states are named \"" + s.name + "\""; return false; }
         if (!std::isfinite(s.speed) || !std::isfinite(s.x) || !std::isfinite(s.y)) { error = "State \"" + s.name + "\" has a bad number"; return false; }
     }
@@ -170,8 +183,14 @@ std::string writeStateMachine(const StateMachine& m, bool pretty, bool mixTable)
     j["parameters"] = nlohmann::json::array();
     for (const SmParam& p : m.params) j["parameters"].push_back({{"name", p.name}, {"type", smParamTypeName(p.type)}, {"default", p.def}});
     j["states"] = nlohmann::json::array();
-    for (const SmState& s : m.states)
-        j["states"].push_back({{"name", s.name}, {"animation", s.animation}, {"loop", s.loop}, {"speed", s.speed}, {"x", s.x}, {"y", s.y}});
+    for (const SmState& s : m.states) {
+        nlohmann::json js = {{"name", s.name}, {"animation", s.animation}, {"loop", s.loop}, {"speed", s.speed}, {"x", s.x}, {"y", s.y}};
+        if (s.isBlend()) {
+            js["blendParameter"] = s.blendParam;
+            for (const SmState::Clip& c : s.blend) js["blend"].push_back({{"animation", c.animation}, {"at", c.at}});
+        }
+        j["states"].push_back(js);
+    }
     j["transitions"] = nlohmann::json::array();
     for (const SmTransition& t : m.transitions) {
         nlohmann::json jt;
@@ -196,7 +215,38 @@ std::string writeStateMachine(const StateMachine& m, bool pretty, bool mixTable)
     return j.dump(pretty ? 2 : -1);
 }
 
-bool readStateMachine(const std::string& text, StateMachine& out, std::string& error) {
+void repairStateMachine(StateMachine& m) {
+    std::set<std::string> used, lost;
+    auto note = [&](const std::string& name) { (m.findState(name) < 0 ? lost : used).insert(name); };
+    if (!m.entry.empty()) note(m.entry);
+    for (const SmTransition& t : m.transitions) {
+        if (!t.anyState) note(t.from);
+        note(t.to);
+    }
+    if (!lost.empty()) {
+        std::vector<std::string> loose;
+        for (const SmState& s : m.states) if (!used.count(s.name)) loose.push_back(s.name);
+        if (lost.size() == 1 && loose.size() == 1) m.renameState(*lost.begin(), loose[0]);
+        m.transitions.erase(std::remove_if(m.transitions.begin(), m.transitions.end(),
+                                           [&](const SmTransition& t) { return m.findState(t.to) < 0 || (!t.anyState && m.findState(t.from) < 0); }),
+                            m.transitions.end());
+        if (m.findState(m.entry) < 0) m.entry = m.states.empty() ? std::string() : m.states[0].name;
+    }
+    for (SmState& s : m.states) {
+        const int p = m.findParam(s.blendParam);
+        if (p < 0 || (m.params[p].type != SmParamType::Float && m.params[p].type != SmParamType::Int)) s.blendParam.clear();
+    }
+    for (const SmTransition& t : m.transitions)
+        for (const SmCondition& c : t.conditions) {
+            if (c.param.empty() || m.findParam(c.param) >= 0) continue;
+            SmParam p;
+            p.name = c.param;
+            p.type = c.op == SmOp::Triggered ? SmParamType::Trigger : c.op == SmOp::IsTrue || c.op == SmOp::IsFalse ? SmParamType::Bool : SmParamType::Float;
+            m.params.push_back(p);
+        }
+}
+
+bool readStateMachine(const std::string& text, StateMachine& out, std::string& error, bool repair) {
     using nlohmann::json;
     try {
         const json j = json::parse(text);
@@ -259,6 +309,12 @@ bool readStateMachine(const std::string& text, StateMachine& out, std::string& e
             s.animation = str(js, "animation", false);
             s.loop = flag(js, "loop", true);
             s.speed = std::clamp(num(js, "speed", 1), 0.0f, kMaxSpeed);
+            for (const json& jc : list(js, "blend")) {
+                if (!jc.is_object()) bad("A blend clip must be an object");
+                s.blend.push_back({str(jc, "animation", true), num(jc, "at", 0)});
+                if (s.blend.size() > kMaxBlendClips) bad("Too many blended animations");
+            }
+            if (s.isBlend()) s.blendParam = str(js, "blendParameter", false);
             s.x = num(js, "x", 0);
             s.y = num(js, "y", 0);
             m.states.push_back(s);
@@ -292,6 +348,7 @@ bool readStateMachine(const std::string& text, StateMachine& out, std::string& e
             m.transitions.push_back(std::move(t));
             if (m.transitions.size() > kMaxTransitions) bad("Too many transitions");
         }
+        if (repair) repairStateMachine(m);
         if (!validateStateMachine(m, error)) return false;
         out = std::move(m);
         return true;
@@ -329,27 +386,55 @@ int applyMixTable(const StateMachine& m, AnimationState& st) {
     return n;
 }
 
-void poseTransition(const SkeletonData& d, Skeleton& sk, int fromAnim, bool fromLoop, float fromTime, float fromSpeed,
-                    int toAnim, bool toLoop, float toSpeed, float mix, float t) {
-    if (fromAnim >= (int)d.animations.size()) fromAnim = -1;
-    if (toAnim >= (int)d.animations.size()) toAnim = -1;
+static void poseStates(const SkeletonData& d, Skeleton& sk, const SmState& from, float fromValue, float fromTime, const SmState& to, float toValue, float mix, float t) {
     AnimationState st(&d);
-    auto a = st.setAnimation(0, fromAnim, fromLoop);
-    a->trackTime = a->lastTime = std::max(0.0f, fromTime + t * fromSpeed);
-    auto b = st.setAnimation(0, toAnim, toLoop);
-    b->trackTime = b->lastTime = std::max(0.0f, t * toSpeed);
+    auto a = playState(st, from, fromValue);
+    a->trackTime = a->lastTime = std::max(0.0f, fromTime + t * from.speed);
+    auto b = playState(st, to, toValue);
+    b->from = a;
+    b->trackTime = b->lastTime = std::max(0.0f, t * to.speed);
     b->mixDuration = std::max(0.0f, mix);
     b->mixTime = std::max(0.0f, t);
     if (b->mixTime >= b->mixDuration) b->from.reset();
     sk.setToSetupPose();
-    if (toAnim < 0 && b->from && fromAnim >= 0) {
-        // No target animation: fade the from pose out toward the setup pose.
-        const float w = 1 - std::clamp(b->mixTime / std::max(1e-6f, b->mixDuration), 0.0f, 1.0f);
-        const Animation& fa = d.animations[fromAnim];
-        applyAnimation(fa, sk, -1, a->trackTime, fromLoop, nullptr, w, MixBlend::First);
-        return;
-    }
     st.apply(sk);
+}
+
+void poseTransition(const SkeletonData& d, Skeleton& sk, int fromAnim, bool fromLoop, float fromTime, float fromSpeed,
+                    int toAnim, bool toLoop, float toSpeed, float mix, float t) {
+    if (fromAnim >= (int)d.animations.size()) fromAnim = -1;
+    if (toAnim >= (int)d.animations.size()) toAnim = -1;
+    SmState from, to;
+    if (fromAnim >= 0) from.animation = d.animations[fromAnim].name;
+    if (toAnim >= 0) to.animation = d.animations[toAnim].name;
+    from.loop = fromLoop; from.speed = fromSpeed;
+    to.loop = toLoop; to.speed = toSpeed;
+    poseStates(d, sk, from, 0, fromTime, to, 0, mix, t);
+}
+
+void poseTransition(const SkeletonData& d, Skeleton& sk, const StateMachine& m, int fromState, float fromTime, int toState, float mix, float t) {
+    auto state = [&](int i) { return i >= 0 && i < (int)m.states.size() ? m.states[i] : SmState(); };
+    const SmState from = state(fromState), to = state(toState);
+    poseStates(d, sk, from, paramDefault(m, from.blendParam), fromTime, to, paramDefault(m, to.blendParam), mix, t);
+}
+
+float paramDefault(const StateMachine& m, const std::string& name) {
+    const int p = m.findParam(name);
+    return p >= 0 ? m.params[p].def : 0;
+}
+
+float stateDuration(const SkeletonData& d, const StateMachine& m, int state) {
+    if (state < 0 || state >= (int)m.states.size()) return 0;
+    AnimationState st(&d);
+    return st.entryDuration(*playState(st, m.states[state], paramDefault(m, m.states[state].blendParam)));
+}
+
+std::shared_ptr<AnimationState::Entry> playState(AnimationState& st, const SmState& s, float value) {
+    auto find = [&](const std::string& name) { return st.data ? st.data->findAnimation(name) : -1; };
+    if (!s.isBlend()) return st.setAnimation(0, find(s.animation), s.loop);
+    std::vector<AnimationState::Entry::BlendClip> clips;
+    for (const SmState::Clip& c : s.blend) clips.push_back({find(c.animation), c.at});
+    return st.setBlend(0, std::move(clips), value, s.loop);
 }
 
 float StateMachineRunner::value(const std::string& name) const {
@@ -370,7 +455,8 @@ void StateMachineRunner::reset() {
     transitionTo.clear();
     progress = -1;
     time = 0;
-    prevTime = -1;
+    phase = 0;
+    prevPhase = -1;
     taken = 0;
     started = false;
 }
@@ -401,20 +487,17 @@ bool StateMachineRunner::conditionsPass(const SmTransition& t) const {
     return true;
 }
 
-bool StateMachineRunner::exitTimeReached(const SmTransition& t, const SmState& s, const AnimationState& st) const {
-    const int ai = st.data ? st.data->findAnimation(s.animation) : -1;
-    const float dur = ai >= 0 ? st.data->animations[ai].duration() : 0;
-    if (dur <= 0) return true;
-    const float n = time / dur, pn = prevTime / dur;
-    if (!s.loop) return n >= t.exitTime;
+bool StateMachineRunner::exitTimeReached(const SmTransition& t, const SmState& s) const {
+    if (phase < 0) return true;
+    if (!s.loop) return phase >= t.exitTime;
     // Looping: each pass through the exit fraction counts (0.75 is reached at 0.75, 1.75, 2.75 ...).
-    return std::floor(n - t.exitTime) > std::floor(pn - t.exitTime);
+    if (phase < t.exitTime) return false; // an exit time of 1 is the end of the first pass, not its start
+    return std::floor(phase - t.exitTime) > std::floor(prevPhase - t.exitTime);
 }
 
 void StateMachineRunner::enter(int stateIndex, int transitionIndex, AnimationState& st) {
     const SmState& s = machine->states[stateIndex];
-    const int ai = st.data ? st.data->findAnimation(s.animation) : -1;
-    auto e = st.setAnimation(0, ai, s.loop);
+    auto e = playState(st, s, value(s.blendParam));
     e->timeScale = s.speed;
     e->mixDuration = transitionIndex >= 0 ? std::max(0.0f, machine->transitions[transitionIndex].mix) : 0;
     if (e->mixDuration <= 0) e->from.reset();
@@ -431,7 +514,8 @@ void StateMachineRunner::enter(int stateIndex, int transitionIndex, AnimationSta
     previous = current;
     current = s.name;
     time = 0;
-    prevTime = -1e-6f; // just before the start, so an exit time of 0 counts on the first update
+    phase = 0;
+    prevPhase = -1e-6f; // just before the start, so an exit time of 0 counts on the first update
     if (transitionIndex >= 0) taken++;
 }
 
@@ -446,15 +530,15 @@ void StateMachineRunner::update(float delta, AnimationState& st) {
         enter(e, -1, st);
         started = true;
         cur = e;
-        prevTime = -1e-6f;
-        st.update(delta);
-        time = st.tracks[0]->trackTime;
     } else {
-        st.update(delta);
-        prevTime = time;
-        time = st.tracks[0]->trackTime;
+        if (m.states[cur].isBlend()) st.setBlendValue(*st.tracks[0], value(m.states[cur].blendParam));
+        prevPhase = phase < 0 ? 0 : phase;
     }
+    st.update(delta);
     const auto& e = st.tracks[0];
+    time = e->trackTime;
+    const float length = st.entryDuration(*e);
+    phase = length > 0 ? time / length : -1;
     if (transition >= 0) {
         if (e->from && e->mixDuration > 0) progress = std::clamp(e->mixTime / e->mixDuration, 0.0f, 1.0f);
         else { transition = -1; progress = -1; }
@@ -470,7 +554,7 @@ void StateMachineRunner::update(float delta, AnimationState& st) {
             if (pass == 0 ? !t.anyState : (t.anyState || t.from != current)) continue;
             const int to = m.findState(t.to);
             if (to < 0 || (t.anyState && to == cur)) continue;
-            if (t.hasExitTime && !exitTimeReached(t, s, st)) continue;
+            if (t.hasExitTime && !exitTimeReached(t, s)) continue;
             if (!conditionsPass(t)) continue;
             for (const SmCondition& c : t.conditions)
                 if (c.op == SmOp::Triggered) values[c.param] = 0; // a trigger is used up by the transition it fires

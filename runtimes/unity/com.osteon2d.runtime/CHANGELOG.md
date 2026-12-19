@@ -2,8 +2,16 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-19
 ### Added
-- Characters exported with Osteon2D's File > Export to Game Engine set themselves up: a Skeleton Data asset and a ready prefab are created next to the files (`OsteonAutoSetup`). Later exports refresh the data asset and keep the prefab.
+- State machines made in Osteon2D (`<name>.states.json`): `useStateMachine`, `SetBool`, `SetFloat`, `SetInt`, `SetTrigger`, `StateEntered`, `StateExited`.
+- 1D blends (`SetBlend`, `SetBlendValue`), bone masks (`SetTrackMask`), additive tracks (`SetTrackAdditive`) and fading a track out (`SetEmpty`).
+- Physics constraints, with `movementPhysics` and `ResetPhysics`.
+- `AnimationCompleted` event.
+
+### Changed
+- Crossfades blend the whole pose, also when one is cut short by another: no more jumps.
+- Playing an animation no longer makes garbage memory each frame.
 
 ## [0.3.0] - 2026-12-18
 ### Added

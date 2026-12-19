@@ -5,6 +5,7 @@ namespace osteon {
 
 namespace {
 
+constexpr float STEP_SLACK = 1e-4f; // a step that is due within this time runs now, so rounding does not move it to the next frame
 constexpr float MAX_DELTA = 1.0f; // seconds simulated per update at most (large jumps are dropped)
 
 void resetState(PhysicsConstraint& c, float time) {
@@ -87,7 +88,7 @@ void applyPhysics(Skeleton& sk, int index, Physics mode) {
             float ux = arm > 0 ? armX / arm : 1, uy = arm > 0 ? armY / arm : 0;
             float torque = angular ? (ux * fy - uy * fx) / arm : 0;
             float stretch = angular ? (ux * fx + uy * fy) / arm : 0;
-            while (c.remaining >= step) {
+            while (c.remaining >= step - STEP_SLACK) {
                 c.remaining -= step;
                 if (moveX) {
                     c.xVelocity += (fx - c.xOffset * k) * m;

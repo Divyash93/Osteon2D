@@ -20,7 +20,8 @@
  *     osteon_animation_state_set_animation_by_name(state, 0, "walk", 1);
  *     osteon_mesh_builder* builder = osteon_mesh_builder_create(atlas);
  *     every frame:
- *         osteon_animation_state_update(state, dt);
+ *         osteon_animation_state_update(state, dt);   // or osteon_state_machine_runner_update(runner, dt, state)
+ *         osteon_skeleton_update(sk, dt);             // the clock of physics constraints
  *         osteon_skeleton_set_to_setup_pose(sk);
  *         osteon_animation_state_apply(state, sk);
  *         osteon_skeleton_update_world_transform(sk);
@@ -35,7 +36,7 @@
 extern "C" {
 #endif
 
-#define OSTEON_VERSION "0.3.0"
+#define OSTEON_VERSION "0.3.1"
 
 enum { OSTEON_INHERIT_NORMAL, OSTEON_INHERIT_ONLY_TRANSLATION, OSTEON_INHERIT_NO_ROTATION_OR_REFLECTION, OSTEON_INHERIT_NO_SCALE,
        OSTEON_INHERIT_NO_SCALE_OR_REFLECTION };
@@ -46,7 +47,9 @@ enum { OSTEON_CURVE_LINEAR, OSTEON_CURVE_STEPPED, OSTEON_CURVE_BEZIER };
 enum { OSTEON_TL_ROTATE, OSTEON_TL_TRANSLATE, OSTEON_TL_TRANSLATE_X, OSTEON_TL_TRANSLATE_Y, OSTEON_TL_SCALE, OSTEON_TL_SCALE_X,
        OSTEON_TL_SCALE_Y, OSTEON_TL_SHEAR, OSTEON_TL_SHEAR_X, OSTEON_TL_SHEAR_Y, OSTEON_TL_INHERIT, OSTEON_TL_ATTACHMENT,
        OSTEON_TL_RGBA, OSTEON_TL_RGB, OSTEON_TL_ALPHA, OSTEON_TL_RGBA2, OSTEON_TL_RGB2, OSTEON_TL_DEFORM, OSTEON_TL_SEQUENCE,
-       OSTEON_TL_DRAW_ORDER, OSTEON_TL_EVENT, OSTEON_TL_IK, OSTEON_TL_TRANSFORM };
+       OSTEON_TL_DRAW_ORDER, OSTEON_TL_EVENT, OSTEON_TL_IK, OSTEON_TL_TRANSFORM, OSTEON_TL_PHYSICS_INERTIA, OSTEON_TL_PHYSICS_STRENGTH,
+       OSTEON_TL_PHYSICS_DAMPING, OSTEON_TL_PHYSICS_MASS, OSTEON_TL_PHYSICS_WIND, OSTEON_TL_PHYSICS_GRAVITY, OSTEON_TL_PHYSICS_MIX,
+       OSTEON_TL_PHYSICS_RESET };
 enum { OSTEON_MIX_SETUP, OSTEON_MIX_FIRST, OSTEON_MIX_REPLACE, OSTEON_MIX_ADD };
 
 typedef struct osteon_color { float r, g, b, a; } osteon_color;
@@ -97,6 +100,13 @@ typedef struct osteon_transform_data {
     int relative, local;
 } osteon_transform_data;
 
+typedef struct osteon_physics_data {
+    const char* name; int order, skin_required, bone;
+    float x, y, rotate, scale_x, shear_x, limit, step;                        /* what moves and how much; step: seconds per step */
+    float inertia, strength, damping, mass_inverse, wind, gravity, mix;
+    int global[7];  /* 1: that property (in the order above) follows the animation row for all constraints */
+} osteon_physics_data;
+
 typedef struct osteon_key {
     float time; float v[7]; int curve; float* bezier; int bezier_count; const char* sval; const char* sval2;
     float* deform; int* draw_order; int flag1, flag2, flag3, int_value; float volume, balance;
@@ -117,6 +127,7 @@ typedef struct osteon_skeleton_data {
     osteon_animation* animations; int animations_count;
     osteon_ik_data* ik; int ik_count;
     osteon_transform_data* transforms; int transforms_count;
+    osteon_physics_data* physics; int physics_count; float reference_scale;
     const char** warnings; int warnings_count; /* things in the file this runtime skipped */
     void** allocs_; int allocs_count_, allocs_capacity_; int warnings_capacity_;
 } osteon_skeleton_data;
@@ -150,15 +161,21 @@ typedef struct osteon_slot {
 
 typedef struct osteon_ik_state { float mix, softness; int bend_direction, compress, stretch, active; } osteon_ik_state;
 typedef struct osteon_transform_state { float mix_rotate, mix_x, mix_y, mix_scale_x, mix_scale_y, mix_shear_y; int active; } osteon_transform_state;
+typedef struct osteon_physics_state {
+    float inertia, strength, damping, mass_inverse, wind, gravity, mix; int active, reset;
+    float ux, uy, cx, cy, x_offset, x_velocity, y_offset, y_velocity, rotate_offset, rotate_velocity, scale_offset, scale_velocity, remaining;
+    double last_time;
+} osteon_physics_state;
 
 typedef struct osteon_skeleton {
     const osteon_skeleton_data* data;
     osteon_bone* bones; int bones_count;
     osteon_slot* slots; int slots_count;
     int* draw_order;
-    osteon_ik_state* ik; osteon_transform_state* transforms;
+    osteon_ik_state* ik; osteon_transform_state* transforms; osteon_physics_state* physics;
+    double time; /* the clock physics constraints run on; osteon_skeleton_update moves it */
     int skin; float x, y, scale_x, scale_y; osteon_color color;
-    int* cache_; int cache_count_;
+    int* cache_; int cache_count_, cache_capacity_;
 } osteon_skeleton;
 
 osteon_skeleton* osteon_skeleton_create(const osteon_skeleton_data* data);
@@ -168,7 +185,13 @@ void osteon_skeleton_update_cache(osteon_skeleton* sk);                       /*
 void osteon_skeleton_set_to_setup_pose(osteon_skeleton* sk);
 void osteon_skeleton_set_bones_to_setup_pose(osteon_skeleton* sk);
 void osteon_skeleton_set_slots_to_setup_pose(osteon_skeleton* sk);
+/* Moves the physics clock on by delta seconds, once per frame. Without it physics constraints stay still. */
+void osteon_skeleton_update(osteon_skeleton* sk, float delta);
 void osteon_skeleton_update_world_transform(osteon_skeleton* sk);
+/* The game moved the character by (dx, dy) skeleton units (y up): hair and clothes swing. Call it before the world transform. */
+void osteon_skeleton_physics_translate(osteon_skeleton* sk, float dx, float dy);
+/* Stops all physics motion: call it after putting the character somewhere else at once. */
+void osteon_skeleton_reset_physics(osteon_skeleton* sk);
 osteon_attachment* osteon_skeleton_attachment_for(const osteon_skeleton* sk, const osteon_slot* slot);
 /* Number of floats osteon_skeleton_world_vertices writes for an attachment (8 for a region, 0 if not drawable). */
 int osteon_skeleton_world_vertices_length(const osteon_skeleton* sk, const osteon_slot* slot, const osteon_attachment* att);
@@ -199,20 +222,37 @@ typedef struct osteon_event_list { osteon_event* items; int count, capacity; } o
 void osteon_animation_apply(const osteon_animation* anim, osteon_skeleton* sk, float last_time, float time, int loop,
                             osteon_event_list* events, float alpha, int blend);
 
+/* The same, for some bones only: mask has one byte per bone (osteon_bone_mask fills it); draw order and constraint keys are left out. */
+void osteon_animation_apply_masked(const osteon_animation* anim, osteon_skeleton* sk, float last_time, float time, int loop,
+                                   osteon_event_list* events, float alpha, int blend, const unsigned char* mask);
+/* out (data->bones_count bytes): 1 for each named bone and, with children, every bone below it. */
+void osteon_bone_mask(const osteon_skeleton_data* data, const char* const* bones, int count, int children, unsigned char* out);
+
 typedef struct osteon_track_entry {
-    int animation, loop; float track_time, last_time, time_scale, alpha, mix_time, mix_duration, delay, animation_start, animation_end;
+    int animation, loop; /* animation -1: an empty entry, to fade a track out */
+    float track_time, last_time, time_scale, alpha, mix_time, mix_duration, delay, animation_start, animation_end;
     struct osteon_track_entry* from; struct osteon_track_entry* next;
+    int* blend_animations; float* blend_at; int blend_count; float blend_value; /* a 1D blend; see osteon_animation_state_set_blend */
+    float* mix_turns_; float* blend_turns_; int blend_pair_, started_;
 } osteon_track_entry;
+
+/* One clip of a 1D blend: the animation plays alone when the blend's value is at. */
+typedef struct osteon_blend_clip { const char* animation; float at; } osteon_blend_clip;
 
 struct osteon_animation_state;
 typedef void (*osteon_event_callback)(struct osteon_animation_state* state, int track, const osteon_event* event, void* user_data);
+typedef void (*osteon_complete_callback)(struct osteon_animation_state* state, int track, const osteon_track_entry* entry, void* user_data);
 
 typedef struct osteon_animation_state {
     const osteon_skeleton_data* data; float time_scale, default_mix;
     osteon_track_entry** tracks; int tracks_count;
     osteon_event_callback on_event; void* user_data;
+    /* Called when a track's animation reaches its end: once for one that does not loop, every pass for one that does. */
+    osteon_complete_callback on_complete;
     float* mixes_; int mixes_count_, mixes_capacity_; /* from, to, duration */
     osteon_event_list events_;
+    struct osteon__track_options* options_; int options_count_;
+    struct osteon__pose* poses_[4]; /* base, mixed, blend start, blend low */
 } osteon_animation_state;
 
 osteon_animation_state* osteon_animation_state_create(const osteon_skeleton_data* data);
@@ -222,10 +262,69 @@ void osteon_animation_state_set_mix(osteon_animation_state* state, const char* f
 osteon_track_entry* osteon_animation_state_set_animation(osteon_animation_state* state, int track, int animation, int loop);
 osteon_track_entry* osteon_animation_state_set_animation_by_name(osteon_animation_state* state, int track, const char* name, int loop);
 osteon_track_entry* osteon_animation_state_add_animation_by_name(osteon_animation_state* state, int track, const char* name, int loop, float delay);
+/* Fades the track out over mix seconds, back to the pose of the tracks below it (the setup pose for track 0). */
+osteon_track_entry* osteon_animation_state_set_empty(osteon_animation_state* state, int track, float mix);
+/* Plays a 1D blend, for example idle at 0, walk at 1 and run at 3: the two clips around value are mixed and kept in step. */
+osteon_track_entry* osteon_animation_state_set_blend(osteon_animation_state* state, int track, const osteon_blend_clip* clips, int count, float value, int loop);
+/* Moves a blend to another value, keeping its place in the cycle. */
+void osteon_animation_state_set_blend_value(osteon_animation_state* state, osteon_track_entry* entry, float value);
+/* How long one pass of the entry lasts now, in seconds. */
+float osteon_animation_state_entry_duration(const osteon_animation_state* state, const osteon_track_entry* entry);
+/* An additive track adds its animations to the tracks below instead of replacing them (breathing, recoil). */
+void osteon_animation_state_set_track_additive(osteon_animation_state* state, int track, int additive);
+/* Limits a track to the named bones, everything below them and the slots on them. count 0: all bones. Stays when the animation changes. */
+void osteon_animation_state_set_track_mask(osteon_animation_state* state, int track, const char* const* bones, int count);
 void osteon_animation_state_clear_track(osteon_animation_state* state, int track);
 void osteon_animation_state_clear_tracks(osteon_animation_state* state);
 void osteon_animation_state_update(osteon_animation_state* state, float delta);
 void osteon_animation_state_apply(osteon_animation_state* state, osteon_skeleton* sk);
+
+/* ------------------------------------------------------------------ state machines (<name>.states.json) */
+
+typedef struct osteon_sm_parameter { const char* name; const char* type; float default_value; } osteon_sm_parameter;
+typedef struct osteon_sm_state {
+    const char* name; const char* animation; int loop; float speed; const char* blend_parameter; osteon_blend_clip* blend; int blend_count;
+} osteon_sm_state;
+typedef struct osteon_sm_condition { const char* param; const char* op; float value; } osteon_sm_condition;
+typedef struct osteon_sm_transition {
+    int any_state; const char* from; const char* to; int has_exit_time; float exit_time, mix; int interruptible;
+    osteon_sm_condition* conditions; int conditions_count;
+} osteon_sm_transition;
+typedef struct osteon_state_machine {
+    const char* entry;
+    osteon_sm_parameter* parameters; int parameters_count;
+    osteon_sm_state* states; int states_count;
+    osteon_sm_transition* transitions; int transitions_count;
+    osteon_skeleton_data* memory_;
+} osteon_state_machine;
+
+/* Loads a state machine (File > Export in the editor). Returns NULL on failure and writes the reason to error (may be NULL). */
+osteon_state_machine* osteon_state_machine_load_json(const char* json, size_t length, char* error, size_t error_size);
+osteon_state_machine* osteon_state_machine_load_file(const char* path, char* error, size_t error_size);
+void osteon_state_machine_free(osteon_state_machine* machine);
+
+struct osteon_state_machine_runner;
+typedef void (*osteon_state_callback)(struct osteon_state_machine_runner* runner, const char* state, void* user_data);
+
+/* Plays a state machine on track 0 of an animation state. Set parameters, then call osteon_state_machine_runner_update
+ * instead of osteon_animation_state_update. */
+typedef struct osteon_state_machine_runner {
+    const osteon_state_machine* machine;
+    const char* current_state; const char* previous_state; /* "" before the first update */
+    osteon_state_callback on_enter, on_exit; void* user_data;
+    float* values_; const osteon_sm_transition* transition_; float phase_, prev_phase_; int started_;
+} osteon_state_machine_runner;
+
+osteon_state_machine_runner* osteon_state_machine_runner_create(const osteon_state_machine* machine);
+void osteon_state_machine_runner_free(osteon_state_machine_runner* runner);
+/* Parameter defaults, triggers unset, and back to the entry state on the next update. */
+void osteon_state_machine_runner_reset(osteon_state_machine_runner* runner);
+/* These return 0 when the machine has no parameter of that name. Numbers: whole ones for int parameters. */
+int osteon_state_machine_runner_set_bool(osteon_state_machine_runner* runner, const char* name, int value);
+int osteon_state_machine_runner_set_number(osteon_state_machine_runner* runner, const char* name, float value);
+int osteon_state_machine_runner_set_trigger(osteon_state_machine_runner* runner, const char* name);
+float osteon_state_machine_runner_value(const osteon_state_machine_runner* runner, const char* name);
+void osteon_state_machine_runner_update(osteon_state_machine_runner* runner, float delta, osteon_animation_state* state);
 
 /* ------------------------------------------------------------------ atlas */
 
@@ -797,6 +896,24 @@ static void osteon__read_animation(osteon_skeleton_data* d, osteon_animation* an
             }
         }
     }
+    if (osteon__jis_obj(m = osteon__jget(aj, "physics"))) {
+        static const char* const PHYS[] = {"inertia", "strength", "damping", "mass", "wind", "gravity", "mix"};
+        static const float DPHYS[] = {1, 0, 1, 1, 0, 0, 1};
+        for (i = 0; i < m->n; i++) {
+            int idx = -1, c, k, p;
+            const osteon__jv* pm = &m->items[i];
+            for (c = 0; c < d->physics_count; c++) if (!strcmp(d->physics[c].name, m->keys[i])) idx = c;
+            if (!*m->keys[i]) idx = -1; /* an empty name is the row for all */
+            else if (idx < 0) continue;
+            if (!osteon__jis_obj(pm)) continue;
+            for (k = 0; k < pm->n; k++) {
+                if (!strcmp(pm->keys[k], "reset")) { osteon__curve_timeline(d, &list, OSTEON_TL_PHYSICS_RESET, idx, &pm->items[k], V, D0, 0); continue; }
+                for (p = 0; p < 7 && strcmp(PHYS[p], pm->keys[k]); p++) { }
+                if (p < 7) osteon__curve_timeline(d, &list, OSTEON_TL_PHYSICS_INERTIA + p, idx, &pm->items[k], V, &DPHYS[p], 1);
+                else osteon__warn(d, "Unsupported physics timeline ", pm->keys[k], NULL);
+            }
+        }
+    }
     /* Deform lives under "attachments" (4.2) or "deform" (4.0/4.1): skin -> slot -> attachment. */
     for (dk = 0; dk < 2; dk++) {
         int s, sl, at;
@@ -907,6 +1024,7 @@ static int osteon__load(osteon_skeleton_data* d, const osteon__jv* root, char* e
     d->name = "skeleton";
     d->version = osteon__dstr(d, osteon__jstr(sk, "spine", ""));
     d->fps = osteon__jnum(sk, "fps", 30);
+    d->reference_scale = osteon__jnum(sk, "referenceScale", 100);
     if (d->version[0] == '3') { snprintf(err, errsize, "Osteon2D runtimes read 4.x skeleton data; re-export this skeleton from Osteon2D."); return 0; }
 
     arr = osteon__jget(root, "bones");
@@ -971,9 +1089,27 @@ static int osteon__load(osteon_skeleton_data* d, const osteon__jv* root, char* e
         if (c->bones_count == 0 || c->target < 0) { osteon__warn(d, "Transform constraint ignored: ", c->name, NULL); continue; }
         d->transforms_count++;
     }
+    arr = osteon__jget(root, "physics");
+    k = osteon__jis_arr(arr) ? arr->n : 0;
+    d->physics = (osteon_physics_data*)osteon__dalloc(d, sizeof(osteon_physics_data) * (size_t)(k ? k : 1));
+    for (i = 0; i < k; i++) {
+        static const char* const globals[] = {"inertiaGlobal", "strengthGlobal", "dampingGlobal", "massGlobal", "windGlobal", "gravityGlobal", "mixGlobal"};
+        const osteon__jv* cj = &arr->items[i]; osteon_physics_data* c = &d->physics[d->physics_count];
+        float fps = osteon__jnum(cj, "fps", 60), mass = osteon__jnum(cj, "mass", 1); int g;
+        c->name = osteon__dstr(d, osteon__jstr(cj, "name", "")); c->order = osteon__jint(cj, "order", 0); c->skin_required = osteon__jbool(cj, "skin", 0);
+        c->bone = osteon_skeleton_data_find_bone(d, osteon__jstr(cj, "bone", ""));
+        c->x = osteon__jnum(cj, "x", 0); c->y = osteon__jnum(cj, "y", 0); c->rotate = osteon__jnum(cj, "rotate", 0);
+        c->scale_x = osteon__jnum(cj, "scaleX", 0); c->shear_x = osteon__jnum(cj, "shearX", 0); c->limit = osteon__jnum(cj, "limit", 5000);
+        c->step = 1 / (fps < 1 ? 1 : fps > 1000 ? 1000 : fps);
+        c->inertia = osteon__jnum(cj, "inertia", 1); c->strength = osteon__jnum(cj, "strength", 100); c->damping = osteon__jnum(cj, "damping", 1);
+        c->mass_inverse = 1 / (mass > 1e-3f ? mass : 1e-3f); c->wind = osteon__jnum(cj, "wind", 0); c->gravity = osteon__jnum(cj, "gravity", 0); c->mix = osteon__jnum(cj, "mix", 1);
+        for (g = 0; g < 7; g++) c->global[g] = osteon__jbool(cj, globals[g], 0);
+        if (c->bone < 0) { osteon__warn(d, "Physics constraint ignored: ", c->name, NULL); continue; }
+        d->physics_count++;
+    }
     {
-        static const char* const unsupported[] = {"path", "physics", "slider"};
-        for (i = 0; i < 3; i++) {
+        static const char* const unsupported[] = {"path", "slider"};
+        for (i = 0; i < 2; i++) {
             const osteon__jv* u = osteon__jget(root, unsupported[i]);
             if (osteon__jis_arr(u) && u->n > 0) osteon__warn(d, "'", unsupported[i], "' constraints are not supported by this runtime yet; their bones keep the animated pose");
         }
@@ -1103,7 +1239,7 @@ void osteon_skeleton_data_free(osteon_skeleton_data* d) {
 
 /* ---------------------------------------------------------------- skeleton */
 
-enum { OSTEON__CACHE_BONE, OSTEON__CACHE_IK, OSTEON__CACHE_TRANSFORM };
+enum { OSTEON__CACHE_BONE, OSTEON__CACHE_IK, OSTEON__CACHE_TRANSFORM, OSTEON__CACHE_PHYSICS };
 
 static float osteon__wrap_deg(float d) { d = fmodf(d, 360); if (d > 180) d -= 360; else if (d <= -180) d += 360; return d; }
 static float osteon__wrap_rad(float r) { if (r > OSTEON__PI) return r - 2 * (float)OSTEON__PI; if (r < -OSTEON__PI) return r + 2 * (float)OSTEON__PI; return r; }
@@ -1119,8 +1255,8 @@ osteon_skeleton* osteon_skeleton_create(const osteon_skeleton_data* data) {
     sk->draw_order = (int*)calloc((size_t)(data->slots_count ? data->slots_count : 1), sizeof(int));
     sk->ik = (osteon_ik_state*)calloc((size_t)(data->ik_count ? data->ik_count : 1), sizeof(osteon_ik_state));
     sk->transforms = (osteon_transform_state*)calloc((size_t)(data->transforms_count ? data->transforms_count : 1), sizeof(osteon_transform_state));
-    sk->cache_ = (int*)calloc((size_t)(data->bones_count + data->ik_count + data->transforms_count + 1) * 2, sizeof(int));
-    if (!sk->bones || !sk->slots || !sk->draw_order || !sk->ik || !sk->transforms || !sk->cache_) { osteon_skeleton_free(sk); return NULL; }
+    sk->physics = (osteon_physics_state*)calloc((size_t)(data->physics_count ? data->physics_count : 1), sizeof(osteon_physics_state));
+    if (!sk->bones || !sk->slots || !sk->draw_order || !sk->ik || !sk->transforms || !sk->physics) { osteon_skeleton_free(sk); return NULL; }
     for (i = 0; i < sk->bones_count; i++) {
         osteon_bone* b = &sk->bones[i]; int c, n = 0;
         b->index = i; b->parent = data->bones[i].parent; b->scale_x = b->scale_y = 1; b->a = b->d = 1; b->active = 1;
@@ -1134,6 +1270,7 @@ osteon_skeleton* osteon_skeleton_create(const osteon_skeleton_data* data) {
     }
     for (i = 0; i < data->ik_count; i++) sk->ik[i].active = 1;
     for (i = 0; i < data->transforms_count; i++) sk->transforms[i].active = 1;
+    for (i = 0; i < data->physics_count; i++) sk->physics[i].active = sk->physics[i].reset = 1;
     sk->scale_x = sk->scale_y = 1; sk->color.r = sk->color.g = sk->color.b = sk->color.a = 1;
     osteon_skeleton_update_cache(sk);
     osteon_skeleton_set_to_setup_pose(sk);
@@ -1145,7 +1282,7 @@ void osteon_skeleton_free(osteon_skeleton* sk) {
     if (!sk) return;
     if (sk->bones) for (i = 0; i < sk->bones_count; i++) free(sk->bones[i].children);
     if (sk->slots) for (i = 0; i < sk->slots_count; i++) free(sk->slots[i].deform);
-    free(sk->bones); free(sk->slots); free(sk->draw_order); free(sk->ik); free(sk->transforms); free(sk->cache_); free(sk);
+    free(sk->bones); free(sk->slots); free(sk->draw_order); free(sk->ik); free(sk->transforms); free(sk->physics); free(sk->cache_); free(sk);
 }
 
 int osteon_skeleton_set_skin_by_name(osteon_skeleton* sk, const char* name) {
@@ -1157,6 +1294,16 @@ int osteon_skeleton_set_skin_by_name(osteon_skeleton* sk, const char* name) {
     return 1;
 }
 
+/* A bone whose parent a constraint changes is computed again, so the list can be longer than bones + constraints. */
+static void osteon__cache_push(osteon_skeleton* sk, int type, int index) {
+    if (sk->cache_count_ == sk->cache_capacity_) {
+        int cap = sk->cache_capacity_ ? sk->cache_capacity_ * 2 : sk->bones_count + 16;
+        int* c = (int*)realloc(sk->cache_, sizeof(int) * 2 * (size_t)cap);
+        if (!c) return;
+        sk->cache_ = c; sk->cache_capacity_ = cap;
+    }
+    sk->cache_[sk->cache_count_ * 2] = type; sk->cache_[sk->cache_count_ * 2 + 1] = index; sk->cache_count_++;
+}
 static void osteon__sort_bone(osteon_skeleton* sk, int i) {
     osteon_bone* b;
     if (i < 0) return;
@@ -1164,7 +1311,7 @@ static void osteon__sort_bone(osteon_skeleton* sk, int i) {
     if (b->sorted) return;
     if (b->parent >= 0) osteon__sort_bone(sk, b->parent);
     b->sorted = 1;
-    sk->cache_[sk->cache_count_ * 2] = OSTEON__CACHE_BONE; sk->cache_[sk->cache_count_ * 2 + 1] = i; sk->cache_count_++;
+    osteon__cache_push(sk, OSTEON__CACHE_BONE, i);
 }
 static void osteon__sort_reset(osteon_skeleton* sk, const int* list, int n) {
     int i;
@@ -1181,7 +1328,7 @@ static int osteon__contains_str(const char* const* list, int n, const char* v) {
 void osteon_skeleton_update_cache(osteon_skeleton* sk) {
     const osteon_skeleton_data* data = sk->data;
     const osteon_skin_data* skin = sk->skin >= 0 && sk->skin < data->skins_count ? &data->skins[sk->skin] : NULL;
-    int n = data->ik_count + data->transforms_count, i, j;
+    int ni = data->ik_count, nt = ni + data->transforms_count, n = nt + data->physics_count, i, j;
     int* order = (int*)malloc(sizeof(int) * (size_t)(n ? n : 1) * 3);
     int count = 0;
     sk->cache_count_ = 0;
@@ -1193,9 +1340,9 @@ void osteon_skeleton_update_cache(osteon_skeleton* sk) {
     }
     if (!order) return;
     for (i = 0; i < n; i++) { /* stable insertion sort by order */
-        int ord = i < data->ik_count ? data->ik[i].order : data->transforms[i - data->ik_count].order;
-        int type = i < data->ik_count ? OSTEON__CACHE_IK : OSTEON__CACHE_TRANSFORM;
-        int idx = i < data->ik_count ? i : i - data->ik_count;
+        int ord = i < ni ? data->ik[i].order : i < nt ? data->transforms[i - ni].order : data->physics[i - nt].order;
+        int type = i < ni ? OSTEON__CACHE_IK : i < nt ? OSTEON__CACHE_TRANSFORM : OSTEON__CACHE_PHYSICS;
+        int idx = i < ni ? i : i < nt ? i - ni : i - nt;
         int pos = count;
         while (pos > 0 && order[(pos - 1) * 3] > ord) pos--;
         memmove(&order[(pos + 1) * 3], &order[pos * 3], sizeof(int) * 3 * (size_t)(count - pos));
@@ -1213,15 +1360,24 @@ void osteon_skeleton_update_cache(osteon_skeleton* sk) {
             osteon__sort_bone(sk, cd->target);
             osteon__sort_bone(sk, cd->bones[0]);
             if (cd->bones_count == 1) {
-                sk->cache_[sk->cache_count_ * 2] = OSTEON__CACHE_IK; sk->cache_[sk->cache_count_ * 2 + 1] = idx; sk->cache_count_++;
+                osteon__cache_push(sk, OSTEON__CACHE_IK, idx);
                 osteon__sort_reset(sk, sk->bones[cd->bones[0]].children, sk->bones[cd->bones[0]].children_count);
             } else {
                 int child = cd->bones[cd->bones_count - 1];
                 osteon__sort_bone(sk, child);
-                sk->cache_[sk->cache_count_ * 2] = OSTEON__CACHE_IK; sk->cache_[sk->cache_count_ * 2 + 1] = idx; sk->cache_count_++;
+                osteon__cache_push(sk, OSTEON__CACHE_IK, idx);
                 osteon__sort_reset(sk, sk->bones[cd->bones[0]].children, sk->bones[cd->bones[0]].children_count);
                 sk->bones[child].sorted = 1;
             }
+        } else if (type == OSTEON__CACHE_PHYSICS) {
+            const osteon_physics_data* cd = &data->physics[idx];
+            act = sk->bones[cd->bone].active && (!cd->skin_required || (skin && osteon__contains_str(skin->constraints, skin->constraints_count, cd->name)));
+            sk->physics[idx].active = act;
+            if (!act) continue;
+            osteon__sort_bone(sk, cd->bone);
+            osteon__cache_push(sk, OSTEON__CACHE_PHYSICS, idx);
+            osteon__sort_reset(sk, sk->bones[cd->bone].children, sk->bones[cd->bone].children_count);
+            sk->bones[cd->bone].sorted = 1;
         } else {
             const osteon_transform_data* cd = &data->transforms[idx];
             act = sk->bones[cd->target].active && (!cd->skin_required || (skin && osteon__contains_str(skin->constraints, skin->constraints_count, cd->name)));
@@ -1230,7 +1386,7 @@ void osteon_skeleton_update_cache(osteon_skeleton* sk) {
             if (!act) continue;
             osteon__sort_bone(sk, cd->target);
             for (k = 0; k < cd->bones_count; k++) { if (cd->local) osteon__sort_bone(sk, sk->bones[cd->bones[k]].parent); osteon__sort_bone(sk, cd->bones[k]); }
-            sk->cache_[sk->cache_count_ * 2] = OSTEON__CACHE_TRANSFORM; sk->cache_[sk->cache_count_ * 2 + 1] = idx; sk->cache_count_++;
+            osteon__cache_push(sk, OSTEON__CACHE_TRANSFORM, idx);
             for (k = 0; k < cd->bones_count; k++) osteon__sort_reset(sk, sk->bones[cd->bones[k]].children, sk->bones[cd->bones[k]].children_count);
             for (k = 0; k < cd->bones_count; k++) sk->bones[cd->bones[k]].sorted = 1;
         }
@@ -1256,6 +1412,10 @@ void osteon_skeleton_set_bones_to_setup_pose(osteon_skeleton* sk) {
         osteon_transform_state* t = &sk->transforms[i]; const osteon_transform_data* c = &sk->data->transforms[i];
         t->mix_rotate = c->mix_rotate; t->mix_x = c->mix_x; t->mix_y = c->mix_y; t->mix_scale_x = c->mix_scale_x; t->mix_scale_y = c->mix_scale_y; t->mix_shear_y = c->mix_shear_y;
     }
+    for (i = 0; i < sk->data->physics_count; i++) {
+        osteon_physics_state* p = &sk->physics[i]; const osteon_physics_data* c = &sk->data->physics[i];
+        p->inertia = c->inertia; p->strength = c->strength; p->damping = c->damping; p->mass_inverse = c->mass_inverse; p->wind = c->wind; p->gravity = c->gravity; p->mix = c->mix;
+    }
 }
 
 void osteon_skeleton_set_slots_to_setup_pose(osteon_skeleton* sk) {
@@ -1264,7 +1424,7 @@ void osteon_skeleton_set_slots_to_setup_pose(osteon_skeleton* sk) {
         osteon_slot* s = &sk->slots[i]; const osteon_slot_data* sd = &sk->data->slots[i];
         sk->draw_order[i] = i;
         s->color = sd->color; s->has_dark = sd->has_dark; s->dark = sd->dark;
-        if (strcmp(s->attachment, sd->attachment)) { s->deform_count = 0; s->deform_for = ""; }
+        s->deform_count = 0; s->deform_for = ""; /* the setup pose has no deform, whatever was shown before */
         s->attachment = sd->attachment;
         s->sequence_index = -1;
     }
@@ -1626,6 +1786,84 @@ static void osteon__apply_transform(osteon_skeleton* sk, int index) {
     else osteon__transform_world(sk, d, c, d->relative);
 }
 
+/* ---- physics: a spring and damper on one bone, in fixed steps ---- */
+
+void osteon_skeleton_update(osteon_skeleton* sk, float delta) { sk->time += delta; }
+
+void osteon_skeleton_physics_translate(osteon_skeleton* sk, float dx, float dy) {
+    int i;
+    for (i = 0; i < sk->data->physics_count; i++) { osteon_physics_state* c = &sk->physics[i]; c->ux -= dx; c->uy -= dy; c->cx -= dx; c->cy -= dy; }
+}
+
+void osteon_skeleton_reset_physics(osteon_skeleton* sk) {
+    int i;
+    for (i = 0; i < sk->data->physics_count; i++) {
+        osteon_physics_state* c = &sk->physics[i];
+        c->x_offset = c->x_velocity = c->y_offset = c->y_velocity = c->rotate_offset = c->rotate_velocity = c->scale_offset = c->scale_velocity = c->remaining = 0;
+        c->last_time = sk->time; c->reset = 1;
+    }
+}
+
+static void osteon__limit_move(float* x, float* y, float most) {
+    float l2 = *x * *x + *y * *y;
+    if (l2 > most * most && l2 > 0) { float s = most / sqrtf(l2); *x *= s; *y *= s; }
+}
+
+static void osteon__apply_physics(osteon_skeleton* sk, int index) {
+    const osteon_physics_data* d = &sk->data->physics[index]; osteon_physics_state* c = &sk->physics[index];
+    osteon_bone* bone = &sk->bones[d->bone];
+    int move_x = d->x > 0, move_y = d->y > 0, turns = d->rotate > 0 || d->shear_x > 0, scales = d->scale_x > 0, angular;
+    float length = sk->data->bones[d->bone].length, bx = bone->world_x, by = bone->world_y, mix = c->mix;
+    float arm_x = bone->a * length, arm_y = bone->c * length, arm = sqrtf(arm_x * arm_x + arm_y * arm_y);
+    float delta = (float)(sk->time - c->last_time);
+    if (!c->active) return;
+    angular = (turns || scales) && arm > 0.0001f;
+    c->last_time = sk->time;
+    if (c->reset || delta < 0) c->reset = 0;
+    else if (delta > 0) {
+        float dt = delta < 1 ? delta : 1, most = d->limit * dt, step = d->step > 0 ? d->step : 1 / 60.0f, m = c->mass_inverse * step, k = c->strength;
+        float damp = (float)pow(c->damping < 0 ? 0 : c->damping > 1 ? 1 : c->damping, 60 * step);
+        float fx = c->wind * sk->data->reference_scale * sk->scale_x, fy = -c->gravity * sk->data->reference_scale * sk->scale_y;
+        float ux = arm > 0 ? arm_x / arm : 1, uy = arm > 0 ? arm_y / arm : 0;
+        float torque = angular ? (ux * fy - uy * fx) / arm : 0, stretch = angular ? (ux * fx + uy * fy) / arm : 0;
+        if (move_x || move_y) {
+            float dx = c->ux - bx, dy = c->uy - by;
+            osteon__limit_move(&dx, &dy, most);
+            if (move_x) c->x_offset += dx * c->inertia;
+            if (move_y) c->y_offset += dy * c->inertia;
+        }
+        if (angular) {
+            float px = c->cx - bx - arm_x, py = c->cy - by - arm_y;
+            osteon__limit_move(&px, &py, most);
+            px += arm_x; py += arm_y;
+            if (turns) c->rotate_offset += (float)atan2(arm_x * py - arm_y * px, arm_x * px + arm_y * py) * c->inertia;
+            if (scales) c->scale_offset += ((px * arm_x + py * arm_y) / (arm * arm) - 1) * c->inertia;
+        }
+        c->remaining += dt;
+        while (c->remaining >= step - 1e-4f) {
+            c->remaining -= step;
+            if (move_x) { c->x_velocity += (fx - c->x_offset * k) * m; c->x_offset += c->x_velocity * step; c->x_velocity *= damp; }
+            if (move_y) { c->y_velocity += (fy - c->y_offset * k) * m; c->y_offset += c->y_velocity * step; c->y_velocity *= damp; }
+            if (turns) { c->rotate_velocity += (torque - c->rotate_offset * k) * m; c->rotate_offset += c->rotate_velocity * step; c->rotate_velocity *= damp; }
+            if (scales) { c->scale_velocity += (stretch - c->scale_offset * k) * m; c->scale_offset += c->scale_velocity * step; c->scale_velocity *= damp; }
+        }
+    }
+    c->ux = bx; c->uy = by; c->cx = bx + arm_x; c->cy = by + arm_y; /* the pose without physics, for the next frame's motion */
+    if (mix == 0) return;
+    if (move_x) bone->world_x += c->x_offset * mix * d->x;
+    if (move_y) bone->world_y += c->y_offset * mix * d->y;
+    if (angular) {
+        float r = c->rotate_offset * mix * d->rotate, sh = c->rotate_offset * mix * d->shear_x;
+        if (r != 0) {
+            float cs = cosf(r), sn = sinf(r), a = bone->a, b = bone->b, cc = bone->c, dd = bone->d;
+            bone->a = cs * a - sn * cc; bone->b = cs * b - sn * dd; bone->c = sn * a + cs * cc; bone->d = sn * b + cs * dd;
+        }
+        if (sh != 0) { float cs = cosf(sh), sn = sinf(sh), a = bone->a, cc = bone->c; bone->a = cs * a - sn * cc; bone->c = sn * a + cs * cc; }
+        if (scales) { float s = 1 + c->scale_offset * mix * d->scale_x; if (s > 0) { bone->a *= s; bone->c *= s; } }
+    }
+    osteon__update_applied_transform(sk, bone);
+}
+
 void osteon_skeleton_update_world_transform(osteon_skeleton* sk) {
     int i;
     for (i = 0; i < sk->bones_count; i++) {
@@ -1636,6 +1874,7 @@ void osteon_skeleton_update_world_transform(osteon_skeleton* sk) {
         int type = sk->cache_[i * 2], idx = sk->cache_[i * 2 + 1];
         if (type == OSTEON__CACHE_BONE) { osteon_bone* b = &sk->bones[idx]; osteon__update_bone(sk, b, b->x, b->y, b->rotation, b->scale_x, b->scale_y, b->shear_x, b->shear_y); }
         else if (type == OSTEON__CACHE_IK) osteon__apply_ik(sk, idx);
+        else if (type == OSTEON__CACHE_PHYSICS) osteon__apply_physics(sk, idx);
         else osteon__apply_transform(sk, idx);
     }
 }
@@ -2099,14 +2338,60 @@ static void osteon__apply_constraint(const osteon_timeline* tl, osteon_skeleton*
 #undef OSTEON__CV
 }
 
+static void osteon__apply_physics_keys(const osteon_timeline* tl, osteon_skeleton* sk, float last_time, float time, float alpha, int blend) {
+    int all = tl->target < 0, n = sk->data->physics_count, before, i; /* the row for all: the constraints that marked the property global */
+    float v;
+    if (tl->target >= n) return;
+    if (tl->type == OSTEON_TL_PHYSICS_RESET) {
+        int hit = 0;
+        for (i = 0; i < tl->keys_count; i++) {
+            float kt = tl->keys[i].time;
+            if (last_time == time ? fabsf(kt - time) < 1e-4f : kt > last_time && kt <= time) hit = 1;
+        }
+        if (hit) for (i = all ? 0 : tl->target; i < (all ? n : tl->target + 1); i++) sk->physics[i].reset = 1;
+        return;
+    }
+    before = time < tl->keys[0].time;
+    v = osteon__value(tl, 0, time);
+    for (i = all ? 0 : tl->target; i < (all ? n : tl->target + 1); i++) {
+        osteon_physics_state* c = &sk->physics[i]; const osteon_physics_data* d = &sk->data->physics[i];
+        if (!c->active || d->global[tl->type - OSTEON_TL_PHYSICS_INERTIA] != all) continue;
+        switch (tl->type) {
+        case OSTEON_TL_PHYSICS_INERTIA: c->inertia = osteon__mix_value(c->inertia, d->inertia, v, before, alpha, blend); break;
+        case OSTEON_TL_PHYSICS_STRENGTH: c->strength = osteon__mix_value(c->strength, d->strength, v, before, alpha, blend); break;
+        case OSTEON_TL_PHYSICS_DAMPING: c->damping = osteon__mix_value(c->damping, d->damping, v, before, alpha, blend); break;
+        case OSTEON_TL_PHYSICS_MASS: c->mass_inverse = osteon__mix_value(c->mass_inverse, d->mass_inverse, v > 1e-6f ? 1 / v : 1e6f, before, alpha, blend); break;
+        case OSTEON_TL_PHYSICS_WIND: c->wind = osteon__mix_value(c->wind, d->wind, v, before, alpha, blend); break;
+        case OSTEON_TL_PHYSICS_GRAVITY: c->gravity = osteon__mix_value(c->gravity, d->gravity, v, before, alpha, blend); break;
+        case OSTEON_TL_PHYSICS_MIX: c->mix = osteon__mix_value(c->mix, d->mix, v, before, alpha, blend); break;
+        default: break;
+        }
+    }
+}
+
+void osteon_bone_mask(const osteon_skeleton_data* data, const char* const* bones, int count, int children, unsigned char* out) {
+    int i;
+    for (i = 0; i < data->bones_count; i++) /* parents come before their children */
+        out[i] = (unsigned char)(osteon__contains_str(bones, count, data->bones[i].name) || (children && data->bones[i].parent >= 0 && out[data->bones[i].parent]));
+}
+
 void osteon_animation_apply(const osteon_animation* anim, osteon_skeleton* sk, float last_time, float time, int loop,
                             osteon_event_list* events, float alpha, int blend) {
+    osteon_animation_apply_masked(anim, sk, last_time, time, loop, events, alpha, blend, NULL);
+}
+
+void osteon_animation_apply_masked(const osteon_animation* anim, osteon_skeleton* sk, float last_time, float time, int loop,
+                                   osteon_event_list* events, float alpha, int blend, const unsigned char* mask) {
     float duration = anim->duration;
     int i;
     if (loop && duration > 0) { time = fmodf(time, duration); if (last_time > 0) last_time = fmodf(last_time, duration); }
     for (i = 0; i < anim->timelines_count; i++) {
         const osteon_timeline* tl = &anim->timelines[i];
         if (tl->keys_count == 0) continue;
+        if (mask && tl->type != OSTEON_TL_EVENT) {
+            if (tl->type > OSTEON_TL_SEQUENCE || tl->target < 0) continue;
+            if (tl->type >= OSTEON_TL_ATTACHMENT ? tl->target >= sk->slots_count || !mask[sk->slots[tl->target].bone] : tl->target >= sk->bones_count || !mask[tl->target]) continue;
+        }
         switch (tl->type) {
         case OSTEON_TL_EVENT:
             if (events) {
@@ -2124,12 +2409,127 @@ void osteon_animation_apply(const osteon_animation* anim, osteon_skeleton* sk, f
         case OSTEON_TL_DEFORM: if (tl->target >= 0 && tl->target < sk->slots_count) osteon__apply_deform(tl, sk, time, alpha, blend); break;
         case OSTEON_TL_SEQUENCE: if (tl->target >= 0 && tl->target < sk->slots_count) osteon__apply_sequence(tl, sk, time, blend); break;
         case OSTEON_TL_DRAW_ORDER: if (alpha >= 0.5f || blend == OSTEON_MIX_SETUP) osteon__apply_draw_order(tl, sk, time, blend); break;
-        default: osteon__apply_constraint(tl, sk, time, alpha, blend);
+        case OSTEON_TL_IK: case OSTEON_TL_TRANSFORM: osteon__apply_constraint(tl, sk, time, alpha, blend); break;
+        default: osteon__apply_physics_keys(tl, sk, last_time, time, alpha, blend);
         }
     }
 }
 
+/* ---------------------------------------------------------------- whole poses: everything an animation can change */
+
+struct osteon__pose {
+    osteon_bone* bones; osteon_slot* slots; int* draw_order; osteon_ik_state* ik; osteon_transform_state* transforms; osteon_physics_state* physics;
+    int slots_count;
+};
+typedef struct osteon__pose osteon__pose;
+
+static void osteon__pose_free(osteon__pose* p) {
+    int i;
+    if (!p) return;
+    if (p->slots) for (i = 0; i < p->slots_count; i++) free(p->slots[i].deform);
+    free(p->bones); free(p->slots); free(p->draw_order); free(p->ik); free(p->transforms); free(p->physics); free(p);
+}
+
+static osteon__pose* osteon__pose_create(const osteon_skeleton_data* d) {
+    osteon__pose* p = (osteon__pose*)calloc(1, sizeof(osteon__pose));
+    if (!p) return NULL;
+    p->slots_count = d->slots_count;
+    p->bones = (osteon_bone*)calloc((size_t)d->bones_count + 1, sizeof(osteon_bone));
+    p->slots = (osteon_slot*)calloc((size_t)d->slots_count + 1, sizeof(osteon_slot));
+    p->draw_order = (int*)calloc((size_t)d->slots_count + 1, sizeof(int));
+    p->ik = (osteon_ik_state*)calloc((size_t)d->ik_count + 1, sizeof(osteon_ik_state));
+    p->transforms = (osteon_transform_state*)calloc((size_t)d->transforms_count + 1, sizeof(osteon_transform_state));
+    p->physics = (osteon_physics_state*)calloc((size_t)d->physics_count + 1, sizeof(osteon_physics_state));
+    if (!p->bones || !p->slots || !p->draw_order || !p->ik || !p->transforms || !p->physics) { osteon__pose_free(p); return NULL; }
+    return p;
+}
+
+/* Copies what animations change on a slot; each slot keeps its own deform memory. */
+static void osteon__slot_copy(osteon_slot* to, const osteon_slot* from) {
+    to->color = from->color; to->dark = from->dark; to->attachment = from->attachment; to->sequence_index = from->sequence_index;
+    to->deform_count = 0; to->deform_for = "";
+    if (from->deform_count <= 0) return;
+    if (to->deform_capacity_ < from->deform_count) {
+        float* f = (float*)realloc(to->deform, sizeof(float) * (size_t)from->deform_count);
+        if (!f) return;
+        to->deform = f; to->deform_capacity_ = from->deform_count;
+    }
+    memcpy(to->deform, from->deform, sizeof(float) * (size_t)from->deform_count);
+    to->deform_count = from->deform_count; to->deform_for = from->deform_for;
+}
+
+static void osteon__pose_save(osteon__pose* p, const osteon_skeleton* sk) {
+    const osteon_skeleton_data* d = sk->data; int i;
+    memcpy(p->bones, sk->bones, sizeof(osteon_bone) * (size_t)d->bones_count);
+    for (i = 0; i < d->slots_count; i++) osteon__slot_copy(&p->slots[i], &sk->slots[i]);
+    memcpy(p->draw_order, sk->draw_order, sizeof(int) * (size_t)d->slots_count);
+    memcpy(p->ik, sk->ik, sizeof(osteon_ik_state) * (size_t)d->ik_count);
+    memcpy(p->transforms, sk->transforms, sizeof(osteon_transform_state) * (size_t)d->transforms_count);
+    memcpy(p->physics, sk->physics, sizeof(osteon_physics_state) * (size_t)d->physics_count);
+}
+
+static void osteon__pose_restore(const osteon__pose* p, osteon_skeleton* sk) {
+    const osteon_skeleton_data* d = sk->data; int i;
+    memcpy(sk->bones, p->bones, sizeof(osteon_bone) * (size_t)d->bones_count); /* the world transforms did not change in between */
+    for (i = 0; i < d->slots_count; i++) osteon__slot_copy(&sk->slots[i], &p->slots[i]);
+    memcpy(sk->draw_order, p->draw_order, sizeof(int) * (size_t)d->slots_count);
+    memcpy(sk->ik, p->ik, sizeof(osteon_ik_state) * (size_t)d->ik_count);
+    memcpy(sk->transforms, p->transforms, sizeof(osteon_transform_state) * (size_t)d->transforms_count);
+    for (i = 0; i < d->physics_count; i++) { int reset = sk->physics[i].reset; sk->physics[i] = p->physics[i]; sk->physics[i].reset |= reset; }
+}
+
+#define OSTEON__MIX(to, from) ((to) = (from) + ((to) - (from)) * w)
+static void osteon__mix_rgb(osteon_color* to, const osteon_color* from, float w) { OSTEON__MIX(to->r, from->r); OSTEON__MIX(to->g, from->g); OSTEON__MIX(to->b, from->b); }
+
+/* sk = p + (sk - p) * w. Rotations take the short way; turns remembers the way chosen at the start so that it does not flip half
+ * way. Things that cannot be mixed (attachments, draw order) stay sk's. */
+static void osteon__pose_mix_into(const osteon__pose* p, osteon_skeleton* sk, float w, float** turns) {
+    const osteon_skeleton_data* d = sk->data; int i, k;
+    if (!*turns) *turns = (float*)calloc((size_t)d->bones_count + 1, sizeof(float));
+    for (i = 0; i < d->bones_count; i++) {
+        osteon_bone* b = &sk->bones[i]; const osteon_bone* f = &p->bones[i];
+        float turn = b->rotation - f->rotation;
+        OSTEON__MIX(b->x, f->x); OSTEON__MIX(b->y, f->y);
+        turn -= roundf((turn - (*turns ? (*turns)[i] : 0)) / 360) * 360;
+        if (*turns) (*turns)[i] = turn;
+        b->rotation = f->rotation + turn * w;
+        OSTEON__MIX(b->scale_x, f->scale_x); OSTEON__MIX(b->scale_y, f->scale_y); OSTEON__MIX(b->shear_x, f->shear_x); OSTEON__MIX(b->shear_y, f->shear_y);
+    }
+    for (i = 0; i < d->slots_count; i++) {
+        osteon_slot* s = &sk->slots[i]; const osteon_slot* f = &p->slots[i];
+        osteon__mix_rgb(&s->color, &f->color, w); OSTEON__MIX(s->color.a, f->color.a);
+        osteon__mix_rgb(&s->dark, &f->dark, w);
+        if (strcmp(s->attachment, f->attachment)) continue;
+        if (s->deform_count && f->deform_count) {
+            if (s->deform_count != f->deform_count || strcmp(s->deform_for, f->deform_for)) continue;
+            for (k = 0; k < s->deform_count; k++) OSTEON__MIX(s->deform[k], f->deform[k]);
+        } else if (s->deform_count) { /* no deform is a deform of zeros */
+            for (k = 0; k < s->deform_count; k++) s->deform[k] *= w;
+        } else if (f->deform_count) {
+            int sequence = s->sequence_index; osteon_color color = s->color, dark = s->dark;
+            osteon__slot_copy(s, f);
+            s->sequence_index = sequence; s->color = color; s->dark = dark;
+            for (k = 0; k < s->deform_count; k++) s->deform[k] *= 1 - w;
+        }
+    }
+    for (i = 0; i < d->ik_count; i++) { OSTEON__MIX(sk->ik[i].mix, p->ik[i].mix); OSTEON__MIX(sk->ik[i].softness, p->ik[i].softness); }
+    for (i = 0; i < d->transforms_count; i++) {
+        osteon_transform_state* t = &sk->transforms[i]; const osteon_transform_state* f = &p->transforms[i];
+        OSTEON__MIX(t->mix_rotate, f->mix_rotate); OSTEON__MIX(t->mix_x, f->mix_x); OSTEON__MIX(t->mix_y, f->mix_y);
+        OSTEON__MIX(t->mix_scale_x, f->mix_scale_x); OSTEON__MIX(t->mix_scale_y, f->mix_scale_y); OSTEON__MIX(t->mix_shear_y, f->mix_shear_y);
+    }
+    for (i = 0; i < d->physics_count; i++) {
+        osteon_physics_state* c = &sk->physics[i]; const osteon_physics_state* f = &p->physics[i];
+        OSTEON__MIX(c->inertia, f->inertia); OSTEON__MIX(c->strength, f->strength); OSTEON__MIX(c->damping, f->damping);
+        OSTEON__MIX(c->mass_inverse, f->mass_inverse); OSTEON__MIX(c->wind, f->wind); OSTEON__MIX(c->gravity, f->gravity); OSTEON__MIX(c->mix, f->mix);
+        c->reset |= f->reset;
+    }
+}
+#undef OSTEON__MIX
+
 /* ---------------------------------------------------------------- animation state */
+
+struct osteon__track_options { int additive; unsigned char* mask; };
 
 osteon_animation_state* osteon_animation_state_create(const osteon_skeleton_data* data) {
     osteon_animation_state* s = (osteon_animation_state*)calloc(1, sizeof(osteon_animation_state));
@@ -2138,19 +2538,26 @@ osteon_animation_state* osteon_animation_state_create(const osteon_skeleton_data
     return s;
 }
 
+/* Frees an entry but not the entries it fades from or that wait behind it. */
+static void osteon__free_one(osteon_track_entry* e) {
+    if (!e) return;
+    free(e->blend_animations); free(e->blend_at); free(e->mix_turns_); free(e->blend_turns_); free(e);
+}
 static void osteon__free_entry(osteon_track_entry* e) {
     while (e) {
         osteon_track_entry* next = e->next;
-        osteon__free_entry(e->from);
-        free(e);
+        while (e) { osteon_track_entry* from = e->from; osteon__free_one(e); e = from; }
         e = next;
     }
 }
 
 void osteon_animation_state_free(osteon_animation_state* s) {
+    int i;
     if (!s) return;
     osteon_animation_state_clear_tracks(s);
-    free(s->tracks); free(s->mixes_); free(s->events_.items); free(s);
+    for (i = 0; i < s->options_count_; i++) free(s->options_[i].mask);
+    for (i = 0; i < 4; i++) osteon__pose_free(s->poses_[i]);
+    free(s->options_); free(s->tracks); free(s->mixes_); free(s->events_.items); free(s);
 }
 
 void osteon_animation_state_set_mix(osteon_animation_state* s, const char* from, const char* to, float duration) {
@@ -2175,7 +2582,7 @@ static float osteon__mix_duration(const osteon_animation_state* s, int from, int
 static osteon_track_entry* osteon__new_entry(const osteon_animation_state* s, int animation, int loop) {
     osteon_track_entry* e = (osteon_track_entry*)calloc(1, sizeof(osteon_track_entry));
     if (!e) return NULL;
-    e->animation = animation; e->loop = loop; e->last_time = -1; e->time_scale = 1; e->alpha = 1;
+    e->animation = animation; e->loop = loop; e->last_time = -1; e->time_scale = 1; e->alpha = 1; e->blend_pair_ = -1;
     if (animation >= 0 && animation < s->data->animations_count) e->animation_end = s->data->animations[animation].duration;
     return e;
 }
@@ -2198,11 +2605,16 @@ osteon_track_entry* osteon_animation_state_set_animation(osteon_animation_state*
     e = osteon__new_entry(s, animation, loop);
     if (!e) return NULL;
     cur = s->tracks[track];
-    if (cur && cur->animation >= 0) {
-        osteon__free_entry(cur->next); cur->next = NULL;  /* queued animations are dropped */
-        osteon__free_entry(cur->from); cur->from = NULL;  /* only one level of crossfade is kept */
-        e->from = cur; e->mix_duration = osteon__mix_duration(s, cur->animation, animation);
-    } else osteon__free_entry(cur);
+    if (cur) {
+        e->mix_duration = osteon__mix_duration(s, cur->animation, animation);
+        osteon__free_entry(cur->next); cur->next = NULL; /* queued animations are dropped */
+        while (cur->from && cur->mix_time <= 0 && cur->mix_duration > 0) { /* a crossfade that has not advanced does not show */
+            osteon_track_entry* from = cur->from;
+            osteon__free_one(cur);
+            cur = from;
+        }
+        e->from = cur;
+    }
     s->tracks[track] = e;
     return e;
 }
@@ -2230,6 +2642,92 @@ osteon_track_entry* osteon_animation_state_add_animation_by_name(osteon_animatio
     return e;
 }
 
+static void osteon__drop_mix(osteon_track_entry* e) { osteon__free_entry(e->from); e->from = NULL; }
+
+osteon_track_entry* osteon_animation_state_set_empty(osteon_animation_state* s, int track, float mix) {
+    osteon_track_entry* e = osteon_animation_state_set_animation(s, track, -1, 0);
+    if (!e) return NULL;
+    e->mix_duration = mix > 0 ? mix : 0;
+    if (e->mix_duration <= 0) osteon__drop_mix(e);
+    return e;
+}
+
+osteon_track_entry* osteon_animation_state_set_blend(osteon_animation_state* s, int track, const osteon_blend_clip* clips, int count, float value, int loop) {
+    int* anims = (int*)malloc(sizeof(int) * (size_t)(count > 0 ? count : 1));
+    float* at = (float*)malloc(sizeof(float) * (size_t)(count > 0 ? count : 1));
+    osteon_track_entry* e = NULL; int i, n = 0;
+    if (anims && at) {
+        for (i = 0; i < count; i++) {
+            int a = osteon_skeleton_data_find_animation(s->data, clips[i].animation), pos = n++;
+            if (a < 0) { n--; continue; }
+            while (pos > 0 && at[pos - 1] > clips[i].at) { anims[pos] = anims[pos - 1]; at[pos] = at[pos - 1]; pos--; }
+            anims[pos] = a; at[pos] = clips[i].at;
+        }
+        e = osteon_animation_state_set_animation(s, track, n > 0 ? anims[0] : -1, loop);
+    }
+    if (!e || n == 0) { free(anims); free(at); }
+    if (!e) return NULL;
+    if (n > 0) { e->blend_animations = anims; e->blend_at = at; e->blend_count = n; }
+    e->blend_value = value;
+    e->animation_end = osteon_animation_state_entry_duration(s, e);
+    return e;
+}
+
+/* The two clips around the blend's value and the weight of the second. */
+static void osteon__blend_clips(const osteon_track_entry* e, int* a, int* b, float* w) {
+    int n = e->blend_count; float span;
+    *b = 0; *w = 0;
+    while (*b < n && e->blend_at[*b] <= e->blend_value) (*b)++;
+    if (*b == 0) { *a = 0; return; }
+    if (*b == n) { *a = *b = n - 1; return; }
+    *a = *b - 1;
+    span = e->blend_at[*b] - e->blend_at[*a];
+    *w = span > 0 ? (e->blend_value - e->blend_at[*a]) / span : 0;
+}
+
+float osteon_animation_state_entry_duration(const osteon_animation_state* s, const osteon_track_entry* e) {
+    int a, b; float w, da;
+    if (!e->blend_count) return e->animation >= 0 && e->animation < s->data->animations_count ? s->data->animations[e->animation].duration : 0;
+    osteon__blend_clips(e, &a, &b, &w);
+    da = s->data->animations[e->blend_animations[a]].duration;
+    return da + (s->data->animations[e->blend_animations[b]].duration - da) * w;
+}
+
+void osteon_animation_state_set_blend_value(osteon_animation_state* s, osteon_track_entry* e, float value) {
+    float before, after;
+    if (!e || !e->blend_count || e->blend_value == value) return;
+    before = osteon_animation_state_entry_duration(s, e);
+    e->blend_value = value;
+    after = osteon_animation_state_entry_duration(s, e);
+    if (before > 0 && after > 0) { e->track_time *= after / before; if (e->last_time > 0) e->last_time *= after / before; }
+    e->animation_end = after;
+}
+
+static struct osteon__track_options* osteon__option(osteon_animation_state* s, int track) {
+    if (track < 0) return NULL;
+    if (track >= s->options_count_) {
+        struct osteon__track_options* o = (struct osteon__track_options*)realloc(s->options_, sizeof(struct osteon__track_options) * (size_t)(track + 1));
+        if (!o) return NULL;
+        memset(o + s->options_count_, 0, sizeof(struct osteon__track_options) * (size_t)(track + 1 - s->options_count_));
+        s->options_ = o; s->options_count_ = track + 1;
+    }
+    return &s->options_[track];
+}
+
+void osteon_animation_state_set_track_additive(osteon_animation_state* s, int track, int additive) {
+    struct osteon__track_options* o = osteon__option(s, track);
+    if (o) o->additive = additive;
+}
+
+void osteon_animation_state_set_track_mask(osteon_animation_state* s, int track, const char* const* bones, int count) {
+    struct osteon__track_options* o = osteon__option(s, track);
+    if (!o) return;
+    free(o->mask); o->mask = NULL;
+    if (count <= 0) return;
+    o->mask = (unsigned char*)calloc((size_t)s->data->bones_count + 1, 1);
+    if (o->mask) osteon_bone_mask(s->data, bones, count, 1, o->mask);
+}
+
 void osteon_animation_state_clear_track(osteon_animation_state* s, int track) {
     if (track >= 0 && track < s->tracks_count) { osteon__free_entry(s->tracks[track]); s->tracks[track] = NULL; }
 }
@@ -2244,28 +2742,82 @@ void osteon_animation_state_update(osteon_animation_state* s, float delta) {
     int i;
     delta *= s->time_scale;
     for (i = 0; i < s->tracks_count; i++) {
-        osteon_track_entry* t = s->tracks[i];
-        float d;
+        osteon_track_entry *t = s->tracks[i], *e;
+        float length;
+        int ended;
         if (!t) continue;
-        d = delta * t->time_scale;
-        t->last_time = t->track_time;
-        t->track_time += d;
-        if (t->from) {
-            t->mix_time += d;
-            if (t->mix_time >= t->mix_duration) { osteon__free_entry(t->from); t->from = NULL; }
-            else { t->from->last_time = t->from->track_time; t->from->track_time += d; }
+        /* Every clip still fading out keeps its own speed; crossfades run in real time whatever the clips' speeds are. */
+        for (e = t; e; e = e->from) {
+            e->last_time = e->track_time;
+            e->track_time += delta * e->time_scale;
+            if (!e->from) break;
+            e->mix_time += delta;
+            if (e->mix_time >= e->mix_duration) osteon__drop_mix(e);
         }
+        length = osteon_animation_state_entry_duration(s, t);
+        if (length > 0) ended = t->loop ? floorf(t->track_time / length) > floorf(t->last_time / length) : t->last_time < length && t->track_time >= length;
+        else ended = !t->loop && !t->started_ && t->animation >= 0;
+        t->started_ = 1;
         if (t->next) {
             float dur = t->animation_end - t->animation_start;
             if (t->track_time >= t->next->delay || (!t->loop && t->track_time >= dur && t->next->delay <= t->track_time)) {
                 osteon_track_entry* n = t->next;
-                osteon__free_entry(t->from); t->from = NULL;
                 n->from = t; n->mix_duration = osteon__mix_duration(s, t->animation, n->animation);
                 t->next = NULL;
                 s->tracks[i] = n;
             }
         }
+        if (ended && s->on_complete) s->on_complete(s, i, t, s->user_data);
     }
+}
+
+/* scale: this clip's seconds per second of the entry */
+static void osteon__apply_clip(osteon_animation_state* s, const osteon_track_entry* t, int animation, float scale, osteon_skeleton* sk, int blend,
+                               const unsigned char* mask, osteon_event_list* out) {
+    const osteon_animation* a = &s->data->animations[animation];
+    float dur = a->duration, track = t->track_time * scale, last = t->last_time < 0 ? -1 : t->last_time * scale;
+    if (!t->loop) { if (track > dur) track = dur; if (last > dur) last = dur; }
+    osteon_animation_apply_masked(a, sk, last, track, t->loop, out, t->alpha, blend, mask);
+}
+
+static osteon__pose* osteon__state_pose(osteon_animation_state* s, int i) {
+    if (!s->poses_[i]) s->poses_[i] = osteon__pose_create(s->data);
+    return s->poses_[i];
+}
+
+static void osteon__apply_entry(osteon_animation_state* s, osteon_track_entry* t, osteon_skeleton* sk, int blend, const unsigned char* mask, osteon_event_list* out) {
+    int a, b; float w, dur, sa, sb;
+    osteon__pose *start, *low;
+    if (t->animation < 0 || t->animation >= s->data->animations_count) return;
+    if (!t->blend_count) { osteon__apply_clip(s, t, t->animation, 1, sk, blend, mask, out); return; }
+    dur = osteon_animation_state_entry_duration(s, t);
+    osteon__blend_clips(t, &a, &b, &w);
+    sa = dur > 0 ? s->data->animations[t->blend_animations[a]].duration / dur : 1;
+    sb = dur > 0 ? s->data->animations[t->blend_animations[b]].duration / dur : 1;
+    start = osteon__state_pose(s, 2); low = osteon__state_pose(s, 3);
+    if (a == b || w <= 0 || !start || !low) { osteon__apply_clip(s, t, t->blend_animations[a], sa, sk, blend, mask, out); return; }
+    if (t->blend_pair_ != a) { t->blend_pair_ = a; free(t->blend_turns_); t->blend_turns_ = NULL; }
+    osteon__pose_save(start, sk);
+    osteon__apply_clip(s, t, t->blend_animations[a], sa, sk, blend, mask, w < 0.5f ? out : NULL); /* the stronger clip's events */
+    osteon__pose_save(low, sk);
+    osteon__pose_restore(start, sk);
+    osteon__apply_clip(s, t, t->blend_animations[b], sb, sk, blend, mask, w < 0.5f ? NULL : out);
+    osteon__pose_mix_into(low, sk, w, &t->blend_turns_);
+}
+
+/* A crossfade mixes whole poses, each clip applied on its own to the pose below the track (base). So a bone that only the old clip
+ * moves glides back, and a crossfade that is cut short goes on from the pose it had reached. Oldest clip first. */
+static void osteon__apply_chain(osteon_animation_state* s, osteon_track_entry* e, int newest, osteon_skeleton* sk, int blend, const unsigned char* mask,
+                                osteon__pose* base, osteon__pose* mixed) {
+    float w;
+    osteon_event_list* out = newest ? &s->events_ : NULL;
+    if (!e->from) { osteon__apply_entry(s, e, sk, blend, mask, out); return; }
+    osteon__apply_chain(s, e->from, 0, sk, blend, mask, base, mixed);
+    osteon__pose_save(mixed, sk);
+    osteon__pose_restore(base, sk);
+    osteon__apply_entry(s, e, sk, blend, mask, out);
+    w = e->mix_duration > 0 ? e->mix_time / e->mix_duration : 1;
+    osteon__pose_mix_into(mixed, sk, w < 1 ? w : 1, &e->mix_turns_);
 }
 
 void osteon_animation_state_apply(osteon_animation_state* s, osteon_skeleton* sk) {
@@ -2273,25 +2825,195 @@ void osteon_animation_state_apply(osteon_animation_state* s, osteon_skeleton* sk
     s->events_.count = 0;
     for (ti = 0; ti < s->tracks_count; ti++) {
         osteon_track_entry* t = s->tracks[ti];
-        const osteon_animation* a;
-        int blend, before;
-        float alpha, dur, time, last;
-        if (!t || t->animation < 0 || t->animation >= s->data->animations_count) continue;
-        blend = ti == 0 ? OSTEON_MIX_FIRST : OSTEON_MIX_REPLACE;
-        alpha = t->alpha;
-        if (t->from && t->from->animation >= 0 && t->from->animation < s->data->animations_count) {
-            float m;
-            osteon_animation_apply(&s->data->animations[t->from->animation], sk, t->from->last_time, t->from->track_time, t->from->loop, NULL, 1, blend);
-            blend = OSTEON_MIX_REPLACE;
-            m = t->mix_duration > 0 ? t->mix_time / t->mix_duration : 1;
-            alpha *= m < 1 ? m : 1;
-        }
-        a = &s->data->animations[t->animation]; dur = a->duration;
-        time = t->loop ? t->track_time : (t->track_time < dur ? t->track_time : dur);
-        last = t->last_time < 0 ? -1 : (t->loop ? t->last_time : (t->last_time < dur ? t->last_time : dur));
+        const unsigned char* mask = ti < s->options_count_ ? s->options_[ti].mask : NULL;
+        osteon__pose *base = NULL, *mixed = NULL;
+        int blend = ti < s->options_count_ && s->options_[ti].additive ? OSTEON_MIX_ADD : ti == 0 ? OSTEON_MIX_FIRST : OSTEON_MIX_REPLACE, before;
+        if (!t) continue;
         before = s->events_.count;
-        osteon_animation_apply(a, sk, last, time, t->loop, &s->events_, alpha, blend);
+        if (t->from) { base = osteon__state_pose(s, 0); mixed = osteon__state_pose(s, 1); }
+        if (!base || !mixed) osteon__apply_entry(s, t, sk, blend, mask, &s->events_);
+        else { osteon__pose_save(base, sk); osteon__apply_chain(s, t, 1, sk, blend, mask, base, mixed); }
         if (s->on_event) for (i = before; i < s->events_.count; i++) s->on_event(s, ti, &s->events_.items[i], s->user_data);
+    }
+}
+
+/* ---------------------------------------------------------------- state machines */
+
+osteon_state_machine* osteon_state_machine_load_json(const char* json, size_t length, char* error, size_t error_size) {
+    char dummy[8];
+    osteon__jp jp; osteon__jv root; osteon_state_machine* m; osteon_skeleton_data* d; const osteon__jv *arr, *l; int i, k;
+    if (!error) { error = dummy; error_size = sizeof dummy; }
+    if (error_size) error[0] = 0;
+    jp.p = json; jp.end = json + length; jp.err = NULL;
+    if (length >= 3 && (unsigned char)json[0] == 0xEF && (unsigned char)json[1] == 0xBB && (unsigned char)json[2] == 0xBF) jp.p += 3;
+    if (!osteon__jparse(&jp, &root, 0)) {
+        snprintf(error, error_size, "Invalid JSON (%s) at byte %d", jp.err ? jp.err : "?", (int)(jp.p - json));
+        osteon__jfree(&root);
+        return NULL;
+    }
+    if (!osteon__jget(&root, "states") || osteon__jint(&root, "osteonStateMachine", 1) > 1) {
+        snprintf(error, error_size, "%s", osteon__jget(&root, "states") ? "This state machine was made by a newer Osteon2D; update the runtime" : "Not a state machine");
+        osteon__jfree(&root);
+        return NULL;
+    }
+    m = (osteon_state_machine*)calloc(1, sizeof(osteon_state_machine));
+    d = (osteon_skeleton_data*)calloc(1, sizeof(osteon_skeleton_data));
+    if (!m || !d) { free(m); free(d); osteon__jfree(&root); snprintf(error, error_size, "Out of memory"); return NULL; }
+    m->memory_ = d;
+#define OSTEON__LIST(from, key, type, to) \
+    (arr = osteon__jget(from, key), k = osteon__jis_arr(arr) ? arr->n : 0, to = (type*)osteon__dalloc(d, sizeof(type) * (size_t)(k ? k : 1)), k = (to) ? k : 0)
+    m->entry = osteon__dstr(d, osteon__jstr(&root, "entry", ""));
+    m->parameters_count = OSTEON__LIST(&root, "parameters", osteon_sm_parameter, m->parameters);
+    for (i = 0; i < m->parameters_count; i++) {
+        const osteon__jv* pj = &arr->items[i]; osteon_sm_parameter* p = &m->parameters[i];
+        p->name = osteon__dstr(d, osteon__jstr(pj, "name", "")); p->type = osteon__dstr(d, osteon__jstr(pj, "type", "bool"));
+        if (strcmp(p->type, "trigger")) p->default_value = osteon__jbool(pj, "default", 0) ? 1 : osteon__jnum(pj, "default", 0);
+    }
+    m->states_count = OSTEON__LIST(&root, "states", osteon_sm_state, m->states);
+    l = arr;
+    for (i = 0; i < m->states_count; i++) {
+        const osteon__jv* sj = &l->items[i]; osteon_sm_state* s = &m->states[i]; int c;
+        s->name = osteon__dstr(d, osteon__jstr(sj, "name", "")); s->animation = osteon__dstr(d, osteon__jstr(sj, "animation", ""));
+        s->loop = osteon__jbool(sj, "loop", 1); s->speed = osteon__jnum(sj, "speed", 1); s->blend_parameter = osteon__dstr(d, osteon__jstr(sj, "blendParameter", ""));
+        s->blend_count = OSTEON__LIST(sj, "blend", osteon_blend_clip, s->blend);
+        for (c = 0; c < s->blend_count; c++) {
+            s->blend[c].animation = osteon__dstr(d, osteon__jstr(&arr->items[c], "animation", "")); s->blend[c].at = osteon__jnum(&arr->items[c], "at", 0);
+        }
+    }
+    m->transitions_count = OSTEON__LIST(&root, "transitions", osteon_sm_transition, m->transitions);
+    l = arr;
+    for (i = 0; i < m->transitions_count; i++) {
+        const osteon__jv* tj = &l->items[i]; osteon_sm_transition* t = &m->transitions[i]; int c;
+        t->any_state = osteon__jbool(tj, "anyState", 0); t->from = osteon__dstr(d, osteon__jstr(tj, "from", "")); t->to = osteon__dstr(d, osteon__jstr(tj, "to", ""));
+        t->has_exit_time = osteon__jget(tj, "exitTime") != NULL; t->exit_time = osteon__jnum(tj, "exitTime", 1); t->mix = osteon__jnum(tj, "mix", 0.2f);
+        t->interruptible = osteon__jbool(tj, "interruptible", 0);
+        t->conditions_count = OSTEON__LIST(tj, "conditions", osteon_sm_condition, t->conditions);
+        for (c = 0; c < t->conditions_count; c++) {
+            const osteon__jv* cj = &arr->items[c];
+            t->conditions[c].param = osteon__dstr(d, osteon__jstr(cj, "param", "")); t->conditions[c].op = osteon__dstr(d, osteon__jstr(cj, "op", "true"));
+            t->conditions[c].value = osteon__jnum(cj, "value", 0);
+        }
+    }
+#undef OSTEON__LIST
+    osteon__jfree(&root);
+    return m;
+}
+
+osteon_state_machine* osteon_state_machine_load_file(const char* path, char* error, size_t error_size) {
+    size_t n; char* text = osteon_read_file(path, &n); osteon_state_machine* m;
+    if (!text) { if (error && error_size) snprintf(error, error_size, "Cannot read %s", path); return NULL; }
+    m = osteon_state_machine_load_json(text, n, error, error_size);
+    free(text);
+    return m;
+}
+
+void osteon_state_machine_free(osteon_state_machine* m) { if (m) { osteon_skeleton_data_free(m->memory_); free(m); } }
+
+static int osteon__find_state(const osteon_state_machine* m, const char* name) { int i; for (i = 0; i < m->states_count; i++) if (!strcmp(m->states[i].name, name)) return i; return -1; }
+static int osteon__find_param(const osteon_state_machine* m, const char* name) { int i; for (i = 0; i < m->parameters_count; i++) if (!strcmp(m->parameters[i].name, name)) return i; return -1; }
+
+osteon_state_machine_runner* osteon_state_machine_runner_create(const osteon_state_machine* machine) {
+    osteon_state_machine_runner* r = (osteon_state_machine_runner*)calloc(1, sizeof(osteon_state_machine_runner));
+    if (!r) return NULL;
+    r->machine = machine;
+    r->values_ = (float*)calloc((size_t)machine->parameters_count + 1, sizeof(float));
+    if (!r->values_) { free(r); return NULL; }
+    osteon_state_machine_runner_reset(r);
+    return r;
+}
+void osteon_state_machine_runner_free(osteon_state_machine_runner* r) { if (r) { free(r->values_); free(r); } }
+
+void osteon_state_machine_runner_reset(osteon_state_machine_runner* r) {
+    int i;
+    for (i = 0; i < r->machine->parameters_count; i++) r->values_[i] = r->machine->parameters[i].default_value;
+    r->current_state = r->previous_state = ""; r->transition_ = NULL; r->phase_ = 0; r->prev_phase_ = -1; r->started_ = 0;
+}
+
+int osteon_state_machine_runner_set_number(osteon_state_machine_runner* r, const char* name, float value) {
+    int i = osteon__find_param(r->machine, name);
+    if (i < 0) return 0;
+    r->values_[i] = value;
+    return 1;
+}
+int osteon_state_machine_runner_set_bool(osteon_state_machine_runner* r, const char* name, int value) { return osteon_state_machine_runner_set_number(r, name, value ? 1.0f : 0.0f); }
+int osteon_state_machine_runner_set_trigger(osteon_state_machine_runner* r, const char* name) { return osteon_state_machine_runner_set_number(r, name, 1); }
+float osteon_state_machine_runner_value(const osteon_state_machine_runner* r, const char* name) {
+    int i = osteon__find_param(r->machine, name);
+    return i < 0 ? 0 : r->values_[i];
+}
+
+static int osteon__sm_passes(const osteon_state_machine_runner* r, const osteon_sm_transition* t) {
+    int i;
+    for (i = 0; i < t->conditions_count; i++) {
+        const osteon_sm_condition* c = &t->conditions[i]; float v = osteon_state_machine_runner_value(r, c->param); int ok = 0;
+        if (!strcmp(c->op, "true") || !strcmp(c->op, "triggered")) ok = v != 0;
+        else if (!strcmp(c->op, "false")) ok = v == 0;
+        else if (!strcmp(c->op, ">")) ok = v > c->value;
+        else if (!strcmp(c->op, "<")) ok = v < c->value;
+        else if (!strcmp(c->op, "==")) ok = roundf(v) == roundf(c->value);
+        else if (!strcmp(c->op, "!=")) ok = roundf(v) != roundf(c->value);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+static int osteon__sm_exit_reached(const osteon_state_machine_runner* r, const osteon_sm_transition* t, const osteon_sm_state* s) {
+    if (r->phase_ < 0) return 1;
+    if (r->phase_ < t->exit_time) return 0;
+    return !s->loop || floorf(r->phase_ - t->exit_time) > floorf(r->prev_phase_ - t->exit_time);
+}
+
+static void osteon__sm_enter(osteon_state_machine_runner* r, int index, const osteon_sm_transition* by, osteon_animation_state* state) {
+    const osteon_sm_state* s = &r->machine->states[index];
+    osteon_track_entry* e = s->blend_count > 0
+        ? osteon_animation_state_set_blend(state, 0, s->blend, s->blend_count, osteon_state_machine_runner_value(r, s->blend_parameter), s->loop)
+        : osteon_animation_state_set_animation(state, 0, osteon_skeleton_data_find_animation(state->data, s->animation), s->loop);
+    if (!e) return;
+    e->time_scale = s->speed;
+    e->mix_duration = by && by->mix > 0 ? by->mix : 0;
+    if (e->mix_duration <= 0) osteon__drop_mix(e);
+    r->transition_ = e->from ? by : NULL;
+    r->previous_state = r->current_state; r->current_state = s->name;
+    r->phase_ = 0; r->prev_phase_ = -1e-6f;
+    if (*r->previous_state && r->on_exit) r->on_exit(r, r->previous_state, r->user_data);
+    if (r->on_enter) r->on_enter(r, r->current_state, r->user_data);
+}
+
+void osteon_state_machine_runner_update(osteon_state_machine_runner* r, float delta, osteon_animation_state* state) {
+    const osteon_state_machine* m = r->machine; const osteon_sm_state* s; const osteon_track_entry* e;
+    int cur = osteon__find_state(m, r->current_state), pass, i, c; float length;
+    if (!r->started_ || cur < 0 || state->tracks_count == 0 || !state->tracks[0]) {
+        if (!r->started_ || cur < 0) { cur = osteon__find_state(m, m->entry); if (cur < 0) cur = m->states_count > 0 ? 0 : -1; }
+        if (cur < 0) return;
+        osteon__sm_enter(r, cur, NULL, state);
+        r->started_ = 1;
+    } else {
+        if (m->states[cur].blend_count > 0) osteon_animation_state_set_blend_value(state, state->tracks[0], osteon_state_machine_runner_value(r, m->states[cur].blend_parameter));
+        r->prev_phase_ = r->phase_ > 0 ? r->phase_ : 0;
+    }
+    osteon_animation_state_update(state, delta);
+    e = state->tracks_count > 0 ? state->tracks[0] : NULL;
+    if (!e) return; /* a callback cleared the track */
+    length = osteon_animation_state_entry_duration(state, e);
+    r->phase_ = length > 0 ? e->track_time / length : -1;
+    if (!e->from) r->transition_ = NULL;
+    if (r->transition_ && !r->transition_->interruptible) return; /* the crossfade finishes first */
+    s = &m->states[cur];
+    for (pass = 0; pass < 2; pass++) { /* Any State transitions first, then the current state's, each in list order */
+        int any = pass == 0;
+        for (i = 0; i < m->transitions_count; i++) {
+            const osteon_sm_transition* t = &m->transitions[i];
+            int to;
+            if (t->any_state != any || (!any && strcmp(t->from, r->current_state))) continue;
+            to = osteon__find_state(m, t->to);
+            if (to < 0 || (any && to == cur)) continue;
+            if (t->has_exit_time && !osteon__sm_exit_reached(r, t, s)) continue;
+            if (!osteon__sm_passes(r, t)) continue;
+            for (c = 0; c < t->conditions_count; c++) /* used up by the transition it fires */
+                if (!strcmp(t->conditions[c].op, "triggered")) osteon_state_machine_runner_set_number(r, t->conditions[c].param, 0);
+            osteon__sm_enter(r, to, t, state);
+            return;
+        }
     }
 }
 

@@ -106,14 +106,15 @@ More calls:
 |---|---|
 | `play(name, loop := true, track := 0)` | Start an animation now (crossfading from the current one). |
 | `add_animation(name, loop := true, delay := 0.0, track := 0)` | Queue one after the current animation. |
-| `stop(track := 0)` | Clear a track. |
+| `fade_out(mix := 0.2, track := 0)` | Fade a track out. |
+| `stop(track := 0)` | Clear a track at once. |
 | `set_skin(name)` | Switch skin. |
 | `set_attachment(slot, attachment)` | Show a different image in a slot. An empty string goes back to what the animation shows. |
 | `get_animation_names()`, `get_skin_names()`, `get_bone_names()` | List what the skeleton contains. |
 | `get_bone_position(bone)`, `get_bone_rotation(bone)` | Where a bone is right now, in the sprite node's local space. |
 | `reload()` | Load the files again after re-exporting. |
 
-Signals: `animation_event`, `animation_completed`, `world_updated`, `skeleton_loaded`.
+Signals: `animation_event`, `animation_completed` (a one-shot animation ended), `animation_looped` (each pass of a looping one), `state_entered`, `state_exited`, `world_updated`, `skeleton_loaded`.
 
 **Tracks** let animations play on top of each other. For example, legs run on track 0 while an "aim" animation plays on track 1: `hero.play("aim", true, 1)`.
 
@@ -135,8 +136,8 @@ Godot does not pack unknown file types by default. Under **Project > Export > Re
 
 Open **Window > Package Manager**, click **+**, then one of:
 
-- **Add package from git URL...** and paste `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0`
-  (change `v0.3.0` to the release you want);
+- **Add package from git URL...** and paste `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.1`
+  (change `v0.3.1` to the release you want);
 - **Add package from tarball...** and pick `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases);
 - **Add package from disk...** and pick `runtimes/unity/com.osteon2d.runtime/package.json` in the source code.
 
@@ -219,11 +220,110 @@ More calls:
 | `BoneWorldPosition(bone)` | Where a bone is, in world space. |
 | `Initialize(true)` | Reload after replacing the data. |
 
-Events: `AnimationEvent` (each event key the playhead passes; `e.name`, `e.intValue`, `e.floatValue`, `e.stringValue`), `UpdateWorld` (after the pose is computed, a good place to adjust bones) and `MeshRebuilt`.
+Events: `AnimationEvent` (each event key the playhead passes; `e.name`, `e.intValue`, `e.floatValue`, `e.stringValue`), `AnimationCompleted` (track and animation name, each time an animation reaches its end), `StateEntered` and `StateExited` (state machines), `UpdateWorld` (after the pose is computed, a good place to adjust bones) and `MeshRebuilt`.
 
 ### Attach something to a bone
 
 Add the **Osteon2D/Bone Follower** component to a GameObject, set **Skeleton Animation** and **Bone Name**. Use `followPosition`, `followRotation`, `followScale`, `localOffset` and `rotationOffset` to fine-tune.
+
+---
+
+## State machines
+
+A state machine made in **Window > State Machine** plays in your game as it does in the editor: the runtime picks the animations and crossfades, and your code only sets the parameters. **File > Export > JSON** and **Export to Game Engine** write it as `<name>.states.json` next to the skeleton.
+
+**Godot:** set **States Path** on the Osteon2DSprite (Export to Game Engine does it for you).
+
+```gdscript
+func _physics_process(_delta: float) -> void:
+    hero.set_float("speed", absf(velocity.x) / max_speed)
+    hero.set_bool("grounded", is_on_floor())
+    if Input.is_action_just_pressed("jump"):
+        hero.set_trigger("jump")
+
+func _ready() -> void:
+    hero.state_entered.connect(func(state_name): print("now in ", state_name))
+```
+
+**Unity:** set **State Machine Json** on the Skeleton Data asset and tick **Use State Machine** on the component.
+
+```csharp
+anim.SetFloat("speed", Mathf.Abs(body.velocity.x) / maxSpeed);
+if (Input.GetButtonDown("Jump")) anim.SetTrigger("jump");
+anim.StateEntered += state => Debug.Log(state);
+```
+
+**Web:** `setStateMachine` takes the file's text or the parsed object and returns the runner. The player, the PixiJS container and the Phaser object all have it.
+
+```js
+const machine = player.setStateMachine(await (await fetch("hero.states.json")).text());
+machine.setFloat("speed", 1);
+machine.setTrigger("jump");
+machine.onEnter = (state) => console.log(state);
+```
+
+**C:** the runner takes the place of `osteon_animation_state_update`.
+
+```c
+osteon_state_machine* machine = osteon_state_machine_load_file("hero.states.json", error, sizeof error);
+osteon_state_machine_runner* runner = osteon_state_machine_runner_create(machine);
+/* each frame: */
+osteon_state_machine_runner_set_number(runner, "speed", speed);
+if (jumped) osteon_state_machine_runner_set_trigger(runner, "jump");
+osteon_state_machine_runner_update(runner, dt, state);
+```
+
+A trigger stays set until a transition uses it. The machine plays on track 0, so tracks 1 and up are free for layers.
+
+## Layers, masks and blends
+
+**Masks** limit a track to some bones and everything below them: the legs run while the upper body aims. **Additive** tracks add their motion to what is below, for breathing or recoil. **Fade out** takes a track away smoothly. A **1D blend** mixes animations along a number and keeps their steps together.
+
+Godot:
+
+```gdscript
+hero.set_track_mask(1, ["chest"])          # track 1 moves the chest and everything on it
+hero.play("aim", true, 1)
+hero.fade_out(0.2, 1)                      # later: back to what track 0 does
+hero.set_track_additive(2, true)
+hero.play("breathe", true, 2)
+hero.play_blend({"idle": 0.0, "walk": 1.0, "run": 2.0}, 0.0)
+hero.set_blend_value(1.4)                  # between walk and run
+```
+
+Unity:
+
+```csharp
+anim.State.SetTrackMask(1, "chest");
+anim.Play("aim", true, 1);
+anim.State.SetEmpty(1, 0.2f);
+anim.State.SetTrackAdditive(2, true);
+var move = anim.State.SetBlend(0, new[] { new BlendClip("idle", 0), new BlendClip("walk", 1), new BlendClip("run", 2) }, 0);
+anim.State.SetBlendValue(move, 1.4f);
+```
+
+Web (`player.state`, or your own `AnimationState`):
+
+```js
+state.setTrackMask(1, ["chest"]);
+state.setAnimationByName(1, "aim", true);
+state.setEmpty(1, 0.2);
+state.setTrackAdditive(2, true);
+const move = state.setBlend(0, [{ animation: "idle", at: 0 }, { animation: "walk", at: 1 }, { animation: "run", at: 2 }], 0);
+state.setBlendValue(move, 1.4);
+```
+
+C: `osteon_animation_state_set_track_mask`, `osteon_animation_state_set_empty`, `osteon_animation_state_set_track_additive`, `osteon_animation_state_set_blend` and `osteon_animation_state_set_blend_value`.
+
+Additive tracks add the difference from the setup pose, so make those animations start from it.
+
+## Physics
+
+Physics constraints (hair, tails, capes) run in every runtime. In Godot, Unity, the web player, PixiJS and Phaser there is nothing to switch on.
+
+- **Moving through the world:** in Godot and Unity the hair also reacts when the node itself moves. **Movement Physics** sets how much: 0 turns it off.
+- **Teleports and respawns:** call `reset_physics()` (Godot), `ResetPhysics()` (Unity), `skeleton.resetPhysics()` (web) or `osteon_skeleton_reset_physics(sk)` (C) so that the hair does not whip across the screen.
+- **Your own loop:** with `osteon.js` or `osteon.h` alone, call `skeleton.update(dt)` / `osteon_skeleton_update(sk, dt)` each frame. Without it physics stands still.
 
 ---
 
@@ -291,7 +391,7 @@ for (const hit of attacker.getBoxes("hit_"))          // {name, slot, kind: "hit
 
 ## 5. What the runtimes do not support yet
 
-- Path constraints, physics constraints and slider constraints (they are loaded but not applied).
+- Path constraints and slider constraints: they are loaded but not applied, and their bones keep the animated pose. The editor warns you when you export a skeleton that uses them.
 - Spine 4.3 transform-constraint property links.
 - Binary `.skel` files.
 - Unity UI (Canvas) rendering, and Timeline or Mecanim integration.

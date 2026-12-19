@@ -1,6 +1,7 @@
 // File > Export to Game Engine: pick the Unity or Godot project once, then one click writes the character into it.
 #include "App.h"
 #include "GameExport.h"
+#include "RigChecks.h"
 #include "json.hpp"
 #include <algorithm>
 #include <cstring>
@@ -158,6 +159,14 @@ void Editor::gameExportDialog() {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
+
+    const std::vector<std::string> missing = missingInGameRuntimes(doc.data);
+    if (!missing.empty()) {
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
+        for (const std::string& m : missing) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1), "%s", m.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+    }
 
     ImGui::BeginDisabled(!problem.empty());
     if (ImGui::Button(tr("Export"), ImVec2(140 * u, 0))) {

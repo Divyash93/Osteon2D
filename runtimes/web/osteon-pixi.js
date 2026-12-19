@@ -10,7 +10,7 @@
 // Each attachment is drawn as a Pixi Mesh with Pixi's own shader, tint and blend modes, so it works with Pixi's WebGL
 // and WebGPU renderers, filters, masks and render textures. Skeleton units are pixels; y points down like Pixi's.
 import { Container, Mesh, MeshGeometry, Texture, Ticker, Assets } from "pixi.js";
-import { SkeletonData, Skeleton, AnimationState, Atlas, MeshBuilder, BlendMode } from "./osteon.js";
+import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Atlas, MeshBuilder, BlendMode } from "./osteon.js";
 
 const BLEND = { [BlendMode.NORMAL]: "normal", [BlendMode.ADDITIVE]: "add", [BlendMode.MULTIPLY]: "multiply", [BlendMode.SCREEN]: "screen" };
 
@@ -59,6 +59,8 @@ export class OsteonSkeleton extends Container {
     if (options.skin) this.skeleton.setSkinByName(options.skin);
     const anim = options.animation ?? null;
     if (anim) this.setAnimation(anim, this.loop, 0);
+    this.stateMachine = null;
+    if (options.stateMachine) this.setStateMachine(options.stateMachine);
     this.update(0);
     this._autoUpdate = false;
     this.autoUpdate = options.autoUpdate ?? true;
@@ -98,10 +100,20 @@ export class OsteonSkeleton extends Container {
 
   setSkin(name) { this.skeleton.setSkinByName(name); this.update(0); }
 
+  /** Follows a state machine made in Osteon2D (text or object of name.states.json; null stops it). Set its parameters on the
+   *  returned runner: runner.setFloat("speed", 1), setBool, setInt, setTrigger; runner.onEnter = (state) => {}. */
+  setStateMachine(json) {
+    this.stateMachine = json ? new StateMachineRunner(StateMachine.fromJson(json)) : null;
+    return this.stateMachine;
+  }
+
   /** Advances the animation by dt seconds and rebuilds the meshes. */
   update(dt) {
-    this.state.update(dt);
+    if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
     const sk = this.skeleton;
+    sk.update(dt);
+    if (this._lastX !== undefined) sk.physicsTranslate((this.x - this._lastX) / (this.scale.x || 1), -(this.y - this._lastY) / (this.scale.y || 1));
+    this._lastX = this.x; this._lastY = this.y;
     sk.setToSetupPose();
     this.state.apply(sk);
     sk.updateWorldTransform();

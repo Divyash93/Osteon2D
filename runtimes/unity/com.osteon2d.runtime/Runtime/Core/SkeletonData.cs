@@ -14,7 +14,8 @@ namespace Osteon2D
     public enum TimelineType
     {
         Rotate, Translate, TranslateX, TranslateY, Scale, ScaleX, ScaleY, Shear, ShearX, ShearY, Inherit,
-        Attachment, RGBA, RGB, Alpha, RGBA2, RGB2, Deform, Sequence, DrawOrder, Event, Ik, Transform
+        Attachment, RGBA, RGB, Alpha, RGBA2, RGB2, Deform, Sequence, DrawOrder, Event, Ik, Transform,
+        PhysicsInertia, PhysicsStrength, PhysicsDamping, PhysicsMass, PhysicsWind, PhysicsGravity, PhysicsMix, PhysicsReset
     }
 
     public struct Color4
@@ -59,6 +60,7 @@ namespace Osteon2D
         public string parentMesh, parentSkin; public bool inheritTimelines = true;
         public string endSlot;
         public int seqCount, seqStart = 1, seqDigits, seqSetup;
+        internal string[] frameNames;
         public bool IsWeighted { get { return bones != null && bones.Length > 0; } }
         public int DeformLength { get { return IsWeighted ? vertices.Length / 3 * 2 : vertices.Length; } }
     }
@@ -101,6 +103,15 @@ namespace Osteon2D
         public bool relative, local;
     }
 
+    public class PhysicsConstraintData
+    {
+        public string name; public int order; public bool skinRequired; public int bone;
+        public float x, y, rotate, scaleX, shearX, limit = 5000, step = 1f / 60;
+        public float inertia = 1, strength = 100, damping = 1, massInverse = 1, wind, gravity, mix = 1;
+        /// <summary>Per property, in TimelineType order from PhysicsInertia: true when it follows the animation row for all constraints.</summary>
+        public bool[] global = new bool[7];
+    }
+
     public class Key
     {
         public float time; public float[] v = new float[7];
@@ -128,6 +139,9 @@ namespace Osteon2D
         public List<Skin> skins = new List<Skin>();
         public List<EventData> events = new List<EventData>();
         public List<Animation> animations = new List<Animation>();
+        public List<PhysicsConstraintData> physics = new List<PhysicsConstraintData>();
+        public float referenceScale = 100;
+        internal static readonly string[] PhysicsNames = { "inertia", "strength", "damping", "mass", "wind", "gravity", "mix" };
         public List<IkConstraintData> ik = new List<IkConstraintData>();
         public List<TransformConstraintData> transforms = new List<TransformConstraintData>();
         public List<string> warnings = new List<string>();
@@ -192,7 +206,7 @@ namespace Osteon2D
                 d.version = MiniJson.Str(sk, "spine", "");
                 d.x = MiniJson.Num(sk, "x", 0); d.y = MiniJson.Num(sk, "y", 0);
                 d.width = MiniJson.Num(sk, "width", 0); d.height = MiniJson.Num(sk, "height", 0);
-                d.fps = MiniJson.Num(sk, "fps", 30); d.imagesPath = MiniJson.Str(sk, "images", "");
+                d.fps = MiniJson.Num(sk, "fps", 30); d.referenceScale = MiniJson.Num(sk, "referenceScale", 100); d.imagesPath = MiniJson.Str(sk, "images", "");
             }
             if (d.version.StartsWith("3"))
                 throw new NotSupportedException("Osteon2D runtimes read 4.x skeleton data; re-export this skeleton from Osteon2D.");
@@ -261,7 +275,23 @@ namespace Osteon2D
                 if (c.bones.Length == 0 || c.target < 0) { d.warnings.Add("Transform constraint ignored: " + c.name); continue; }
                 d.transforms.Add(c);
             }
-            foreach (string k in new[] { "path", "physics", "slider" })
+            foreach (var co in MiniJson.Arr(Get(root, "physics")) ?? new List<object>())
+            {
+                var cj = O(co);
+                var c = new PhysicsConstraintData();
+                c.name = MiniJson.Str(cj, "name", ""); c.order = MiniJson.Int(cj, "order", 0); c.skinRequired = MiniJson.Bool(cj, "skin", false);
+                c.bone = d.FindBone(MiniJson.Str(cj, "bone", ""));
+                c.x = MiniJson.Num(cj, "x", 0); c.y = MiniJson.Num(cj, "y", 0); c.rotate = MiniJson.Num(cj, "rotate", 0);
+                c.scaleX = MiniJson.Num(cj, "scaleX", 0); c.shearX = MiniJson.Num(cj, "shearX", 0); c.limit = MiniJson.Num(cj, "limit", 5000);
+                c.step = 1f / Math.Min(Math.Max(MiniJson.Num(cj, "fps", 60), 1f), 1000f);
+                c.inertia = MiniJson.Num(cj, "inertia", 1); c.strength = MiniJson.Num(cj, "strength", 100); c.damping = MiniJson.Num(cj, "damping", 1);
+                c.massInverse = 1f / Math.Max(MiniJson.Num(cj, "mass", 1), 1e-3f);
+                c.wind = MiniJson.Num(cj, "wind", 0); c.gravity = MiniJson.Num(cj, "gravity", 0); c.mix = MiniJson.Num(cj, "mix", 1);
+                for (int i = 0; i < c.global.Length; i++) c.global[i] = MiniJson.Bool(cj, SkeletonData.PhysicsNames[i] + "Global", false);
+                if (c.bone < 0) { d.warnings.Add("Physics constraint ignored: " + c.name); continue; }
+                d.physics.Add(c);
+            }
+            foreach (string k in new[] { "path", "slider" })
                 if (MiniJson.Arr(Get(root, k)) != null && MiniJson.Arr(Get(root, k)).Count > 0)
                     d.warnings.Add("'" + k + "' constraints are not supported by this runtime yet; their bones keep the animated pose");
 
@@ -552,6 +582,21 @@ namespace Osteon2D
                         tl.keys[i].flag3 = MiniJson.Bool(kj, "stretch", false);
                     }
                     list.Add(tl);
+                }
+            var phm = O(Get(aj, "physics"));
+            if (phm != null)
+                foreach (var kv in phm)
+                {
+                    int idx = kv.Key == "" ? -1 : d.physics.FindIndex(c => c.name == kv.Key); // an empty name is the row for all
+                    if (kv.Key != "" && idx < 0) continue;
+                    foreach (var tkv in O(kv.Value))
+                    {
+                        var arr = MiniJson.Arr(tkv.Value);
+                        int prop = Array.IndexOf(SkeletonData.PhysicsNames, tkv.Key);
+                        if (tkv.Key == "reset") list.Add(CurveTimeline(TimelineType.PhysicsReset, idx, arr, new string[0], new float[0]));
+                        else if (prop >= 0) list.Add(CurveTimeline(TimelineType.PhysicsInertia + prop, idx, arr, new[] { "value" }, new float[] { prop == 1 || prop == 4 || prop == 5 ? 0 : 1 }));
+                        else d.warnings.Add("Unsupported physics timeline " + tkv.Key);
+                    }
                 }
             var tcm = O(Get(aj, "transform"));
             if (tcm != null)

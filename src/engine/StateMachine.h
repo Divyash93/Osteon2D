@@ -30,6 +30,12 @@ struct SmState {
     std::string animation; // may name an animation that no longer exists: the state then plays nothing
     bool loop = true;
     float speed = 1;
+    /** A blend state plays several animations along a float or int parameter (idle at 0, walk at 1, run at 3): the two around
+     *  the parameter's value are mixed and kept in step. Two or more clips make a blend; `animation` is not used then. */
+    struct Clip { std::string animation; float at = 0; };
+    std::vector<Clip> blend;
+    std::string blendParam;
+    bool isBlend() const { return !blend.empty(); }
     float x = 0, y = 0;    // position in the editor's graph
 };
 
@@ -56,9 +62,9 @@ struct StateMachine {
     /** The entry state's index, or -1 without states. */
     int entryState() const;
     /** Renames and keeps transitions, conditions and the entry pointing at the new name. */
-    void renameState(const std::string& from, const std::string& to);
-    void renameParam(const std::string& from, const std::string& to);
-    void renameAnimation(const std::string& from, const std::string& to);
+    void renameState(std::string from, std::string to); // by value: `from` is often the state's own name, which changes here
+    void renameParam(std::string from, std::string to);
+    void renameAnimation(std::string from, std::string to);
     /** Removes a state with its transitions. */
     void removeState(int index);
     /** Removes a parameter and the conditions that test it. */
@@ -81,7 +87,11 @@ bool validateStateMachine(const StateMachine& m, std::string& error);
  *  mixes (see stateMachineMixTable). */
 std::string writeStateMachine(const StateMachine& m, bool pretty = true, bool mixTable = false);
 /** Reads JSON written by writeStateMachine. Refuses bad data (out is left unchanged) and says why in `error`. */
-bool readStateMachine(const std::string& json, StateMachine& out, std::string& error);
+bool readStateMachine(const std::string& json, StateMachine& out, std::string& error, bool repair = false);
+/** Mends links to names that no longer exist: Osteon 0.3.0 left the old name behind when a state or parameter was
+ *  renamed. A lost state name goes to the only state nothing points at; when that is unclear, its arrows are dropped.
+ *  A lost parameter is added again. readStateMachine does this when `repair` is set. */
+void repairStateMachine(StateMachine& m);
 
 /** (from animation, to animation) -> mix seconds from the transitions; Any State transitions count for every state.
  *  When several transitions join the same pair of animations, the first one listed wins. */
@@ -93,6 +103,14 @@ int applyMixTable(const StateMachine& m, AnimationState& st);
  *  `fromTime` when the transition starts) to `toAnim`; -1 = no animation. The same blend the runner plays. */
 void poseTransition(const SkeletonData& d, Skeleton& sk, int fromAnim, bool fromLoop, float fromTime, float fromSpeed,
                     int toAnim, bool toLoop, float toSpeed, float mix, float t);
+/** The same between two states of a machine (-1 = none), blend states included: they use their parameter's starting value. */
+void poseTransition(const SkeletonData& d, Skeleton& sk, const StateMachine& m, int fromState, float fromTime, int toState, float mix, float t);
+/** Starts a state's animation, or its blend at `value`, on track 0. */
+std::shared_ptr<AnimationState::Entry> playState(AnimationState& st, const SmState& s, float value);
+/** One pass of a state in seconds (a blend state: at its parameter's starting value). 0 with no state or animation. */
+float stateDuration(const SkeletonData& d, const StateMachine& m, int state);
+/** A parameter's starting value; 0 for an unknown one. */
+float paramDefault(const StateMachine& m, const std::string& name);
 
 /** Plays a StateMachine. Parameter values are kept by name, so the machine can be edited while it runs. */
 class StateMachineRunner {
@@ -128,12 +146,13 @@ public:
 private:
     void enter(int stateIndex, int transitionIndex, AnimationState& st);
     bool conditionsPass(const SmTransition& t) const;
-    bool exitTimeReached(const SmTransition& t, const SmState& s, const AnimationState& st) const;
+    bool exitTimeReached(const SmTransition& t, const SmState& s) const;
     std::map<std::string, float> values;
     std::string current, previous;
     int transition = -1;
     std::string transitionFrom, transitionTo; // to check the index still means the same transition after edits
-    float progress = -1, time = 0, prevTime = -1;
+    float progress = -1, time = 0;
+    float phase = 0, prevPhase = -1; // how many passes of the state's animation were played; phase is -1 when it has no length
     int taken = 0;
     bool started = false;
 };

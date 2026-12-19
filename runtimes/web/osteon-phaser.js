@@ -14,7 +14,7 @@
 // The skeleton draws with the Osteon2D WebGL renderer inside Phaser's WebGL context, through Phaser's Extern game object,
 // so it follows cameras (scroll, zoom, rotation), containers and depth like any other game object. Skeleton units are
 // pixels; y points down like Phaser's.
-import { SkeletonData, Skeleton, AnimationState, Atlas, MeshBuilder } from "./osteon.js";
+import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Atlas, MeshBuilder } from "./osteon.js";
 import { Renderer } from "./osteon-webgl.js";
 
 const SKEL = "osteon-skeleton:", ATLAS = "osteon-atlas:", PAGE = "osteon-page:";
@@ -55,6 +55,8 @@ export function installOsteon(Phaser = globalThis.Phaser) {
       this.setPosition(x, y);
       if (options.skin) this.skeleton.setSkinByName(options.skin);
       if (options.animation) this.setAnimation(options.animation, this.loop, 0);
+      this.stateMachine = null;
+      if (options.stateMachine) this.setStateMachine(options.stateMachine);
       this.updatePose(0);
     }
 
@@ -75,10 +77,20 @@ export function installOsteon(Phaser = globalThis.Phaser) {
 
     setSkin(name) { this.skeleton.setSkinByName(name); this.updatePose(0); return this; }
 
+    /** Follows a state machine made in Osteon2D (text or object of name.states.json; null stops it). Set its parameters on the
+     *  returned runner: runner.setFloat("speed", 1), setBool, setInt, setTrigger; runner.onEnter = (state) => {}. */
+    setStateMachine(json) {
+      this.stateMachine = json ? new StateMachineRunner(StateMachine.fromJson(json)) : null;
+      return this.stateMachine;
+    }
+
     /** Advances the animation by dt seconds (game objects on the update list do this every frame). */
     updatePose(dt) {
-      this.state.update(dt);
+      if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
       const sk = this.skeleton;
+      sk.update(dt);
+      if (this._lastX !== undefined) sk.physicsTranslate((this.x - this._lastX) / (this.scaleX || 1), -(this.y - this._lastY) / (this.scaleY || 1));
+      this._lastX = this.x; this._lastY = this.y;
       sk.setToSetupPose();
       this.state.apply(sk);
       sk.updateWorldTransform();

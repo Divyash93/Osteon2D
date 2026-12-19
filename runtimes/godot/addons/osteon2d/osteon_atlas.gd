@@ -39,6 +39,43 @@ class AtlasRegion:
 var pages: Array[Page] = []
 var regions: Array[AtlasRegion] = []
 var _by_name := {}
+var _drawn := {}  # attachment -> {frame -> [region, page uvs]}
+static var _files := {}  # path -> [modified time, weak reference]
+
+
+## Loads an atlas file and its page images. Sprites that use the same file share it.
+static func load_file(path: String) -> OsteonAtlas:
+	var time := FileAccess.get_modified_time(path)
+	var known = _files.get(path)
+	if known != null and known[0] == time:
+		var a = known[1].get_ref()
+		if a != null:
+			return a
+	var fresh := parse(FileAccess.get_file_as_string(path))
+	fresh.load_textures(path)
+	_files[path] = [time, weakref(fresh)]
+	return fresh
+
+
+## [region, page uvs of every vertex] of an attachment's sequence frame, or [] when the atlas has no such image.
+func drawn(att: OsteonData.Attachment, uvs: PackedFloat64Array, frame: int) -> Array:
+	var frames = _drawn.get(att)
+	if frames == null:
+		frames = {}
+		_drawn[att] = frames
+	var known = frames.get(frame)
+	if known == null:
+		known = []
+		var region := find(OsteonMeshBuilder._frame_name(att, frame))
+		if region != null:
+			var page := pages[region.page]
+			var uv := PackedVector2Array()
+			uv.resize(uvs.size() / 2)
+			for i in uv.size():
+				uv[i] = region.page_uv(page, uvs[i * 2], uvs[i * 2 + 1])  # page v points down, like Godot textures
+			known = [region, uv]
+		frames[frame] = known
+	return known
 
 
 func find(region_name: String) -> AtlasRegion:

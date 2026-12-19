@@ -271,3 +271,44 @@ TEST(game_export_settings_saved_with_project) {
     CHECK(defaultGameSubfolder(GameEngine::Unity, "hero") == "Assets/Osteon2D/hero");
     CHECK(defaultGameSubfolder(GameEngine::Godot, "hero") == "osteon2d/hero");
 }
+
+TEST(game_export_state_machine_and_missing_features) {
+    Document doc;
+    CHECK(openShowcase(doc));
+    SmState a;
+    a.name = "Go";
+    a.animation = doc.data.animations[0].name;
+    doc.stateMachine.states.push_back(a);
+    PathConstraintData path;
+    path.name = "rope";
+    doc.data.paths.push_back(path);
+    // Unity: the file and the marker's line.
+    const std::string unity = scratchDir("osteon_game_export_states_unity");
+    for (const char* p : {"Assets", "ProjectSettings", "Packages"}) makeDirs(joinPath(unity, p));
+    GameExportOptions o;
+    o.projectDir = unity;
+    o.name = "hero";
+    GameExportResult r;
+    std::string err;
+    CHECK(exportToGameEngine(doc, o, repoRuntime(), r, err));
+    StateMachine m;
+    CHECK(readStateMachine(readAll(joinPath(unity, "Assets/Osteon2D/hero/hero.states.json")), m, err));
+    CHECK(m.states.size() == 1 && m.states[0].name == "Go");
+    CHECK(readAll(joinPath(unity, "Assets/Osteon2D/hero/hero.osteonexport")).find("\nstates=hero.states.json\n") != std::string::npos);
+    CHECK(r.warnings.size() == 1 && r.warnings[0].find("rope") != std::string::npos);
+    // Godot: the ready scene uses it.
+    const std::string godot = scratchDir("osteon_game_export_states_godot");
+    writeTextFile(joinPath(godot, "project.godot"), "config_version=5\n");
+    o.engine = GameEngine::Godot;
+    o.projectDir = godot;
+    doc.data.paths.clear();
+    CHECK(exportToGameEngine(doc, o, repoRuntime(), r, err));
+    CHECK(r.warnings.empty());
+    const std::string scene = joinPath(godot, "osteon2d/hero/hero.tscn");
+    CHECK(readAll(scene).find("states_path = \"res://osteon2d/hero/hero.states.json\"") != std::string::npos);
+    // A kept scene that does not know the state machine: said, not changed.
+    writeTextFile(scene, "mine");
+    CHECK(exportToGameEngine(doc, o, repoRuntime(), r, err));
+    CHECK(readAll(scene) == "mine");
+    CHECK(r.warnings.size() == 1 && r.warnings[0].find("States Path") != std::string::npos);
+}

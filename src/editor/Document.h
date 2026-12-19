@@ -86,8 +86,16 @@ struct Document {
     std::map<std::pair<int, std::string>, PendingDeform> pendingDeform;
     void clearPending() { pending.clear(); pendingDeform.clear(); }
 
+    /** The pose library: named poses kept in the project, with each bone's difference from the setup pose. */
+    struct SavedPose {
+        struct BonePart { std::string bone; float rotation = 0, x = 0, y = 0, sx = 1, sy = 1, shx = 0, shy = 0; };
+        std::string name;
+        std::vector<BonePart> bones;
+    };
+    std::vector<SavedPose> poses;
+
     // ---- history ----
-    struct Snapshot { SkeletonData data; std::vector<Sel> selection; std::string label; size_t bytes = 0; };
+    struct Snapshot { SkeletonData data; std::vector<Sel> selection; std::string label; StateMachine machine; std::vector<SavedPose> poses; size_t bytes = 0; };
     std::deque<Snapshot> undoStack, redoStack;
     std::optional<Snapshot> openEdit;
     /** Undo keeps at most 200 steps and at most this much memory (the oldest steps go first, but the last 10 always
@@ -99,8 +107,12 @@ struct Document {
     void checkpoint(const std::string& label);
     /** Begins a continuous edit (drag, slider); committed by commitEdit(). */
     void beginEdit(const std::string& label);
+    /** The same for the state machine, which was `before` when the edit started (the window notices a change only after it is made). */
+    void beginMachineEdit(const std::string& label, const StateMachine& before);
     void commitEdit();
     void cancelEdit();
+    /** Names outside the skeleton's data (layers and their masks, audio, root motion) follow what undo or redo renamed back. */
+    void followRenames(const SkeletonData& before);
     bool canUndo() const { return !undoStack.empty(); }
     bool canRedo() const { return !redoStack.empty(); }
     void undo();
@@ -369,8 +381,19 @@ struct Document {
         float alpha = 1;
         bool additive = false; // added on top of the layers below it instead of replacing them
         bool on = true;
+        std::vector<std::string> bones; // a mask: only these bones and the ones below them follow the layer; empty = all
     };
     std::vector<PreviewLayer> previewLayers;
+    /** Keeps the current pose (Animate mode) in the pose library: every bone, or only the selected ones. One undo step.
+     *  Returns its index, or -1 with no animation open or nothing selected. */
+    int savePose(const std::string& name, bool selectedOnly);
+    /** Saves the current pose over `index`, for the bones it already holds. */
+    bool updateSavedPose(int index);
+    bool renamePose(int index, const std::string& name);
+    void deletePose(int index);
+    /** Puts a saved pose on the character at the current time, keyed when Auto Key is on; `amount` 0..1 goes only part of the
+     *  way. Bones that no longer exist are left out. One undo step. Returns how many bones it set. */
+    int applySavedPose(int index, float amount, bool selectedOnly);
     /** Root motion settings of an animation (Animate > Root Motion). Saved in the project. */
     struct RootMotionSetting {
         std::string bone;        // empty: the default bone (defaultRootMotionBone)

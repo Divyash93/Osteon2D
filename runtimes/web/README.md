@@ -2,7 +2,7 @@
 
 Plays Osteon2D animations in web pages with WebGL, on their own or inside PixiJS 8 and Phaser 3. ES modules, no build step:
 
-- `osteon.js`: loading (Spine 4.x JSON or `.osteon`, libGDX `.atlas`), posing, IK and transform constraints, skins, animation tracks with crossfades, events, clipping, and `MeshBuilder` (triangles for any renderer). Runs in browsers and in Node 18+.
+- `osteon.js`: loading (Spine 4.x JSON or `.osteon`, libGDX `.atlas`), posing, IK, transform and physics constraints, skins, animation tracks with crossfades, 1D blends, bone masks and additive tracks, state machines, events, clipping, and `MeshBuilder` (triangles for any renderer). Runs in browsers and in Node 18+.
 - `osteon-webgl.js`: `Renderer` (draws `MeshBuilder` batches, all four blend modes) and `Player` (loads files, runs the animation loop, fits the skeleton to the canvas, handles resizing and high-DPI screens).
 - `osteon-pixi.js`: `OsteonSkeleton`, a PixiJS 8 container (WebGL and WebGPU). See below.
 - `osteon-phaser.js`: `this.load.osteon(...)` and `this.add.osteon(...)` for Phaser 3.60+. See below.
@@ -16,8 +16,8 @@ const player = await Player.load(canvas, { skeleton: "hero.json", atlas: "hero.a
 player.setAnimation("Run");
 ```
 
-Player options: `animation`, `skin`, `loop` (true), `speed` (1), `paused`, `background` (`"transparent"` or a CSS colour), `fit` (`"animation"`, `"pose"` or a `{x, y, width, height}` box in skeleton units), `padding` (24 px), `mix` (0.2 s), `onEvent`, `autoplay` (true).
-Player methods: `setAnimation(name, loop, mix)`, `setSkin(name)`, `seek(seconds)`, `start()`, `stop()`, `update(dt)`, `render()`, `dispose()`; properties `animations`, `skins`, `duration`, `time`, `skeleton`, `state`.
+Player options: `animation`, `skin`, `loop` (true), `speed` (1), `paused`, `background` (`"transparent"` or a CSS colour), `fit` (`"animation"`, `"pose"` or a `{x, y, width, height}` box in skeleton units), `padding` (24 px), `mix` (0.2 s), `stateMachine` (the text or object of a `.states.json`), `onEvent`, `autoplay` (true).
+Player methods: `setAnimation(name, loop, mix)`, `setSkin(name)`, `setStateMachine(json)` (returns the runner: `setFloat`, `setBool`, `setInt`, `setTrigger`, `onEnter`, `onExit`), `seek(seconds)`, `start()`, `stop()`, `update(dt)`, `render()`, `dispose()`; properties `animations`, `skins`, `duration`, `time`, `skeleton`, `state`.
 
 ## PixiJS 8
 

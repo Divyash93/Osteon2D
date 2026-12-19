@@ -2,6 +2,7 @@
 // transition blend preview.
 #include "App.h"
 #include "Icons.h"
+#include "imgui_internal.h" // GetActiveID
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -30,13 +31,20 @@ int blendFromState(const StateMachine& m, const SmTransition& t) {
     return -1;
 }
 
-int stateAnimation(const SkeletonData& d, const StateMachine& m, int state) {
-    return state >= 0 && state < (int)m.states.size() ? d.findAnimation(m.states[state].animation) : -1;
+bool stateMissingAnimation(const SkeletonData& d, const SmState& s) {
+    if (!s.isBlend()) return !s.animation.empty() && d.findAnimation(s.animation) < 0;
+    return std::any_of(s.blend.begin(), s.blend.end(), [&](const SmState::Clip& c) { return d.findAnimation(c.animation) < 0; });
 }
 
-float animDuration(const SkeletonData& d, int anim) { return anim >= 0 ? d.animations[anim].duration() : 0; }
+/** What a state plays, for its card: the animation, or the blended ones. */
+std::string statePlays(const SmState& s) {
+    if (!s.isBlend()) return s.animation;
+    std::string out;
+    for (const SmState::Clip& c : s.blend) out += (out.empty() ? "" : " / ") + c.animation;
+    return out;
+}
 
-bool stateMissingAnimation(const SkeletonData& d, const SmState& s) { return !s.animation.empty() && d.findAnimation(s.animation) < 0; }
+bool numberParam(const SmParam& p) { return p.type == SmParamType::Float || p.type == SmParamType::Int; }
 
 const char* opLabel(SmOp op) {
     switch (op) {
@@ -73,6 +81,7 @@ ImU32 stateHue(const SkeletonData& d, const std::string& anim) {
     const int i = d.findAnimation(anim);
     return i < 0 ? IM_COL32(230, 70, 60, 255) : palette[i % 8];
 }
+ImU32 stateHue(const SkeletonData& d, const SmState& s) { return stateHue(d, s.isBlend() ? s.blend[0].animation : s.animation); }
 } // namespace
 
 void Editor::stateMachinePreview(float dt) {
@@ -93,34 +102,35 @@ void Editor::stateMachinePreview(float dt) {
     } else if (smSelTrans >= 0 && smSelTrans < (int)m.transitions.size()) { // the selected transition's crossfade
         const SmTransition& t = m.transitions[smSelTrans];
         const int fs = blendFromState(m, t), ts = m.findState(t.to);
-        const int fa = stateAnimation(d, m, fs), ta = stateAnimation(d, m, ts);
         const float mix = std::max(0.0f, t.mix);
         if (smPlayTransition) { // the from pose a moment, the crossfade, the to pose a moment, again
             smBlendT += sdt;
             if (smBlendT > mix + 0.4f) smBlendT = -0.4f;
         }
         const float bt = std::clamp(smBlendT, 0.0f, mix);
-        const bool fl = fs >= 0 ? m.states[fs].loop : true, tl = ts >= 0 ? m.states[ts].loop : true;
-        const float fsp = fs >= 0 ? m.states[fs].speed : 1, tsp = ts >= 0 ? m.states[ts].speed : 1;
-        poseTransition(d, smSk, fa, fl, smFromTime, fsp, ta, tl, tsp, mix, bt);
+        const float fsp = fs >= 0 ? m.states[fs].speed : 1;
+        poseTransition(d, smSk, m, fs, smFromTime, ts, mix, bt);
         if (smGhosts) {
             if (smGhostFrom.needsRebuild(d)) smGhostFrom.build(d);
             if (smGhostTo.needsRebuild(d)) smGhostTo.build(d);
             smGhostFrom.skin = smGhostTo.skin = doc.skin;
-            poseTransition(d, smGhostFrom, -1, false, 0, 1, fa, fl, 1, 0, smFromTime + bt * fsp);
-            poseTransition(d, smGhostTo, -1, false, 0, 1, ta, tl, 1, 0, bt * tsp);
+            // The from state alone, then the to state alone (no mix: only the second state shows). Their speed is in t already.
+            poseTransition(d, smGhostFrom, m, -1, 0, fs, 0, fsp > 0 ? smFromTime / fsp + bt : 0);
+            poseTransition(d, smGhostTo, m, -1, 0, ts, 0, bt);
         }
         smShowKey.clear();
     } else { // the selected state's animation, else the entry state's
         const int si = smSelState >= 0 && smSelState < (int)m.states.size() ? smSelState : m.entryState();
-        const int anim = si >= 0 ? stateAnimation(d, m, si) : -1;
-        const bool loop = si >= 0 ? m.states[si].loop : true;
-        const std::string key = std::to_string(anim) + (loop ? "L" : "O");
+        const SmState state = si >= 0 ? m.states[si] : SmState();
+        const float value = paramDefault(m, state.blendParam); // the parameter's starting value is the preview's slider
+        std::string key = std::to_string(d.findAnimation(state.animation)) + (state.loop ? "L" : "O");
+        for (const SmState::Clip& c : state.blend) key += "|" + std::to_string(d.findAnimation(c.animation)) + "@" + std::to_string(c.at);
         if (key != smShowKey) {
             smShowKey = key;
             smState = AnimationState(&d);
-            if (anim >= 0) smState.setAnimation(0, anim, loop);
+            playState(smState, state, value);
         }
+        if (state.isBlend() && !smState.tracks.empty() && smState.tracks[0]) smState.setBlendValue(*smState.tracks[0], value);
         smState.timeScale = si >= 0 ? m.states[si].speed : 1;
         smState.update(sdt);
         smSk.setToSetupPose();
@@ -214,7 +224,7 @@ void Editor::stateMachinePreviewPane(float height) {
     if (smPlaying) {
         chip = smRunner.currentState().empty() ? "-" : smRunner.currentState();
         const int si = m.findState(chip);
-        if (si >= 0) dot = stateHue(d, m.states[si].animation);
+        if (si >= 0) dot = stateHue(d, m.states[si]);
         if (smRunner.transitionProgress() >= 0) { chip = smRunner.previousState() + "  >  " + chip; progress = smRunner.transitionProgress(); }
     } else if (smSelTrans >= 0 && smSelTrans < (int)m.transitions.size()) {
         const SmTransition& t = m.transitions[smSelTrans];
@@ -224,7 +234,7 @@ void Editor::stateMachinePreviewPane(float height) {
     } else {
         const int si = smSelState >= 0 && smSelState < (int)m.states.size() ? smSelState : m.entryState();
         chip = si >= 0 ? m.states[si].name : tr("Setup pose");
-        if (si >= 0) dot = stateHue(d, m.states[si].animation);
+        if (si >= 0) dot = stateHue(d, m.states[si]);
     }
     const ImVec2 ts = ImGui::CalcTextSize(chip.c_str());
     const ImVec2 c0(p0.x + 8 * u, p0.y + 8 * u), c1(c0.x + ts.x + 24 * u, c0.y + ts.y + 8 * u);
@@ -249,6 +259,13 @@ void Editor::stateMachinePreviewPane(float height) {
 
 void Editor::stateMachineWindow() {
     const float u = uiScale;
+    // One undo step per gesture: a drag, a slider or a name being typed is one change until its control is let go.
+    auto finishEdit = [&] {
+        if (!smEditOpen || (smEditItem != 0 && ImGui::GetActiveID() == smEditItem)) return;
+        smEditOpen = false;
+        doc.commitEdit();
+    };
+    finishEdit();
     ImGui::SetNextWindowSize(ImVec2(960 * u, 580 * u), ImGuiCond_FirstUseEver);
     minPanelSize(uiScale);
     if (!ImGui::Begin(trWindow("State Machine"), &showStateMachine, ImGuiWindowFlags_NoCollapse)) { smGraphFocused = false; ImGui::End(); return; }
@@ -257,7 +274,19 @@ void Editor::stateMachineWindow() {
     SkeletonData& d = doc.data;
     if (smSelState >= (int)m.states.size()) smSelState = -1;
     if (smSelTrans >= (int)m.transitions.size()) smSelTrans = -1;
-    auto changed = [&] { doc.dirty = true; };
+    const StateMachine before = m;
+    auto changed = [&] {
+        if (smEditOpen && smEditItem != ImGui::GetActiveID()) { // another control took over in this very frame: its own step
+            StateMachine other = before;
+            std::swap(m, other); // swapping keeps references into the machine valid
+            doc.commitEdit();
+            std::swap(m, other);
+        }
+        doc.beginMachineEdit("State machine", before);
+        doc.dirty = true;
+        smEditOpen = true;
+        smEditItem = ImGui::GetActiveID();
+    };
     smZoom = std::clamp(smZoom, 0.4f, 2.0f);
 
     // ---- toolbar ----
@@ -485,7 +514,7 @@ void Editor::stateMachineWindow() {
             const bool missing = !any && stateMissingAnimation(d, m.states[i]);
             const bool entry = !any && i == m.entryState();
             const bool linkTarget = smLinking && !any && smHoverNode == i;
-            const ImU32 hue = any ? IM_COL32(70, 180, 210, 255) : missing ? IM_COL32(230, 70, 60, 255) : stateHue(d, m.states[i].animation);
+            const ImU32 hue = any ? IM_COL32(70, 180, 210, 255) : missing ? IM_COL32(230, 70, 60, 255) : stateHue(d, m.states[i]);
             const float r = 8 * s;
             // Glow for the playing state and the selection.
             if (current) {
@@ -504,7 +533,7 @@ void Editor::stateMachineWindow() {
             if (any) {
                 dl->AddText(ImVec2(c.x - ns.x / 2, c.y - ns.y / 2), IM_COL32(225, 240, 248, 255), name);
             } else {
-                const std::string& an = m.states[i].animation;
+                const std::string an = statePlays(m.states[i]);
                 const char* sub2 = missing ? tr("animation missing") : an.empty() ? tr("(no animation)") : an.c_str();
                 const ImVec2 as = ImGui::CalcTextSize(sub2);
                 const float x = lo.x + 14 * s;
@@ -765,7 +794,10 @@ void Editor::stateMachineWindow() {
         }
         case SmParamType::Float: {
             float v = smPlaying ? smRunner.value(name) : p.def;
-            const float hi = std::max(1.0f, std::ceil(std::fabs(v))), lo = std::min(0.0f, -std::ceil(std::max(0.0f, -v)));
+            float hi = std::max(1.0f, std::ceil(std::fabs(v))), lo = std::min(0.0f, -std::ceil(std::max(0.0f, -v)));
+            for (const SmState& s : m.states) // a blend along this parameter: the slider covers all of it
+                if (s.blendParam == name)
+                    for (const SmState::Clip& c : s.blend) { hi = std::max(hi, c.at); lo = std::min(lo, c.at); }
             if (sliderFloat("##v", &v, lo, hi, "%.2f") && std::isfinite(v)) { if (smPlaying) smRunner.setFloat(name, v); else { p.def = v; changed(); } }
             ImGui::SameLine();
             break;
@@ -793,15 +825,86 @@ void Editor::stateMachineWindow() {
             if (!n.empty() && m.findState(n) < 0) { m.renameState(s.name, n); changed(); }
         }
         const bool missing = stateMissingAnimation(d, s);
-        rowLabel(tr("Animation"));
-        if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1));
-        const bool open = ImGui::BeginCombo("##sanim", s.animation.empty() ? tr("(no animation)") : s.animation.c_str());
-        if (missing) ImGui::PopStyleColor();
-        if (open) {
-            if (ImGui::Selectable(tr("(no animation)"), s.animation.empty())) { s.animation.clear(); changed(); }
+        auto animCombo = [&](const char* id, std::string& anim, bool allowNone) { // red while the animation is missing
+            const bool gone = !anim.empty() && d.findAnimation(anim) < 0;
+            if (gone) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1));
+            const bool open = ImGui::BeginCombo(id, anim.empty() ? tr("(no animation)") : anim.c_str());
+            if (gone) ImGui::PopStyleColor();
+            if (!open) return;
+            if (allowNone && ImGui::Selectable(tr("(no animation)"), anim.empty())) { anim.clear(); changed(); }
             for (const Animation& a : d.animations)
-                if (ImGui::Selectable(a.name.c_str(), a.name == s.animation)) { s.animation = a.name; changed(); }
+                if (ImGui::Selectable(a.name.c_str(), a.name == anim)) { anim = a.name; changed(); }
             ImGui::EndCombo();
+        };
+        rowLabel(tr("Plays"));
+        if (ImGui::BeginCombo("##splays", s.isBlend() ? tr("A blend") : tr("One animation"))) {
+            if (ImGui::Selectable(tr("One animation"), !s.isBlend()) && s.isBlend()) {
+                s.animation = s.blend[0].animation;
+                s.blend.clear();
+                s.blendParam.clear();
+                changed();
+            }
+            ImGui::BeginDisabled(d.animations.empty());
+            if (ImGui::Selectable(tr("A blend"), s.isBlend()) && !s.isBlend()) {
+                // This animation at 0 and the next one at 1, along the first number parameter (made when there is none).
+                const int first = std::max(0, d.findAnimation(s.animation));
+                s.blend = {{d.animations[first].name, 0}, {d.animations[(first + 1) % d.animations.size()].name, 1}};
+                const auto p = std::find_if(m.params.begin(), m.params.end(), numberParam);
+                if (p != m.params.end()) s.blendParam = p->name;
+                else {
+                    s.blendParam = m.uniqueParamName("speed");
+                    m.params.push_back({s.blendParam, SmParamType::Float, 0});
+                }
+                s.animation.clear();
+                changed();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Mixes animations along a number parameter: idle at 0, walk at 1, run at 2"));
+            ImGui::EndDisabled();
+            ImGui::EndCombo();
+        }
+        if (s.isBlend()) {
+            rowLabel(tr("Parameter"));
+            if (ImGui::BeginCombo("##sparam", s.blendParam.empty() ? tr("(choose)") : s.blendParam.c_str())) {
+                for (const SmParam& p : m.params)
+                    if (numberParam(p) && ImGui::Selectable(p.name.c_str(), p.name == s.blendParam)) { s.blendParam = p.name; changed(); }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Move this parameter's slider above to see the blend"));
+            int removeClip = -1;
+            const float sp = ImGui::GetStyle().ItemSpacing.x, atW = 60 * u;
+            for (int i = 0; i < (int)s.blend.size(); i++) {
+                SmState::Clip& c = s.blend[i];
+                ImGui::PushID(i);
+                ImGui::SetNextItemWidth(std::max(60 * u, ImGui::GetContentRegionAvail().x - atW - fh - 2 * sp));
+                animCombo("##clip", c.animation, false);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(atW);
+                if (ImGui::DragFloat("##at", &c.at, 0.01f, 0, 0, "%.2f")) {
+                    if (!std::isfinite(c.at)) c.at = 0;
+                    changed();
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The parameter's value where only this animation plays"));
+                ImGui::SameLine();
+                ImGui::BeginDisabled(s.blend.size() < 2);
+                if (trash("##delclip", tr("Remove"))) removeClip = i;
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            if (removeClip >= 0) { s.blend.erase(s.blend.begin() + removeClip); changed(); }
+            ImGui::BeginDisabled(d.animations.empty() || s.blend.size() >= 64);
+            if (iconButton("##addclip", Icon::New, tr("Add Animation"), false, ImVec2(ImGui::GetContentRegionAvail().x, fh))) {
+                float top = s.blend[0].at;
+                for (const SmState::Clip& c : s.blend) top = std::max(top, c.at);
+                std::string name = d.animations[0].name; // the first one not in the blend yet
+                for (const Animation& a : d.animations)
+                    if (std::none_of(s.blend.begin(), s.blend.end(), [&](const SmState::Clip& c) { return c.animation == a.name; })) { name = a.name; break; }
+                s.blend.push_back({name, top + 1});
+                changed();
+            }
+            ImGui::EndDisabled();
+        } else {
+            rowLabel(tr("Animation"));
+            animCombo("##sanim", s.animation, true);
         }
         if (missing) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", tr("This animation was deleted. Choose another."));
         rowLabel(tr("Speed"));
@@ -828,8 +931,7 @@ void Editor::stateMachineWindow() {
         SmTransition& t = m.transitions[smSelTrans];
         if (smLastSelTrans != smSelTrans) { // a new selection: preview it from its exit time
             smLastSelTrans = smSelTrans;
-            const int fa = stateAnimation(d, m, blendFromState(m, t));
-            smFromTime = t.hasExitTime ? t.exitTime * animDuration(d, fa) : 0;
+            smFromTime = t.hasExitTime ? t.exitTime * stateDuration(d, m, blendFromState(m, t)) : 0;
             smBlendT = 0;
         }
         const std::string title = std::string(tr("Transition")) + "   " + (t.anyState ? tr("Any State") : t.from) + "  >  " + t.to;
@@ -913,9 +1015,8 @@ void Editor::stateMachineWindow() {
 
         // Item 18: the blend preview, shown in the preview above.
         header(tr("Blend preview"), false, nullptr);
-        const int fa = stateAnimation(d, m, blendFromState(m, t));
         rowLabel(tr("From time"));
-        sliderFloat("##from", &smFromTime, 0, std::max(0.001f, animDuration(d, fa)), "%.2fs");
+        sliderFloat("##from", &smFromTime, 0, std::max(0.001f, stateDuration(d, m, blendFromState(m, t))), "%.2fs");
         if (sliderHovered()) ImGui::SetTooltip("%s", tr("Where the from animation is when the transition starts"));
         rowLabel(tr("Blend"));
         float bt = std::clamp(smBlendT, 0.0f, t.mix);
@@ -945,6 +1046,7 @@ void Editor::stateMachineWindow() {
     if (smSelTrans < 0) smLastSelTrans = -1;
     ImGui::EndChild();
     ImGui::EndChild();
+    finishEdit();
     ImGui::End();
 }
 

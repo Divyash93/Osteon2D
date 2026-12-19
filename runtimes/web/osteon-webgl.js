@@ -4,7 +4,7 @@
 //   import { Player } from "./osteon-webgl.js";
 //   const player = await Player.load(canvas, { skeleton: "hero.json", atlas: "hero.atlas", animation: "walk" });
 //   player.setAnimation("run"); player.speed = 1.5; player.paused = true;
-import { SkeletonData, Skeleton, AnimationState, Atlas, MeshBuilder, BlendMode, applyAnimation, MixBlend } from "./osteon.js";
+import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Atlas, MeshBuilder, BlendMode, applyAnimation, MixBlend } from "./osteon.js";
 
 const VERTEX_SHADER = `
 attribute vec2 aPos;
@@ -214,10 +214,12 @@ export class Player {
     this._bounds = null;
     this._last = 0;
     this._raf = 0;
+    this.stateMachine = null;
     if (options.skin) this.setSkin(options.skin);
     const anim = options.animation ?? (data.animations.length ? data.animations[0].name : null);
     if (anim) this.setAnimation(anim, this.loop, 0);
     else this._updateBounds();
+    if (options.stateMachine) { this.setStateMachine(options.stateMachine); this.update(0); }
     if (options.autoplay !== false) this.start();
   }
 
@@ -253,6 +255,7 @@ export class Player {
       this.state.setAnimation(0, this.data.findAnimation(name), this.loop);
       this.state.update(time);
     }
+    this.skeleton.resetPhysics();
     this._pose();
     this.render();
   }
@@ -272,8 +275,16 @@ export class Player {
 
   stop() { cancelAnimationFrame(this._raf); this._raf = 0; }
 
+  /** Follows a state machine made in Osteon2D (text or object of name.states.json; null stops it). Set its parameters on the
+   *  returned runner: runner.setFloat("speed", 1), setBool, setInt, setTrigger; runner.onEnter = (state) => {}. */
+  setStateMachine(json) {
+    this.stateMachine = json ? new StateMachineRunner(StateMachine.fromJson(json)) : null;
+    return this.stateMachine;
+  }
+
   update(dt) {
-    this.state.update(dt);
+    if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
+    this.skeleton.update(dt);
     this._pose();
   }
 

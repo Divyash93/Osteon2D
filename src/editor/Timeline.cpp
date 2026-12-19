@@ -427,9 +427,10 @@ float Editor::dopesheetToolWidth(DopeTools group, float h) const {
     case DopeTools::View: n = dopeSync ? 2 : dopeLocked ? 6 : 4; break;
     case DopeTools::Key: n = 1; break;
     case DopeTools::Edit: n = 4; break;
+    case DopeTools::Animation: n = 6; break;
     case DopeTools::Move: n = 3; break;
     case DopeTools::NewKeys: return ImGui::CalcTextSize(tr("New keys")).x + 10 * uiScale + h;
-    default: break; // Curve, Animation
+    default: break; // Curve
     }
     return n * h + (n - 1) * uiScale;
 }
@@ -586,6 +587,7 @@ void Editor::dopesheetTools(DopeTools group, float h) {
     if (tool("##audiotrack", Icon::Audio, "Audio track: a sound file played with this animation, drawn as a waveform", doc.audioTrack() != nullptr)) ImGui::OpenPopup("##audiopop");
     if (timelinePopup("##audiopop")) { audioPopup(); ImGui::EndPopup(); }
     if (tool("##animlayers", Icon::Skins, "Animation layers: play other animations under this one, and bake them together", showAnimLayers)) { showAnimLayers = !showAnimLayers; openFromTimeline("Animation Layers"); }
+    if (tool("##poses", Icon::Pose, "Pose library: save poses and use them again in any animation", showPoses)) { showPoses = !showPoses; openFromTimeline("Pose Library"); }
     if (tool("##rootmotion", Icon::Translate, "Root motion: how far this animation travels, make it play in place for a game", showRootMotion)) { showRootMotion = !showRootMotion; openFromTimeline("Root Motion"); }
     }
     if (group == DopeTools::Move) {

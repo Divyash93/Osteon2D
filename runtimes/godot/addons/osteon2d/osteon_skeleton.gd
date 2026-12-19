@@ -65,9 +65,30 @@ class TransformState:
 	var mix_shear_y := 1.0
 	var active := true
 
+## props: inertia, strength, damping, 1 / mass, wind, gravity, mix.
+class PhysicsState:
+	var props := PackedFloat64Array([1, 100, 1, 1, 0, 0, 1])
+	var active := true
+	var reset := true  # take the spring's reference from the next pose, without a jump
+	var ux := 0.0
+	var uy := 0.0
+	var cx := 0.0
+	var cy := 0.0
+	var x_offset := 0.0
+	var x_velocity := 0.0
+	var y_offset := 0.0
+	var y_velocity := 0.0
+	var rotate_offset := 0.0
+	var rotate_velocity := 0.0
+	var scale_offset := 0.0
+	var scale_velocity := 0.0
+	var remaining := 0.0
+	var last_time := 0.0
+
 const CACHE_BONE := 0
 const CACHE_IK := 1
 const CACHE_TRANSFORM := 2
+const CACHE_PHYSICS := 3
 
 var data: OsteonData
 var bones: Array[Bone] = []
@@ -75,6 +96,9 @@ var slots: Array[Slot] = []
 var draw_order := PackedInt32Array()
 var ik: Array[IkState] = []
 var transforms: Array[TransformState] = []
+var physics: Array[PhysicsState] = []
+## The clock physics constraints run on; see update().
+var time := 0.0
 var skin := 0
 var x := 0.0
 var y := 0.0
@@ -106,8 +130,41 @@ func _init(skeleton_data: OsteonData) -> void:
 		ik.append(IkState.new())
 	for i in data.transforms.size():
 		transforms.append(TransformState.new())
+	for i in data.physics.size():
+		physics.append(PhysicsState.new())
 	update_cache()
 	set_to_setup_pose()
+
+
+## Moves the physics clock on by `delta` seconds. Without it physics constraints stay still.
+func update(delta: float) -> void:
+	time += delta
+
+
+## Tells physics constraints that the whole character moved by (dx, dy) skeleton units (y up) in the world, so that hair and
+## clothes swing when the game moves it. Call it before update_world_transform().
+func physics_translate(dx: float, dy: float) -> void:
+	for c in physics:
+		c.ux -= dx
+		c.uy -= dy
+		c.cx -= dx
+		c.cy -= dy
+
+
+## Stops all physics motion: call it after moving the character somewhere else at once.
+func reset_physics() -> void:
+	for c in physics:
+		c.x_offset = 0.0
+		c.x_velocity = 0.0
+		c.y_offset = 0.0
+		c.y_velocity = 0.0
+		c.rotate_offset = 0.0
+		c.rotate_velocity = 0.0
+		c.scale_offset = 0.0
+		c.scale_velocity = 0.0
+		c.remaining = 0.0
+		c.last_time = time
+		c.reset = true
 
 
 func set_skin_by_name(skin_name: String) -> bool:
@@ -157,6 +214,8 @@ func update_cache() -> void:
 		order.append([data.ik[i].order, CACHE_IK, i])
 	for i in data.transforms.size():
 		order.append([data.transforms[i].order, CACHE_TRANSFORM, i])
+	for i in data.physics.size():
+		order.append([data.physics[i].order, CACHE_PHYSICS, i])
 	# stable insertion sort by order
 	var sorted_list: Array = []
 	for item in order:
@@ -188,6 +247,16 @@ func update_cache() -> void:
 				_cache.append([CACHE_IK, idx])
 				sort_reset.call(bones[parent].children, sort_reset)
 				bones[child].sorted = true
+		elif type == CACHE_PHYSICS:
+			var cd := data.physics[idx]
+			var act := bones[cd.bone].active and ((not cd.skin_required) or (active_skin != null and active_skin.constraints.has(cd.name)))
+			physics[idx].active = act
+			if not act:
+				continue
+			sort_bone.call(cd.bone, sort_bone)
+			_cache.append([CACHE_PHYSICS, idx])
+			sort_reset.call(bones[cd.bone].children, sort_reset)
+			bones[cd.bone].sorted = true
 		else:
 			var cd := data.transforms[idx]
 			var act := bones[cd.target].active and ((not cd.skin_required) or (active_skin != null and active_skin.constraints.has(cd.name)))
@@ -243,6 +312,8 @@ func set_bones_to_setup_pose() -> void:
 		t.mix_scale_x = c.mix_scale_x
 		t.mix_scale_y = c.mix_scale_y
 		t.mix_shear_y = c.mix_shear_y
+	for i in physics.size():
+		physics[i].props = data.physics[i].props.duplicate()
 
 func set_slots_to_setup_pose() -> void:
 	for i in slots.size():
@@ -252,7 +323,7 @@ func set_slots_to_setup_pose() -> void:
 		s.color = sd.color
 		s.has_dark = sd.has_dark
 		s.dark = sd.dark
-		if s.attachment != sd.attachment:
+		if s.deform_for != "":  # the setup pose has no deform, whatever was shown before
 			s.deform = PackedFloat64Array()
 			s.deform_for = ""
 		s.attachment = sd.attachment
@@ -300,6 +371,8 @@ func update_world_transform() -> void:
 				_apply_ik(item[1])
 			CACHE_TRANSFORM:
 				_apply_transform(item[1])
+			CACHE_PHYSICS:
+				_apply_physics(item[1])
 
 
 ## Parent matrix as [a, b, c, d, worldX, worldY]; the root's parent is the skeleton scale and offset.
@@ -889,7 +962,171 @@ func _transform_local(d: OsteonData.TransformData, c: TransformState, relative: 
 		update_bone(b, xx, yy, rotation, sx, sy, b.ashear_x, shy)
 
 
+# ---- physics: a spring and damper on one bone, in fixed steps ----
+
+func _apply_physics(index: int) -> void:
+	var d := data.physics[index]
+	var c := physics[index]
+	if not c.active:
+		return
+	var bone := bones[d.bone]
+	var props := c.props
+	var move_x := d.x > 0.0
+	var move_y := d.y > 0.0
+	var turns := d.rotate > 0.0 or d.shear_x > 0.0
+	var scales := d.scale_x > 0.0
+	var length := data.bones[d.bone].length
+	var arm_x := bone.a * length
+	var arm_y := bone.c * length
+	var arm := sqrt(arm_x * arm_x + arm_y * arm_y)
+	var angular := (turns or scales) and arm > 0.0001
+	var bx := bone.world_x
+	var by := bone.world_y
+	var delta := time - c.last_time
+	c.last_time = time
+	if c.reset or delta < 0.0:
+		c.reset = false
+	elif delta > 0.0:
+		var max_move := d.limit * minf(delta, 1.0)
+		var inertia := props[0]
+		if move_x or move_y:
+			var dx := c.ux - bx
+			var dy := c.uy - by
+			var l2 := dx * dx + dy * dy
+			if l2 > max_move * max_move and l2 > 0.0:
+				var s := max_move / sqrt(l2)
+				dx *= s
+				dy *= s
+			if move_x:
+				c.x_offset += dx * inertia
+			if move_y:
+				c.y_offset += dy * inertia
+		if angular:
+			var dx := c.cx - bx - arm_x
+			var dy := c.cy - by - arm_y
+			var l2 := dx * dx + dy * dy
+			if l2 > max_move * max_move and l2 > 0.0:
+				var s := max_move / sqrt(l2)
+				dx *= s
+				dy *= s
+			var px := arm_x + dx
+			var py := arm_y + dy
+			if turns:
+				c.rotate_offset += atan2(arm_x * py - arm_y * px, arm_x * px + arm_y * py) * inertia
+			if scales:
+				c.scale_offset += ((px * arm_x + py * arm_y) / (arm * arm) - 1.0) * inertia
+		c.remaining += minf(delta, 1.0)
+		var step := d.step
+		var m := props[3] * step
+		var k := props[1]
+		var damp := pow(clampf(props[2], 0.0, 1.0), 60.0 * step)
+		var fx := props[4] * data.reference_scale * scale_x
+		var fy := -props[5] * data.reference_scale * scale_y
+		var nx := arm_x / arm if arm > 0.0 else 1.0
+		var ny := arm_y / arm if arm > 0.0 else 0.0
+		var torque := (nx * fy - ny * fx) / arm if angular else 0.0
+		var stretch := (nx * fx + ny * fy) / arm if angular else 0.0
+		while c.remaining >= step - 1e-4:
+			c.remaining -= step
+			if move_x:
+				c.x_velocity += (fx - c.x_offset * k) * m
+				c.x_offset += c.x_velocity * step
+				c.x_velocity *= damp
+			if move_y:
+				c.y_velocity += (fy - c.y_offset * k) * m
+				c.y_offset += c.y_velocity * step
+				c.y_velocity *= damp
+			if turns:
+				c.rotate_velocity += (torque - c.rotate_offset * k) * m
+				c.rotate_offset += c.rotate_velocity * step
+				c.rotate_velocity *= damp
+			if scales:
+				c.scale_velocity += (stretch - c.scale_offset * k) * m
+				c.scale_offset += c.scale_velocity * step
+				c.scale_velocity *= damp
+	# The pose without physics, for the next frame's motion.
+	c.ux = bx
+	c.uy = by
+	c.cx = bx + arm_x
+	c.cy = by + arm_y
+	var mix := props[6]
+	if mix == 0.0:
+		return
+	if move_x:
+		bone.world_x += c.x_offset * mix * d.x
+	if move_y:
+		bone.world_y += c.y_offset * mix * d.y
+	if angular:
+		var r := c.rotate_offset * mix * d.rotate
+		if r != 0.0:
+			var cs := cos(r)
+			var sn := sin(r)
+			var a := bone.a
+			var b := bone.b
+			var cc := bone.c
+			var dd := bone.d
+			bone.a = cs * a - sn * cc
+			bone.b = cs * b - sn * dd
+			bone.c = sn * a + cs * cc
+			bone.d = sn * b + cs * dd
+		var sh := c.rotate_offset * mix * d.shear_x
+		if sh != 0.0:
+			var cs := cos(sh)
+			var sn := sin(sh)
+			var a := bone.a
+			var cc := bone.c
+			bone.a = cs * a - sn * cc
+			bone.c = sn * a + cs * cc
+		if scales:
+			var s := 1.0 + c.scale_offset * mix * d.scale_x
+			if s > 0.0:
+				bone.a *= s
+				bone.c *= s
+	update_applied_transform(bone)
+
+
 # ---- attachments / geometry ----
+
+## World positions for drawing: like world_vertices, but made to be fast. The caller keeps `matrices` (one Transform3D per bone
+## whose x, y and z axes are the bone's x axis, y axis and position) up to date.
+func draw_points(slot: Slot, att: OsteonData.Attachment, matrices: Array[Transform3D]) -> PackedVector2Array:
+	var geom := att if att.type == OsteonData.AttachmentType.REGION else geometry(slot, att)
+	if geom == null:
+		return PackedVector2Array()
+	if not geom.prepared:
+		geom.prepare()
+	var deform := slot.deform
+	var deformed := slot.deform_for == att.name and deform.size() > 0 and deform.size() == geom.deform_length()
+	if geom.counts.is_empty() or (geom.rigid >= 0 and not deformed):
+		var bone := bones[slot.bone if geom.counts.is_empty() else geom.rigid]
+		var pts := geom.points
+		if deformed:
+			pts = pts.duplicate()
+			for i in pts.size():
+				pts[i] += Vector2(deform[i * 2], deform[i * 2 + 1])
+		return Transform2D(Vector2(bone.a, bone.c), Vector2(bone.b, bone.d), Vector2(bone.world_x, bone.world_y)) * pts
+	var rest := geom.rest
+	if deformed:
+		rest = rest.duplicate()
+		for i in rest.size():
+			var w := rest[i].z
+			rest[i] += Vector3(deform[i * 2] * w, deform[i * 2 + 1] * w, 0.0)
+	var infl := geom.influences
+	var out := PackedVector2Array()
+	out.resize(geom.counts.size())
+	var k := 0
+	var i := 0
+	for n in geom.counts:
+		var p := matrices[infl[k]] * rest[k]
+		k += 1
+		while n > 1:
+			p += matrices[infl[k]] * rest[k]
+			k += 1
+			n -= 1
+		out[i] = Vector2(p.x, p.y)
+		i += 1
+	return out
+
 
 func attachment_for(slot: Slot) -> OsteonData.Attachment:
 	return data.find_attachment(skin, slot.index, slot.attachment)

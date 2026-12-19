@@ -1,5 +1,6 @@
 // Reference layers, animation layers and the audio track of an animation.
 #include "App.h"
+#include "Icons.h"
 #include "Audio.h"
 #include <algorithm>
 #include <cmath>
@@ -166,15 +167,31 @@ void Editor::layersWindow() {
     for (int i = 0; i < (int)layers.size(); i++) {
         auto& l = layers[i];
         ImGui::PushID(i);
+        // Two lines: what plays, then how much of it and on which bones.
+        const float fh = ImGui::GetFrameHeight(), sp = ImGui::GetStyle().ItemSpacing.x;
         changed |= ImGui::Checkbox("##on", &l.on);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(110 * uiScale);
-        if (ImGui::BeginCombo("##anim", l.animation.c_str())) {
+        const float inX = ImGui::GetCursorPosX();
+        const bool missing = doc.data.findAnimation(l.animation) < 0;
+        ImGui::SetNextItemWidth(std::max(60 * uiScale, ImGui::GetContentRegionAvail().x - 2 * (fh + sp)));
+        if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1));
+        const bool animOpen = ImGui::BeginCombo("##anim", l.animation.c_str());
+        if (missing) ImGui::PopStyleColor();
+        if (missing && !animOpen && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("This animation was deleted. Choose another."));
+        if (animOpen) {
             for (auto& a : doc.data.animations)
                 if (&a != an && ImGui::Selectable(a.name.c_str(), a.name == l.animation)) { l.animation = a.name; changed = true; }
             ImGui::EndCombo();
         }
         ImGui::SameLine();
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) moveUp = i;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        const ImVec2 bin = ImGui::GetCursorScreenPos();
+        const bool binHot = ImGui::IsMouseHoveringRect(bin, ImVec2(bin.x + fh, bin.y + fh));
+        if (iconOnlyButton("##del", Icon::Trash, false, fh, tr("Remove"), binHot ? IM_COL32(240, 95, 85, 255) : IM_COL32(150, 153, 162, 255))) removeAt = i;
+        ImGui::SetCursorPosX(inX);
         ImGui::SetNextItemWidth(70 * uiScale);
         changed |= ImGui::SliderFloat("##alpha", &l.alpha, 0, 1, "%.2f");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How much of the layer shows"));
@@ -182,10 +199,44 @@ void Editor::layersWindow() {
         changed |= ImGui::Checkbox(tr("Add"), &l.additive);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Added on top of the layers below instead of replacing them (for small offsets like breathing)."));
         ImGui::SameLine();
-        if (ImGui::SmallButton("^") && i > 0) moveUp = i;
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) removeAt = i;
-        if (doc.data.findAnimation(l.animation) < 0) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", tr("missing")); }
+        // The mask: only these bones, and the ones below them, follow the layer.
+        const std::string mask = l.bones.empty() ? tr("All bones") : l.bones.size() == 1 ? l.bones[0] : l.bones[0] + " +" + std::to_string(l.bones.size() - 1);
+        ImGui::SetNextItemWidth(-1);
+        const bool maskOpen = ImGui::BeginCombo("##mask", mask.c_str(), ImGuiComboFlags_HeightLarge);
+        if (!maskOpen && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Which bones follow this layer. Pick the upper body to wave while walking."));
+        if (maskOpen) {
+            if (ImGui::Selectable(tr("All bones"), l.bones.empty(), ImGuiSelectableFlags_NoAutoClosePopups)) { l.bones.clear(); changed = true; }
+            const std::vector<int> sel = doc.selectedBones();
+            ImGui::BeginDisabled(sel.empty());
+            if (ImGui::Selectable(tr("Use the selected bones"), false, ImGuiSelectableFlags_NoAutoClosePopups)) {
+                l.bones.clear();
+                for (int b : sel) l.bones.push_back(doc.data.bones[b].name);
+                changed = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::Separator();
+            const std::vector<char> in = boneMask(doc.data, l.bones); // a bone below a chosen one is in with it
+            for (int b = 0; b < (int)doc.data.bones.size(); b++) {
+                const BoneData& bd = doc.data.bones[b];
+                int depth = 0;
+                for (int p = bd.parent; p >= 0; p = doc.data.bones[p].parent) depth++;
+                ImGui::PushID(b);
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + depth * 10 * uiScale);
+                const auto at = std::find(l.bones.begin(), l.bones.end(), bd.name);
+                const bool byParent = bd.parent >= 0 && in[bd.parent];
+                bool on = in[b] != 0;
+                ImGui::BeginDisabled(byParent);
+                if (ImGui::Checkbox(bd.name.c_str(), &on)) {
+                    if (at != l.bones.end()) l.bones.erase(at);
+                    else l.bones.push_back(bd.name);
+                    changed = true;
+                }
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::Spacing();
         ImGui::PopID();
     }
     if (moveUp > 0) { std::swap(layers[moveUp], layers[moveUp - 1]); changed = true; }
@@ -224,6 +275,83 @@ void Editor::layersWindow() {
     }
     ImGui::EndDisabled();
     if (changed) { doc.dirty = true; doc.updatePose(); }
+    ImGui::End();
+}
+
+// ---- Pose library ----
+
+void Editor::poseLibraryWindow() {
+    const float u = uiScale;
+    ImGui::SetNextWindowSize(ImVec2(300 * u, 360 * u), ImGuiCond_FirstUseEver);
+    minPanelSize(uiScale);
+    placeOpenedWindow("Pose Library", ImVec2(280 * u, 260 * u));
+    if (!ImGui::Begin(trWindow("Pose Library"), &showPoses, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    const bool ready = doc.mode == Mode::Animate && doc.currentAnimation();
+    const bool noBones = poseSelectedOnly && doc.selectedBones().empty();
+    const float sp = ImGui::GetStyle().ItemSpacing.x, fh = ImGui::GetFrameHeight();
+    if (!ready) ImGui::TextWrapped("%s", tr("Choose an animation first (Animate mode)."));
+    // Save: a name and one button.
+    const float saveW = ImGui::CalcTextSize(tr("Save Pose")).x + 2 * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth(std::max(60 * u, ImGui::GetContentRegionAvail().x - saveW - sp));
+    const bool enter = ImGui::InputTextWithHint("##posename", tr("Pose name"), poseName, sizeof poseName, ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!ready || noBones);
+    if ((ImGui::Button(tr("Save Pose")) || enter) && ready && !noBones) {
+        const int i = doc.savePose(poseName[0] ? poseName : "pose", poseSelectedOnly);
+        if (i >= 0) { setStatus(std::string(tr("Pose saved:")) + " " + doc.poses[i].name); poseName[0] = 0; }
+    }
+    ImGui::EndDisabled();
+    ImGui::Checkbox(tr("Selected bones only"), &poseSelectedOnly);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Saves and applies only the selected bones, a hand or a face for example"));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", tr("Strength"));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1);
+    float pct = poseAmount * 100;
+    if (sliderFloat("##poseamount", &pct, 0, 100, "%.0f%%")) poseAmount = std::clamp(pct / 100, 0.0f, 1.0f);
+    if (sliderHovered()) ImGui::SetTooltip("%s", tr("How far the character moves towards the pose: 50% is halfway"));
+    ImGui::Separator();
+
+    ImGui::BeginChild("##poselist");
+    if (doc.poses.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", tr("No poses yet. Pose the character, type a name and press Save Pose. Click a pose to use it at the current frame."));
+        ImGui::PopStyleColor();
+    }
+    int remove = -1;
+    for (int i = 0; i < (int)doc.poses.size(); i++) {
+        ImGui::PushID(i);
+        ImGui::BeginDisabled(!ready || noBones);
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, 0.5f));
+        const bool use = ImGui::Button(doc.poses[i].name.c_str(), ImVec2(std::max(40 * u, ImGui::GetContentRegionAvail().x - fh - sp), fh));
+        ImGui::PopStyleVar();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", tr("Click: use it at the current frame. Right-click: rename or update it."));
+        bool rename = false;
+        if (ImGui::BeginPopupContextItem("##posemenu")) {
+            if (ImGui::MenuItem(tr("Rename..."))) rename = true;
+            if (ImGui::MenuItem(tr("Update from the Current Pose"), nullptr, false, ready)) doc.updateSavedPose(i);
+            ImGui::EndPopup();
+        }
+        if (rename) { snprintf(poseRename, sizeof poseRename, "%s", doc.poses[i].name.c_str()); ImGui::OpenPopup("##poserename"); }
+        if (ImGui::BeginPopup("##poserename")) {
+            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(180 * u);
+            if (ImGui::InputText("##newname", poseRename, sizeof poseRename, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
+                doc.renamePose(i, poseRename);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const bool hot = ImGui::IsMouseHoveringRect(at, ImVec2(at.x + fh, at.y + fh));
+        if (iconOnlyButton("##delpose", Icon::Trash, false, fh, tr("Delete"), hot ? IM_COL32(240, 95, 85, 255) : IM_COL32(150, 153, 162, 255))) remove = i;
+        if (use && doc.applySavedPose(i, poseAmount, poseSelectedOnly) == 0) setStatus(tr("None of this pose's bones could be set"));
+        ImGui::PopID();
+    }
+    if (remove >= 0) doc.deletePose(remove);
+    ImGui::EndChild();
     ImGui::End();
 }
 

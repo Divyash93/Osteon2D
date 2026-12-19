@@ -25,7 +25,7 @@ namespace Osteon2D.Editor
             EditorApplication.delayCall += () => { foreach (var m in markers) Setup(m); };
         }
 
-        /// <summary>The marker is "key=value" lines: skeleton, atlas, animation, skin. Lines starting with # are comments.</summary>
+        /// <summary>The marker is "key=value" lines: skeleton, atlas, states, animation, skin. Lines starting with # are comments.</summary>
         static Dictionary<string, string> ReadMarker(string path)
         {
             var values = new Dictionary<string, string>();
@@ -84,6 +84,10 @@ namespace Osteon2D.Editor
             if (missing.Count > 0)
                 Debug.LogWarning("[Osteon2D] These atlas page images were not found next to " + atlasPath + ": " + string.Join(", ", missing.ToArray()));
 
+            var states = AssetDatabase.LoadAssetAtPath<TextAsset>(dir + "/" + Value(values, "states", baseName + ".states.json"));
+            if (states != null && asset.stateMachineJson != states) { asset.stateMachineJson = states; EditorUtility.SetDirty(asset); AssetDatabase.SaveAssets(); }
+            if (asset.stateMachineJson != null) asset.GetStateMachine(true);
+
             string prefabPath = dir + "/" + baseName + ".prefab";
             bool prefabCreated = false;
             if (AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath) == null)
@@ -93,6 +97,7 @@ namespace Osteon2D.Editor
                 anim.skeletonDataAsset = asset;
                 anim.initialSkin = Value(values, "skin", "default");
                 anim.animationName = Value(values, "animation", "");
+                anim.useStateMachine = asset.stateMachineJson != null;
                 PrefabUtility.SaveAsPrefabAsset(go, prefabPath);
                 Object.DestroyImmediate(go);
                 prefabCreated = true;

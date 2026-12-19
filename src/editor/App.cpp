@@ -131,7 +131,7 @@ void Editor::beforeNewFrame() {
     redock.clear();
     const ImGuiWindow* vw = ImGui::FindWindowByName(trWindow("Viewport"));
     redockShowViewport = vw && vw->DockTabIsVisible;
-    const std::pair<const char*, bool> tools[] = {{"State Machine", showStateMachine}, {"Root Motion", showRootMotion}, {"Reference Layers", showReferences}, {"Animation Layers", showAnimLayers}};
+    const std::pair<const char*, bool> tools[] = {{"State Machine", showStateMachine}, {"Root Motion", showRootMotion}, {"Reference Layers", showReferences}, {"Animation Layers", showAnimLayers}, {"Pose Library", showPoses}};
     for (const auto& [name, open] : tools) {
         const ImGuiWindow* w = open ? ImGui::FindWindowByName(trWindow(name)) : nullptr;
         if (!w || !w->DockIsActive) continue;
@@ -846,6 +846,7 @@ void Editor::frame(float dt) {
     if (showMirrorBones) mirrorBonesDialog();
     if (showShareLink) shareLinkDialog();
     if (showAnimLayers) layersWindow();
+    if (showPoses) poseLibraryWindow();
     if (showRootMotion) rootMotionWindow();
     if (showUnpacker) unpackerDialog();
     if (showLayouts) layoutsDialog();
@@ -1004,6 +1005,7 @@ void Editor::menuBar() {
         ImGui::MenuItem(tr("Problems"), "Alt+B", &showProblems);
         ImGui::MenuItem(tr("Reference Layers"), nullptr, &showReferences);
         ImGui::MenuItem(tr("Animation Layers"), nullptr, &showAnimLayers);
+        ImGui::MenuItem(tr("Pose Library"), nullptr, &showPoses);
         ImGui::MenuItem(tr("State Machine"), nullptr, &showStateMachine);
         ImGui::MenuItem(tr("Root Motion"), nullptr, &showRootMotion);
         ImGui::Separator();

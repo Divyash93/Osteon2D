@@ -5,7 +5,8 @@
 #
 # 1. Pose check: the C++ engine (build\osteon_golden.exe) writes reference poses for several rigs and moments
 #    (bone matrices, draw order, slot colours, every mesh/region vertex). The C#, GDScript and JavaScript cores must
-#    reproduce them to within 0.002 units.
+#    reproduce them to within 0.002 units. The motion rig then plays 50 scripts over time (crossfades, layers, masks,
+#    blends, state machines, physics) and compares every sampled pose, event and state.
 # 2. Picture check: the editor renders frames of the test character (Osteon.exe --render); Godot (needs a window,
 #    picture_test.gd) and the web runtime in headless Edge/Chrome (web/tests/picture_test.html) draw the same frames,
 #    and the pictures must match. -WebEngines picks what draws the web pictures: web (osteon-webgl.js), pixi (PixiJS 8)
@@ -52,6 +53,12 @@ foreach ($r in $rigs) {
     if ($LASTEXITCODE -ne 0) { throw "osteon_golden failed for $($r.file)" }
     $r.golden = $dst
 }
+# The motion rig: scripted play (crossfades, layers, masks, blends, state machines, physics), sampled over time.
+$motionRig = Join-Path $root 'runtimes\tests\motion_rig\rig.json'
+$motionGolden = Join-Path $out 'golden_motion.json'
+& $golden $motionRig "script:$(Join-Path $root 'runtimes\tests\motion_rig\scripts.json')" | Set-Content -Encoding ascii $motionGolden
+if ($LASTEXITCODE -ne 0) { throw "osteon_golden failed for the motion rig" }
+$summary = { process { if ($_ -match 'checks,|MISMATCH|FAIL|warning|ERROR') { "   $_" } } }
 
 # 2. C# core (the Unity runtime without Unity), compiled with the Roslyn compiler that ships with Visual Studio.
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -64,6 +71,11 @@ else {
     & $csc -nologo "-out:$exe" @src
     if ($LASTEXITCODE -ne 0) { throw "C# runtime does not compile" }
     foreach ($r in $rigs) { Step "C# runtime: $($r.name)" { & $exe (Join-Path $root $r.file) $r.golden | Select-Object -Last 1 } }
+    $exe = Join-Path $out 'MotionTest.exe'
+    $src[0] = Join-Path $PSScriptRoot 'MotionTest.cs'
+    & $csc -nologo "-out:$exe" @src
+    if ($LASTEXITCODE -ne 0) { throw "MotionTest.cs does not compile" }
+    Step "C# runtime: motion" { & $exe $motionRig $motionGolden | & $summary }
 }
 
 # 3. JavaScript core (the web runtime), run with Node.
@@ -72,6 +84,7 @@ if (-not $node) { Write-Host "== Web runtime: node not found, skipped" -Foregrou
 else {
     $test = Join-Path $root 'runtimes\web\tests\test_core.mjs'
     foreach ($r in $rigs) { Step "Web runtime: $($r.name)" { & $node.Source $test (Join-Path $root $r.file) $r.golden | Select-String 'checks,|MISMATCH|warning' | Select-Object -Last 6 | ForEach-Object { "   $_" } } }
+    Step "Web runtime: motion" { & $node.Source (Join-Path $root 'runtimes\web\tests\test_motion.mjs') $motionRig $motionGolden | & $summary }
 }
 
 # 3b. C core (runtimes/c/osteon.h), compiled as C with Visual Studio's cl.
@@ -93,7 +106,9 @@ function Invoke-Cl([string]$arguments) {
 $cdir = Join-Path $root 'runtimes\c'
 if (-not $vcvars) { Write-Host "== C runtime: Visual Studio C++ tools not found, skipped" -ForegroundColor Yellow; $failed += 'C compiler missing' }
 elseif (-not (Invoke-Cl "/Fe:c_test_core.exe `"$cdir\tests\test_core.c`"")) { $failed += 'C runtime does not compile' }
+elseif (-not (Invoke-Cl "/D_CRT_SECURE_NO_WARNINGS /Fe:c_test_motion.exe `"$cdir\tests\test_motion.c`"")) { $failed += 'C motion test does not compile' }
 else {
+    Step "C runtime: motion" { & (Join-Path $out 'c_test_motion.exe') $motionRig $motionGolden | & $summary }
     foreach ($r in $rigs) { Step "C runtime: $($r.name)" { & (Join-Path $out 'c_test_core.exe') (Join-Path $root $r.file) $r.golden | Select-String 'checks,|MISMATCH|warning|ERROR' | Select-Object -Last 6 | ForEach-Object { "   $_" } } }
 }
 
@@ -107,6 +122,7 @@ if (-not $haveGodot) {
     foreach ($r in $rigs) {
         Step "Godot runtime: $($r.name)" { & $Godot --headless --path $proj --script res://tests/test_core.gd -- (Join-Path $root $r.file) $r.golden 2>&1 | Select-String 'checks,|MISMATCH|ERROR' | Select-Object -Last 6 | ForEach-Object { "   $_" } }
     }
+    Step "Godot runtime: motion" { & $Godot --headless --path $proj --script res://tests/test_motion.gd -- $motionRig $motionGolden 2>&1 | & $summary }
 }
 
 # 5. Pictures: the editor renders frames of the test character (Osteon.exe --render); Godot (needs a window) and the

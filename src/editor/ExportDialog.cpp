@@ -4,6 +4,7 @@
 #include "ExportBackground.h"
 #include "Icons.h"
 #include "Mp4Writer.h"
+#include "RigChecks.h"
 #include "Util.h"
 #include "VideoWriter.h"
 #include <iomanip>
@@ -646,6 +647,15 @@ void Editor::exportDialog() {
             if (errors.size() > 3) ImGui::BulletText("...");
             if (ImGui::SmallButton(tr("Show all in the Problems view"))) showProblems = true;
         }
+    }
+
+    // ---- things that will look different in a game or web page ----
+    if (json || kind == kHtml) {
+        const std::vector<std::string> missing = missingInGameRuntimes(doc.data);
+        if (!missing.empty()) ImGui::Separator();
+        ImGui::PushTextWrapPos(0);
+        for (const std::string& m : missing) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1), "%s", m.c_str());
+        ImGui::PopTextWrapPos();
     }
 
     // ---- bottom bar ----

@@ -9,7 +9,10 @@ enum AttachmentType { REGION, MESH, LINKED_MESH, BOUNDING_BOX, PATH, POINT, CLIP
 enum CurveType { LINEAR, STEPPED, BEZIER }
 enum TimelineType {
 	ROTATE, TRANSLATE, TRANSLATE_X, TRANSLATE_Y, SCALE, SCALE_X, SCALE_Y, SHEAR, SHEAR_X, SHEAR_Y, INHERIT,
-	ATTACHMENT, RGBA, RGB, ALPHA, RGBA2, RGB2, DEFORM, SEQUENCE, DRAW_ORDER, EVENT, IK, TRANSFORM }
+	ATTACHMENT, RGBA, RGB, ALPHA, RGBA2, RGB2, DEFORM, SEQUENCE, DRAW_ORDER, EVENT, IK, TRANSFORM,
+	PHYSICS_INERTIA, PHYSICS_STRENGTH, PHYSICS_DAMPING, PHYSICS_MASS, PHYSICS_WIND, PHYSICS_GRAVITY, PHYSICS_MIX, PHYSICS_RESET }
+
+const PHYSICS_NAMES := ["inertia", "strength", "damping", "mass", "wind", "gravity", "mix"]
 
 class BoneData:
 	var name := ""
@@ -60,6 +63,45 @@ class Attachment:
 	var seq_start := 1
 	var seq_digits := 0
 	var seq_setup := 0
+	# Filled by prepare(): the setup shape in the form the drawing code needs.
+	var prepared := false
+	var points := PackedVector2Array()  # region corners or unweighted vertices, in the bone's space
+	var counts := PackedInt32Array()  # weighted: influences per vertex
+	var rest := PackedVector3Array()  # weighted: (x * weight, y * weight, weight) per influence
+	var influences := PackedInt32Array()  # weighted: bone per influence
+	var rigid := -1  # the bone when one bone moves every vertex
+
+	func prepare() -> void:
+		prepared = true
+		points = PackedVector2Array()
+		if type == AttachmentType.REGION:
+			var t := Transform2D(deg_to_rad(rotation), Vector2(x, y))
+			var hw := width / 2.0 * scale_x
+			var hh := height / 2.0 * scale_y
+			points = t * PackedVector2Array([Vector2(-hw, -hh), Vector2(-hw, hh), Vector2(hw, hh), Vector2(hw, -hh)])
+			return
+		if not is_weighted():
+			points.resize(world_vertices_length / 2)
+			for i in points.size():
+				points[i] = Vector2(vertices[i * 2], vertices[i * 2 + 1])
+			return
+		var b := 0
+		var vi := 0
+		for i in world_vertices_length / 2:
+			var n := bones[b]
+			b += 1
+			counts.append(n)
+			for k in n:
+				var w := vertices[vi + 2]
+				influences.append(bones[b])
+				rest.append(Vector3(vertices[vi] * w, vertices[vi + 1] * w, w))
+				b += 1
+				vi += 3
+		if rest.size() == counts.size() and influences.count(influences[0]) == influences.size():
+			rigid = influences[0]
+			for v in rest:
+				points.append(Vector2(v.x, v.y) / v.z if v.z != 0.0 else Vector2.ZERO)
+
 	func is_weighted() -> bool:
 		return bones.size() > 0
 	func deform_length() -> int:
@@ -122,6 +164,21 @@ class TransformData:
 	var relative := false
 	var local := false
 
+class PhysicsData:
+	var name := ""
+	var order := 0
+	var skin_required := false
+	var bone := 0
+	var x := 0.0
+	var y := 0.0
+	var rotate := 0.0
+	var scale_x := 0.0
+	var shear_x := 0.0
+	var limit := 5000.0
+	var step := 1.0 / 60.0
+	var props := PackedFloat64Array([1, 100, 1, 1, 0, 0, 1])  # inertia, strength, damping, 1 / mass, wind, gravity, mix
+	var from_all: Array[bool] = [false, false, false, false, false, false, false]  # follows the animation row for all constraints
+
 class KeyFrame:
 	var time := 0.0
 	var v := PackedFloat64Array([0, 0, 0, 0, 0, 0, 0])
@@ -145,6 +202,7 @@ class Timeline:
 	var attachment := ""
 	var has_attachment := false
 	var keys: Array[KeyFrame] = []
+	var times := PackedFloat64Array()  # the keys' times, for a fast search
 
 class Anim:
 	var name := ""
@@ -160,6 +218,8 @@ var events: Array[EventData] = []
 var animations: Array[Anim] = []
 var ik: Array[IkData] = []
 var transforms: Array[TransformData] = []
+var physics: Array[PhysicsData] = []
+var reference_scale := 100.0
 var warnings: Array[String] = []
 var fps := 30.0
 var error := ""
@@ -207,6 +267,24 @@ func find_attachment(skin_index: int, slot: int, att_name: String) -> Attachment
 	return null
 
 
+static var _files := {}  # path -> [modified time, weak reference]
+
+## Loads a skeleton file. Sprites that use the same file share the data, so only the first one takes the time to read it.
+static func load_file(path: String) -> OsteonData:
+	var time := FileAccess.get_modified_time(path)
+	var known = _files.get(path)
+	if known != null and known[0] == time:
+		var d = known[1].get_ref()
+		if d != null:
+			return d
+	var fresh := from_json(FileAccess.get_file_as_string(path))
+	if fresh != null:
+		for w in fresh.warnings:
+			push_warning("Osteon2D: " + w)
+		_files[path] = [time, weakref(fresh)]
+	return fresh
+
+
 ## Parses skeleton JSON text. Returns null and prints an error when the data cannot be used.
 static func from_json(text: String) -> OsteonData:
 	var d := OsteonData.new()
@@ -237,15 +315,26 @@ static func _floats(d: Dictionary, k: String) -> PackedFloat64Array:
 	var v = d.get(k)
 	if v is Array:
 		for x in v:
-			out.append(float(x))
+			if not (x is float or x is int):
+				return out
+		out = PackedFloat64Array(v)
 	return out
+
+## Only the objects of a list, only an object, only a list: damaged files must not stop the game.
+static func _dicts(v) -> Array:
+	return v.filter(func(x) -> bool: return x is Dictionary) if v is Array else []
+
+static func _dict(v) -> Dictionary:
+	return v if v is Dictionary else {}
 
 static func _ints(d: Dictionary, k: String) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var v = d.get(k)
 	if v is Array:
 		for x in v:
-			out.append(int(x))
+			if not (x is float or x is int):
+				return out
+		out = PackedInt32Array(v)
 	return out
 
 static func _color(hex: String, fallback: String) -> Color:
@@ -288,18 +377,20 @@ func _bone_list(cj: Dictionary, key: String) -> Array[int]:
 
 
 func _load(text: String) -> bool:
-	var root = JSON.parse_string(text)
+	var parser := JSON.new()
+	var root = parser.data if parser.parse(text) == OK else null
 	if not (root is Dictionary):
 		error = "Not a skeleton JSON object"
 		return false
 	var sk: Dictionary = root.get("skeleton", {}) if root.get("skeleton") is Dictionary else {}
 	version = _str(sk, "spine", "")
 	fps = _num(sk, "fps", 30)
+	reference_scale = _num(sk, "referenceScale", 100)
 	if version.begins_with("3"):
 		error = "Osteon2D runtimes read 4.x skeleton data; re-export this skeleton from Osteon2D."
 		return false
 
-	for bj in root.get("bones", []):
+	for bj in _dicts(root.get("bones")):
 		var b := BoneData.new()
 		b.name = _str(bj, "name", "")
 		var parent := _str(bj, "parent", "")
@@ -324,7 +415,7 @@ func _load(text: String) -> bool:
 		rb.name = "root"
 		bones.append(rb)
 
-	for sj in root.get("slots", []):
+	for sj in _dicts(root.get("slots")):
 		var s := SlotData.new()
 		s.name = _str(sj, "name", "")
 		s.bone = find_bone(_str(sj, "bone", ""))
@@ -339,7 +430,7 @@ func _load(text: String) -> bool:
 		s.blend = _blend(_str(sj, "blend", "normal"))
 		slots.append(s)
 
-	for cj in root.get("ik", []):
+	for cj in _dicts(root.get("ik")):
 		var c := IkData.new()
 		c.name = _str(cj, "name", "")
 		c.order = _int(cj, "order", 0)
@@ -352,11 +443,11 @@ func _load(text: String) -> bool:
 		c.compress = _bool(cj, "compress", false)
 		c.stretch = _bool(cj, "stretch", false)
 		c.uniform = _bool(cj, "uniform", false)
-		if c.bones.is_empty() or c.target < 0:
+		if c.bones.is_empty() or c.bones.size() > 2 or c.target < 0:
 			warnings.append("IK constraint ignored: " + c.name)
 			continue
 		ik.append(c)
-	for cj in root.get("transform", []):
+	for cj in _dicts(root.get("transform")):
 		var c := TransformData.new()
 		c.name = _str(cj, "name", "")
 		c.order = _int(cj, "order", 0)
@@ -383,13 +474,34 @@ func _load(text: String) -> bool:
 			warnings.append("Transform constraint ignored: " + c.name)
 			continue
 		transforms.append(c)
-	for k in ["path", "physics", "slider"]:
+	for cj in _dicts(root.get("physics")):
+		var c := PhysicsData.new()
+		c.name = _str(cj, "name", "")
+		c.order = _int(cj, "order", 0)
+		c.skin_required = _bool(cj, "skin", false)
+		c.bone = find_bone(_str(cj, "bone", ""))
+		c.x = _num(cj, "x", 0)
+		c.y = _num(cj, "y", 0)
+		c.rotate = _num(cj, "rotate", 0)
+		c.scale_x = _num(cj, "scaleX", 0)
+		c.shear_x = _num(cj, "shearX", 0)
+		c.limit = _num(cj, "limit", 5000)
+		c.step = 1.0 / clampf(_num(cj, "fps", 60), 1.0, 1000.0)
+		for i in PHYSICS_NAMES.size():
+			c.props[i] = _num(cj, PHYSICS_NAMES[i], c.props[i])
+			c.from_all[i] = _bool(cj, PHYSICS_NAMES[i] + "Global", false)
+		c.props[3] = 1.0 / maxf(c.props[3], 1e-3)
+		if c.bone < 0:
+			warnings.append("Physics constraint ignored: " + c.name)
+			continue
+		physics.append(c)
+	for k in ["path", "slider"]:
 		if root.get(k) is Array and root[k].size() > 0:
 			warnings.append("'%s' constraints are not supported by this runtime yet; their bones keep the animated pose" % k)
 
 	var skins_json = root.get("skins")
 	if skins_json is Array:
-		for sj in skins_json:
+		for sj in _dicts(skins_json):
 			var skin := SkinData.new()
 			skin.name = _str(sj, "name", "")
 			skin.bones.assign(_bone_list(sj, "bones"))
@@ -397,7 +509,7 @@ func _load(text: String) -> bool:
 				if sj.get(key) is Array:
 					for n in sj[key]:
 						skin.constraints.append(str(n))
-			_read_skin_attachments(sj.get("attachments", {}), skin)
+			_read_skin_attachments(_dict(sj.get("attachments")), skin)
 			skins.append(skin)
 	var def := find_skin("default")
 	if def > 0:
@@ -412,7 +524,7 @@ func _load(text: String) -> bool:
 	var ev = root.get("events")
 	if ev is Dictionary:
 		for k in ev:
-			var ej: Dictionary = ev[k]
+			var ej := _dict(ev[k])
 			var e := EventData.new()
 			e.name = k
 			e.int_value = _int(ej, "int", 0)
@@ -425,7 +537,7 @@ func _load(text: String) -> bool:
 	var anims = root.get("animations")
 	if anims is Dictionary:
 		for k in anims:
-			animations.append(_read_animation(k, anims[k]))
+			animations.append(_read_animation(k, _dict(anims[k])))
 	return true
 
 
@@ -435,8 +547,11 @@ func _read_skin_attachments(atts: Dictionary, skin: SkinData) -> void:
 		if slot < 0:
 			warnings.append("Skin '%s': unknown slot %s" % [skin.name, slot_name])
 			continue
-		for att_name in atts[slot_name]:
-			var a := _read_attachment(atts[slot_name][att_name], att_name)
+		var list := _dict(atts[slot_name])
+		for att_name in list:
+			if not (list[att_name] is Dictionary):
+				continue
+			var a := _read_attachment(list[att_name], att_name)
 			if a != null:
 				a.name = att_name
 				skin.set_attachment(slot, att_name, a)
@@ -455,6 +570,8 @@ func _read_vertices(j: Dictionary, a: Attachment, length: int) -> void:
 	while i < v.size():
 		var count := int(v[i])
 		i += 1
+		if count < 0 or i + count * 4 > v.size():
+			break  # cut short
 		bone_list.append(count)
 		for k in count:
 			var b := int(v[i])
@@ -468,6 +585,22 @@ func _read_vertices(j: Dictionary, a: Attachment, length: int) -> void:
 			i += 4
 	a.bones = bone_list
 	a.vertices = verts
+	if i < v.size() or _vertex_count(bone_list) != length / 2:
+		warnings.append("Attachment '%s' has damaged vertices and is not shown" % a.name)
+		a.bones = PackedInt32Array()
+		a.vertices = PackedFloat64Array()
+		a.world_vertices_length = 0
+		a.uvs = PackedFloat64Array()
+		a.triangles = PackedInt32Array()
+
+
+static func _vertex_count(bone_list: PackedInt32Array) -> int:
+	var n := 0
+	var i := 0
+	while i < bone_list.size():
+		i += bone_list[i] + 1
+		n += 1
+	return n
 
 
 func _read_attachment(j: Dictionary, att_name: String) -> Attachment:
@@ -495,7 +628,12 @@ func _read_attachment(j: Dictionary, att_name: String) -> Attachment:
 			a.type = AttachmentType.MESH
 			a.uvs = _floats(j, "uvs")
 			a.triangles = _ints(j, "triangles")
-			_read_vertices(j, a, a.uvs.size())
+			for t in a.triangles:
+				if t < 0 or t * 2 + 1 >= a.uvs.size():
+					warnings.append("Mesh '%s' has damaged triangles and is not shown" % att_name)
+					a.triangles = PackedInt32Array()
+					break
+			_read_vertices(j, a, a.uvs.size() / 2 * 2)
 			a.hull_length = _int(j, "hull", 0)
 			a.width = _num(j, "width", 0)
 			a.height = _num(j, "height", 0)
@@ -536,9 +674,7 @@ static func _read_curve(kj: Dictionary, key: KeyFrame) -> void:
 			key.curve = CurveType.STEPPED
 	elif c is Array:
 		key.curve = CurveType.BEZIER
-		key.bezier = PackedFloat64Array()
-		for x in c:
-			key.bezier.append(float(x))
+		key.bezier = _floats(kj, "curve")
 
 static func _curve_timeline(type: int, target: int, arr: Array, fields: Array, defs: Array) -> Timeline:
 	var tl := Timeline.new()
@@ -589,9 +725,9 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 			if bone < 0:
 				warnings.append("Animation %s: unknown bone %s" % [anim_name, bone_name])
 				continue
-			var tls: Dictionary = bones_json[bone_name]
+			var tls := _dict(bones_json[bone_name])
 			for tn in tls:
-				var arr: Array = tls[tn]
+				var arr := _dicts(tls[tn])
 				match tn:
 					"rotate": list.append(_curve_timeline(TimelineType.ROTATE, bone, arr, ["value"], [0.0]))
 					"translate": list.append(_curve_timeline(TimelineType.TRANSLATE, bone, arr, ["x", "y"], [0.0, 0.0]))
@@ -621,9 +757,9 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 			if slot < 0:
 				warnings.append("Animation %s: unknown slot %s" % [anim_name, slot_name])
 				continue
-			var tls: Dictionary = slots_json[slot_name]
+			var tls := _dict(slots_json[slot_name])
 			for tn in tls:
-				var arr: Array = tls[tn]
+				var arr := _dicts(tls[tn])
 				match tn:
 					"attachment":
 						var tl := Timeline.new()
@@ -661,13 +797,30 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 					idx = i
 			if idx < 0:
 				continue
-			var arr: Array = aj["ik"][cn]
+			var arr := _dicts(aj["ik"][cn])
 			var tl := _curve_timeline(TimelineType.IK, idx, arr, ["mix", "softness"], [1.0, 0.0])
 			for i in arr.size():
 				tl.keys[i].flag1 = _bool(arr[i], "bendPositive", true)
 				tl.keys[i].flag2 = _bool(arr[i], "compress", false)
 				tl.keys[i].flag3 = _bool(arr[i], "stretch", false)
 			list.append(tl)
+	var physics_rows := _dict(aj.get("physics"))
+	for cn in physics_rows:
+		var idx := -1  # an empty name is the row for all constraints
+		for i in physics.size():
+			if physics[i].name == cn:
+				idx = i
+		if idx < 0 and cn != "":
+			continue
+		var tls := _dict(physics_rows[cn])
+		for tn in tls:
+			var p := PHYSICS_NAMES.find(tn)
+			if tn == "reset":
+				list.append(_curve_timeline(TimelineType.PHYSICS_RESET, idx if cn != "" else -1, _dicts(tls[tn]), [], []))
+			elif p >= 0:
+				list.append(_curve_timeline(TimelineType.PHYSICS_INERTIA + p, idx if cn != "" else -1, _dicts(tls[tn]), ["value"], [0.0 if p == 1 or p == 4 or p == 5 else 1.0]))
+			else:
+				warnings.append("Unsupported physics timeline " + tn)
 	if aj.get("transform") is Dictionary:
 		for cn in aj["transform"]:
 			var idx := -1
@@ -676,7 +829,7 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 					idx = i
 			if idx < 0:
 				continue
-			var arr: Array = aj["transform"][cn]
+			var arr := _dicts(aj["transform"][cn])
 			var tl := _curve_timeline(TimelineType.TRANSFORM, idx, arr, ["mixRotate", "mixX", "mixY", "mixScaleX", "mixScaleY", "mixShearY"], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
 			for i in arr.size():
 				if not arr[i].has("mixY"):
@@ -693,11 +846,11 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 			var si := find_skin(skin_name)
 			if si < 0:
 				continue
-			for slot_name in dm[skin_name]:
+			for slot_name in _dict(dm[skin_name]):
 				var slot := find_slot(slot_name)
 				if slot < 0:
 					continue
-				for att_name in dm[skin_name][slot_name]:
+				for att_name in _dict(dm[skin_name][slot_name]):
 					var arr_obj = dm[skin_name][slot_name][att_name]
 					if dk == "attachments":
 						if not (arr_obj is Dictionary) or not arr_obj.has("deform"):
@@ -721,13 +874,16 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 					tl.skin = skin_name
 					tl.attachment = att_name
 					tl.has_attachment = true
-					for kj in arr_obj:
+					for kj in _dicts(arr_obj):
 						var k := KeyFrame.new()
 						k.time = _num(kj, "time", 0)
 						k.deform = PackedFloat64Array()
 						k.deform.resize(length)
 						var v := _floats(kj, "vertices")
 						var off := maxi(0, _int(kj, "offset", 0))
+						if off == 0 and v.size() == length:
+							k.deform = v
+							v = PackedFloat64Array()
 						for n in v.size():
 							if off + n < length:
 								k.deform[off + n] = v[n]
@@ -738,7 +894,7 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 		var n := slots.size()
 		var tl := Timeline.new()
 		tl.type = TimelineType.DRAW_ORDER
-		for kj in aj["drawOrder"]:
+		for kj in _dicts(aj["drawOrder"]):
 			var k := KeyFrame.new()
 			k.time = _num(kj, "time", 0)
 			if kj.get("offsets") is Array:
@@ -747,7 +903,7 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 				order.fill(-1)
 				var unchanged: Array[int] = []
 				var orig := 0
-				for oj in kj["offsets"]:
+				for oj in _dicts(kj["offsets"]):
 					var si := find_slot(_str(oj, "slot", ""))
 					if si < 0:
 						continue
@@ -771,7 +927,7 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 	if aj.get("events") is Array:
 		var tl := Timeline.new()
 		tl.type = TimelineType.EVENT
-		for kj in aj["events"]:
+		for kj in _dicts(aj["events"]):
 			var k := KeyFrame.new()
 			k.time = _num(kj, "time", 0)
 			k.sval = _str(kj, "name", "")
@@ -792,7 +948,14 @@ func _read_animation(anim_name: String, aj: Dictionary) -> Anim:
 	anim.name = anim_name
 	anim.timelines = list
 	for tl in anim.timelines:
-		tl.keys.sort_custom(func(a: KeyFrame, b: KeyFrame) -> bool: return a.time < b.time)
+		var sorted := true
+		var last := -INF
 		for k in tl.keys:
+			sorted = sorted and k.time >= last
+			last = k.time
+		if not sorted:
+			tl.keys.sort_custom(func(a: KeyFrame, b: KeyFrame) -> bool: return a.time < b.time)
+		for k in tl.keys:
+			tl.times.append(k.time)
 			anim.duration = maxf(anim.duration, k.time)
 	return anim

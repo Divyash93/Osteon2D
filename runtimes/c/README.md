@@ -74,13 +74,13 @@ sk->scale_x = -1;                                                      /* flip *
 
 Complete programs: [`examples/sdl3_example.c`](examples/sdl3_example.c) and [`examples/raylib_example.c`](examples/raylib_example.c) (build lines at the top of each).
 
-Features are the same as the web runtime: bones with all inherit modes, IK and transform constraints, region / mesh / linked / weighted meshes, deform, skins, slot colours, draw order, sequences, events, crossfades, clipping and the four blend modes. Not yet: tint black, path and physics constraints, binary `.skel`.
+Features are the same as the web runtime: bones with all inherit modes, IK, transform and physics constraints, region / mesh / linked / weighted meshes, deform, skins, slot colours, draw order, sequences, events, crossfades, 1D blends, bone masks, additive tracks, state machines, clipping and the four blend modes. Call `osteon_skeleton_update(sk, dt)` each frame to run physics. Not yet: tint black, path and slider constraints, binary `.skel`.
 
 ## How it was checked
 
 `runtimes/tests/check_runtimes.ps1` runs both checks (it compiles the C programs with Visual Studio's `cl`):
 
-- **Poses:** `tests/test_core.c` compares `osteon.h` with poses dumped from the editor's C++ engine on three rigs. Result: 1695, 360 and 1136 checks, 0 mismatches. It also compiles warning-free with gcc (`-std=c99 -Wall -Wextra -pedantic`) and as C++.
+- **Poses:** `tests/test_core.c` compares `osteon.h` with poses dumped from the editor's C++ engine on three rigs. Result: 1695, 360 and 1136 checks, 0 mismatches. `tests/test_motion.c` does the same for 50 scenarios of crossfades, masks, blends, physics and state machines: 94 073 checks, 0 mismatches, clean with AddressSanitizer. It also compiles warning-free with gcc (`-std=c99 -Wall -Wextra -pedantic`) and as C++.
 - **Pictures:** `tests/picture_sdl.c` and `tests/picture_raylib.c` draw 6 frames of the test character and compare them with `Osteon.exe --render`. Limits: 0.5% of the solid pixels and 1% of the area may differ. Measured with SDL 3.4.22: 0.12–0.41% and 0.20–0.26%, with the same numbers on direct3d11, direct3d12, opengl, vulkan and gpu. Measured with raylib 6.2: 0.16–0.43% and 0.28–0.41%. The script finds the SDL3 and raylib development packages through `-SdlDir` / `-RaylibDir` or `build\deps`.
 - **Not checked:** SDL2 (the code paths are there but have not been compiled), the additive, multiply and screen blend modes, and clipping in pictures (the test character uses none of them; the poses are checked), and Linux / macOS builds.
 

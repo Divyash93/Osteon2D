@@ -57,6 +57,65 @@ TEST(state_machine_saved_with_the_project) {
     std::remove(path.c_str());
 }
 
+TEST(state_machine_undo_and_redo) {
+    Document doc;
+    if (!openShowcase(doc)) { CHECK(false); return; }
+    doc.undoStack.clear();
+    const StateMachine full = machineFor(doc.data);
+    doc.stateMachine = full;
+    const std::string fullText = writeStateMachine(full);
+
+    // Deleting a state takes its arrows with it; undo brings all of it back, redo deletes it again.
+    doc.stateMachine.removeState(1);
+    const std::string without = writeStateMachine(doc.stateMachine);
+    CHECK(without != fullText);
+    doc.beginMachineEdit("State machine", full);
+    doc.commitEdit();
+    CHECK(doc.undoStack.size() == 1);
+    doc.undo();
+    CHECK(writeStateMachine(doc.stateMachine) == fullText);
+    doc.redo();
+    CHECK(writeStateMachine(doc.stateMachine) == without);
+    doc.undo();
+
+    // A drag is many small changes and one step.
+    for (int i = 0; i < 5; i++) {
+        const StateMachine before = doc.stateMachine;
+        doc.stateMachine.states[0].x += 10;
+        doc.beginMachineEdit("State machine", before);
+    }
+    doc.commitEdit();
+    CHECK(doc.undoStack.size() == 1);
+    CHECK(!doc.canRedo());
+    doc.undo();
+    CHECK(doc.stateMachine.states[0].x == 10);
+
+    // A gesture that ends where it began is no step.
+    doc.beginMachineEdit("State machine", doc.stateMachine);
+    doc.commitEdit();
+    CHECK(!doc.canUndo());
+
+    // Other edits leave the machine alone, in one shared history.
+    doc.checkpoint("Bone");
+    doc.data.bones[0].x += 5;
+    doc.undo();
+    CHECK(writeStateMachine(doc.stateMachine) == fullText);
+}
+
+TEST(undoing_an_animation_rename_also_renames_it_back_in_the_state_machine) {
+    Document doc;
+    if (!openShowcase(doc)) { CHECK(false); return; }
+    doc.stateMachine = machineFor(doc.data);
+    const std::string old = doc.data.animations[0].name;
+    doc.selection = {{SelType::Animation, 0, ""}};
+    CHECK(doc.renameSelection("renamed_for_undo"));
+    doc.undo();
+    CHECK(doc.data.animations[0].name == old);
+    CHECK(doc.stateMachine.states[0].animation == old);
+    doc.redo();
+    CHECK(doc.stateMachine.states[0].animation == "renamed_for_undo");
+}
+
 TEST(state_machine_follows_animation_renames) {
     Document doc;
     if (!openShowcase(doc)) { CHECK(false); return; }

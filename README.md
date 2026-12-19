@@ -76,16 +76,16 @@ Get the latest installer from the **[Releases page](https://github.com/Divyash93
 | File | What it is |
 |---|---|
 | `OsteonSetup.exe` | Installer. Installs for the current user (no admin rights), adds Start Menu and Desktop shortcuts, a `.ost` file association and an uninstall entry. |
-| `Osteon-0.3.0-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
-| `com.osteon2d.runtime-0.3.0.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
-| `Osteon2D-Godot-0.3.0.zip` | Godot 4 runtime: unzip into your project. |
-| `Osteon2D-Web-0.3.0.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
-| `Osteon2D-C-0.3.0.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
+| `Osteon-0.3.1-win64.zip` | Portable build. Unzip and run `Osteon.exe`. |
+| `com.osteon2d.runtime-0.3.1.tgz` | Unity runtime (Package Manager > + > Add package from tarball). |
+| `Osteon2D-Godot-0.3.1.zip` | Godot 4 runtime: unzip into your project. |
+| `Osteon2D-Web-0.3.1.zip` | Web runtime for WebGL, PixiJS 8 and Phaser 3, with examples. |
+| `Osteon2D-C-0.3.1.zip` | C / C++ runtime with SDL 3 and raylib renderers, with examples. |
 | `SHA256SUMS.txt` | Checksums of all the files above. |
 
 **Requirements:** Windows 10 or 11 (x64) and a Direct3D 11 GPU. Without a suitable GPU it falls back to the WARP software renderer.
 
-Osteon2D is early software (**version 0.3.0**). It is already usable for real rigs, but expect rough edges and please report anything you find.
+Osteon2D is early software (**version 0.3.1**). It is already usable for real rigs, but expect rough edges and please report anything you find.
 
 ## Features
 
@@ -116,10 +116,10 @@ Osteon2D is early software (**version 0.3.0**). It is already usable for real ri
 - Setup and Animate modes with Auto Key, a default curve for new keys, and Page Up / Page Down to swap images.
 - Dopesheet with overview, filters, lock, sync, box scaling, copy and paste; graph editor with Bezier handles; a preview with mixing.
 - **Onion skin** (before and after poses, every few frames or at keys), **Simplify keys**, **Ease presets**, **Mirror** a pose or a whole animation, and a **Loop helper** that closes and smooths loops.
-- **Audio track** with a waveform for lip sync, **animation layers** to play other animations under the one you edit, and **reference layers** (a picture, image sequence or video behind or in front of the character).
+- **Audio track** with a waveform for lip sync, **animation layers** to play other animations under the one you edit (on the whole body or only some bones), a **pose library** for poses you use again, and **reference layers** (a picture, image sequence or video behind or in front of the character).
 
 ### Game tools
-- **State machine** (Window > State Machine): states in their animation's colour on a dot-grid graph, arrows you draw by dragging, conditions shown on the arrows, and a live preview of the character in the same window. Play it and change the parameters to see the game logic work.
+- **State machine** (Window > State Machine): states in their animation's colour on a dot-grid graph, arrows you draw by dragging, conditions shown on the arrows, and a live preview of the character in the same window. **Blend states** mix idle, walk and run along a speed value. Play it and change the parameters to see the game logic work, then run the same machine in your game: every runtime reads it.
 - **Transition blending preview:** scrub or loop any crossfade, with faint ghosts of the two poses.
 - **Hitboxes and hurtboxes:** boxes on bones, active only on the frames you choose, exported with the skeleton and readable by every runtime.
 - **Root motion:** see how far a walk or run travels, make it play in place, and let the game move the character instead.
@@ -148,7 +148,7 @@ A runtime is the small library a game uses to load and play your animations. **O
 | Engine / platform | Install | Status |
 |---|---|---|
 | Godot 4.3+ | Unzip `Osteon2D-Godot-<version>.zip` into your project | GDScript core checked against the C++ engine with headless Godot; the `Osteon2DSprite` node is checked picture by picture |
-| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
+| Unity 2021.3+ | Package Manager > + > Add package from git URL: `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.1` (or from the tarball) | C# core checked against the C++ engine; renderer, importers and shaders written but **not yet run inside a real Unity editor** |
 | Web: WebGL, PixiJS 8, Phaser 3 | `Osteon2D-Web-<version>.zip` | JavaScript core checked in Node; pictures checked against the editor in Edge |
 | C / C++: SDL 3, raylib, any engine | `Osteon2D-C-<version>.zip` | C99 single header checked against the C++ engine; SDL 3 and raylib pictures checked against the editor |
 | libGDX, Cocos | Planned | |

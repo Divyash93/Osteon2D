@@ -23,6 +23,10 @@ namespace Osteon2D
         public string animationName;
         public bool loop = true;
         public float timeScale = 1f;
+        [Tooltip("Play the state machine of the Skeleton Data asset instead of one animation. Set its parameters with SetFloat, SetBool, SetInt and SetTrigger.")]
+        public bool useStateMachine = false;
+        [Tooltip("How much physics constraints (hair, clothes) react when this object moves in the scene. 0: only to the animation.")]
+        [Range(0f, 1f)] public float movementPhysics = 1f;
         [Tooltip("When playing in the editor outside play mode the pose is built from the setup pose or the chosen animation at time 0.")]
         public bool previewInEditMode = true;
 
@@ -37,6 +41,10 @@ namespace Osteon2D
 
         /// <summary>Fired for every animation event the playhead passes: (track index, event).</summary>
         public event Action<int, FiredEvent> AnimationEvent;
+        /// <summary>Fired when an animation reaches its end: (track index, animation name). Once for an animation that does not loop, every pass for one that does.</summary>
+        public event Action<int, string> AnimationCompleted;
+        /// <summary>Fired when the state machine enters or leaves a state, with the state's name.</summary>
+        public event Action<string> StateEntered, StateExited;
         /// <summary>Called after the pose and world transforms were updated, before the mesh is built. Use it to move bones.</summary>
         public event Action<OsteonSkeletonAnimation> UpdateWorld;
         /// <summary>Called after the animations were applied, before the world transforms: change local bone transforms here (OsteonRootMotion does).</summary>
@@ -46,6 +54,8 @@ namespace Osteon2D
 
         public Skeleton Skeleton { get; private set; }
         public AnimationState State { get; private set; }
+        /// <summary>The running state machine, or null (see <see cref="useStateMachine"/>).</summary>
+        public StateMachineRunner StateMachine { get; private set; }
         public SkeletonData Data { get { return Skeleton != null ? Skeleton.data : null; } }
 
         Mesh mesh;
@@ -59,6 +69,8 @@ namespace Osteon2D
         readonly List<Color32> cols = new List<Color32>();
         readonly List<int> tris = new List<int>();
         Material[] materialCache = new Material[0];
+        Vector3 lastPosition;
+        bool hasLastPosition;
 
         void OnEnable() { Initialize(false); }
         void Start() { if (Application.isPlaying && Skeleton == null) Initialize(true); }
@@ -80,7 +92,16 @@ namespace Osteon2D
                 if (!string.IsNullOrEmpty(initialSkin) && data.FindSkin(initialSkin) >= 0) Skeleton.SetSkin(initialSkin);
                 State = new AnimationState(data) { defaultMix = skeletonDataAsset.defaultMix };
                 State.onEvent = (track, e) => { if (AnimationEvent != null) AnimationEvent(track, e); };
-                if (!string.IsNullOrEmpty(animationName) && data.FindAnimation(animationName) >= 0) State.SetAnimation(0, animationName, loop);
+                State.onComplete = (track, e) => { if (AnimationCompleted != null) AnimationCompleted(track, data.animations[e.animation].name); };
+                var machine = useStateMachine ? skeletonDataAsset.GetStateMachine() : null;
+                StateMachine = machine != null ? new StateMachineRunner(machine) : null;
+                if (StateMachine != null)
+                {
+                    StateMachine.onEnter = n => { if (StateEntered != null) StateEntered(n); };
+                    StateMachine.onExit = n => { if (StateExited != null) StateExited(n); };
+                }
+                hasLastPosition = false;
+                if (StateMachine == null && !string.IsNullOrEmpty(animationName) && data.FindAnimation(animationName) >= 0) State.SetAnimation(0, animationName, loop);
                 builder = new MeshBuilder(skeletonDataAsset.GetAtlas()) { tintBlack = tintBlack, useClipping = clipping };
                 meshFilter = GetComponent<MeshFilter>();
                 meshRenderer = GetComponent<MeshRenderer>();
@@ -89,7 +110,8 @@ namespace Osteon2D
                 meshRenderer.sortingLayerName = sortingLayerName;
                 meshRenderer.sortingOrder = sortingOrder;
                 Skeleton.SetToSetupPose();
-                if (State.tracks.Count > 0) { State.Update(0); State.Apply(Skeleton); }
+                if (StateMachine != null) StateMachine.Update(0, State); else State.Update(0);
+                State.Apply(Skeleton);
                 Skeleton.UpdateWorldTransform();
                 RebuildMesh();
             }
@@ -113,7 +135,19 @@ namespace Osteon2D
         {
             if (Skeleton == null) { Initialize(false); if (Skeleton == null) return; }
             delta *= timeScale;
-            State.Update(delta);
+            if (StateMachine != null) StateMachine.Update(delta, State); else State.Update(delta);
+            Skeleton.Update(delta);
+            if (Skeleton.physics.Length > 0)
+            {
+                Vector3 position = transform.position;
+                if (hasLastPosition && movementPhysics > 0)
+                {
+                    Vector3 moved = transform.InverseTransformVector(position - lastPosition);
+                    float k = movementPhysics / skeletonDataAsset.scale;
+                    Skeleton.PhysicsTranslate(moved.x * k, moved.y * k);
+                }
+                lastPosition = position; hasLastPosition = true;
+            }
             Skeleton.SetBonesToSetupPose();
             Skeleton.SetSlotsToSetupPose();
             State.Apply(Skeleton);
@@ -130,6 +164,26 @@ namespace Osteon2D
             if (Skeleton == null) Initialize(true);
             return State.SetAnimation(track, name, loopAnimation);
         }
+
+        /// <summary>Queues <paramref name="name"/> after the animations already on the track. A delay of 0 starts it when the last one ends.</summary>
+        public AnimationState.Entry PlayNext(string name, bool loopAnimation = true, int track = 0, float delay = 0)
+        {
+            if (Skeleton == null) Initialize(true);
+            return State.AddAnimation(track, name, loopAnimation, delay);
+        }
+
+        /// <summary>The crossfade, in seconds, from one animation to another (the asset's default mix is used otherwise).</summary>
+        public void SetMix(string from, string to, float duration) { State.SetMix(from, to, duration); }
+
+        /// <summary>The state machine's current state, or an empty string.</summary>
+        public string CurrentState { get { return StateMachine != null ? StateMachine.CurrentState : ""; } }
+        public void SetBool(string parameter, bool value) { if (StateMachine != null) StateMachine.SetBool(parameter, value); }
+        public void SetFloat(string parameter, float value) { if (StateMachine != null) StateMachine.SetFloat(parameter, value); }
+        public void SetInt(string parameter, int value) { if (StateMachine != null) StateMachine.SetInt(parameter, value); }
+        public void SetTrigger(string parameter) { if (StateMachine != null) StateMachine.SetTrigger(parameter); }
+
+        /// <summary>Stops physics motion. Call it after teleporting the character, so its hair does not whip across the screen.</summary>
+        public void ResetPhysics() { hasLastPosition = false; if (Skeleton != null) Skeleton.ResetPhysics(); }
 
         public void SetSkin(string name) { if (Skeleton != null) { Skeleton.SetSkin(name); } }
         /// <summary>Forces a slot's attachment (null or empty clears the override and lets the animation decide again).</summary>
@@ -177,20 +231,23 @@ namespace Osteon2D
             if (tintBlack) { mesh.SetUVs(1, dark1); mesh.SetUVs(2, dark2); }
             int sc = Math.Max(1, builder.subMeshes.Count);
             mesh.subMeshCount = sc;
-            if (materialCache.Length != sc) materialCache = new Material[sc];
+            bool newMaterials = materialCache.Length != sc;
+            if (newMaterials) materialCache = new Material[sc];
             for (int m = 0; m < builder.subMeshes.Count; m++)
             {
                 var sm = builder.subMeshes[m];
                 tris.Clear();
                 for (int k = 0; k < sm.indexCount; k++) tris.Add(builder.indices[sm.startIndex + k]);
                 mesh.SetTriangles(tris, m, false);
-                materialCache[m] = skeletonDataAsset.GetMaterial(sm.page, sm.blend, tintBlack);
+                newMaterials |= SetMaterial(m, skeletonDataAsset.GetMaterial(sm.page, sm.blend, tintBlack));
             }
-            if (builder.subMeshes.Count == 0) { mesh.SetTriangles(new List<int>(), 0, false); materialCache[0] = skeletonDataAsset.GetMaterial(0, BlendMode.Normal, tintBlack); }
+            if (builder.subMeshes.Count == 0) { tris.Clear(); mesh.SetTriangles(tris, 0, false); newMaterials |= SetMaterial(0, skeletonDataAsset.GetMaterial(0, BlendMode.Normal, tintBlack)); }
             mesh.RecalculateBounds();
-            meshRenderer.sharedMaterials = materialCache;
+            if (newMaterials) meshRenderer.sharedMaterials = materialCache;
             if (MeshRebuilt != null) MeshRebuilt(this);
         }
+
+        bool SetMaterial(int i, Material m) { if (materialCache[i] == m) return false; materialCache[i] = m; return true; }
 
         static byte ToByte(float v) { return (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255); }
     }

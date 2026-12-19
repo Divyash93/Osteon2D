@@ -4,6 +4,7 @@
 #include "Geometry.h"
 #include "Gfx.h"
 #include "Inflate.h"
+#include "RigChecks.h"
 #include "json.hpp"
 #include <algorithm>
 #include <cmath>
@@ -237,8 +238,10 @@ bool Document::buildShareLink(const ShareLinkOptions& options, std::string& link
     }
     if (names.empty()) { error = "No images found for this skeleton; set the images folder first"; return false; }
     PackedAtlas atlas = packImages(names, pixels, sizes, "skeleton", 4096, 2, false, false);
-    if (warnings)
+    if (warnings) {
         for (const std::string& n : atlas.tooBig) warnings->push_back("image larger than 4096 pixels left out: " + n);
+        for (const std::string& m : missingInGameRuntimes(data)) warnings->push_back(m);
+    }
     std::vector<SharePage> pages;
     for (size_t p = 0; p < atlas.pages.size(); p++)
         pages.push_back({atlas.pageFiles[p], atlas.pageSizes[p].first, atlas.pageSizes[p].second, std::move(atlas.pages[p])});

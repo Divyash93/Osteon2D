@@ -2,6 +2,7 @@
 #include "Document.h"
 #include "Geometry.h"
 #include "Gfx.h"
+#include "RigChecks.h"
 #include "SkeletonJson.h"
 #include "Util.h"
 #include "json.hpp"
@@ -452,10 +453,14 @@ bool exportToGameEngine(const Document& doc, const GameExportOptions& options, c
     if (!w.writeListed(sub + "/" + name + ".atlas", atlas.atlasText, error)) return false;
     for (size_t p = 0; p < atlas.pages.size(); p++)
         if (!w.writeListed(sub + "/" + atlas.pageFiles[p], pagePng[p], error)) return false;
+    const bool states = !doc.stateMachine.states.empty();
+    if (states && !w.writeListed(sub + "/" + name + ".states.json", writeStateMachine(doc.stateMachine, true, true), error)) return false;
+    for (const std::string& m : missingInGameRuntimes(data)) result.warnings.push_back(m);
     if (engine == GameEngine::Unity) {
         const std::string marker = "# Written by Osteon2D (File > Export to Game Engine). The Osteon2D Unity package reads it to create\n"
                                    "# " + name + "_SkeletonData.asset and " + name + ".prefab next to it. The next export writes it again.\n"
-                                   "skeleton=" + name + ".json\natlas=" + name + ".atlas\nanimation=" + oneLine(animation) + "\nskin=" + oneLine(skin) + "\n";
+                                   "skeleton=" + name + ".json\natlas=" + name + ".atlas\nanimation=" + oneLine(animation) + "\nskin=" + oneLine(skin) + "\n" +
+                                   (states ? "states=" + name + ".states.json\n" : "");
         if (!w.writeListed(sub + "/" + name + ".osteonexport", marker, error)) return false;
     }
 
@@ -510,7 +515,11 @@ bool exportToGameEngine(const Document& doc, const GameExportOptions& options, c
     // ---- Godot: a ready scene (created once; an existing one may have been edited and is kept) ----
     if (engine == GameEngine::Godot) {
         const std::string sceneRel = sub + "/" + name + ".tscn";
-        if (!fileExists(joinPath(projectDir, sceneRel))) {
+        std::string kept;
+        if (fileExists(joinPath(projectDir, sceneRel))) {
+            if (states && readTextFile(joinPath(projectDir, sceneRel), kept) && kept.find("states_path") == std::string::npos)
+                result.warnings.push_back(name + ".tscn was made before the state machine: set its States Path to " + name + ".states.json");
+        } else {
             const std::string res = "res://" + sub + "/" + name;
             std::string scene = "[gd_scene load_steps=2 format=3]\n\n"
                                 "[ext_resource type=\"Script\" path=" + gdString("res://" + scriptDir + "/osteon_sprite.gd") + " id=\"1_osteon\"]\n\n"
@@ -520,6 +529,7 @@ bool exportToGameEngine(const Document& doc, const GameExportOptions& options, c
                                 "atlas_path = " + gdString(res + ".atlas") + "\n"
                                 "skin = " + gdString(skin) + "\n";
             if (!animation.empty()) scene += "animation = " + gdString(animation) + "\n";
+            if (states) scene += "states_path = " + gdString(res + ".states.json") + "\n";
             if (!w.writeListed(sceneRel, scene, error)) return false;
             result.sceneWritten = true;
         }

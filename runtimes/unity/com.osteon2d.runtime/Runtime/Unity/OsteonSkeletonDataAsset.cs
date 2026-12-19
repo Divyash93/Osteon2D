@@ -14,6 +14,8 @@ namespace Osteon2D
         public TextAsset skeletonJson;
         [Tooltip("libGDX / Spine style .atlas text written by Osteon2D's texture packer.")]
         public TextAsset atlasText;
+        [Tooltip("Optional: the state machine made in Osteon2D (name.states.json).")]
+        public TextAsset stateMachineJson;
         [Tooltip("The atlas page images, in page order.")]
         public Texture2D[] pageTextures;
         [Tooltip("Pixels-to-units factor. 0.01 means 100 skeleton units are 1 Unity unit.")]
@@ -28,6 +30,7 @@ namespace Osteon2D
         public Shader tintBlackShader;
 
         SkeletonData data;
+        StateMachine stateMachine;
         Atlas atlas;
         bool warnedShader;
         readonly Dictionary<int, Material> runtimeMaterials = new Dictionary<int, Material>();
@@ -53,6 +56,13 @@ namespace Osteon2D
                 foreach (var w in data.warnings) Debug.LogWarning("[Osteon2D] " + name + ": " + w);
             }
             return data;
+        }
+
+        /// <summary>The state machine, or null when the asset has none.</summary>
+        public StateMachine GetStateMachine(bool forceReload = false)
+        {
+            if ((stateMachine == null || forceReload) && stateMachineJson != null) stateMachine = StateMachine.FromJson(stateMachineJson.text);
+            return stateMachineJson != null ? stateMachine : null;
         }
 
         public Atlas GetAtlas(bool forceReload = false)

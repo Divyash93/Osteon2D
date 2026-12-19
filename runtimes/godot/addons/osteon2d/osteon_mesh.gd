@@ -16,9 +16,16 @@ var use_clipping := true
 var batches: Array[Batch] = []
 
 var _clip_convex: Array = []  # of PackedFloat64Array(6)
-var _clip_end := ""
+var _clip_end := -1  # slot index
 var _clipping := false
 var _cur: Batch = null
+var _matrices: Array[Transform3D] = []
+# What the batches were made from: per drawn attachment, in draw order.
+var _atts: Array = []
+var _frames := PackedInt32Array()
+var _colors := PackedColorArray()
+var _parts: Array = []  # [batch, first vertex, vertex count]
+const _REGION_UVS := [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0]
 
 
 func _init(a: OsteonAtlas) -> void:
@@ -36,35 +43,87 @@ static func _frame_name(a: OsteonData.Attachment, frame: int) -> String:
 
 
 func build(sk: OsteonSkeleton) -> void:
-	batches.clear()
-	_cur = null
-	_clipping = false
-	var data := sk.data
+	_matrices.resize(sk.bones.size())
+	for b in sk.bones:
+		_matrices[b.index] = Transform3D(Vector3(b.a, b.c, 0.0), Vector3(b.b, b.d, 0.0), Vector3(b.world_x, b.world_y, 0.0), Vector3.ZERO)
+	var slots: Array = []
+	var atts: Array = []
+	var frames := PackedInt32Array()
+	var colors := PackedColorArray()
+	var clips := false
+	var tint := sk.color
 	for si in sk.draw_order:
 		var slot := sk.slots[si]
-		var att := sk.attachment_for(slot)
 		if not sk.bones[slot.bone].active:
-			if _clipping and slot.index == _end_index(sk):
-				_clipping = false
+			if clips:  # it may be the slot that ends a clip
+				slots.append(slot)
+				atts.append(null)
+				frames.append(0)
+				colors.append(tint)
 			continue
-		if att != null and att.type == OsteonData.AttachmentType.CLIPPING and use_clipping:
-			_start_clip(sk, slot, att)
+		var att := sk.attachment_for(slot) if slot.attachment != "" else null
+		var type := att.type if att != null else -1
+		if type == OsteonData.AttachmentType.CLIPPING and use_clipping:
+			clips = true
+		elif type != OsteonData.AttachmentType.REGION and type != OsteonData.AttachmentType.MESH and type != OsteonData.AttachmentType.LINKED_MESH:
+			if not clips:
+				continue
+			att = null
+		slots.append(slot)
+		atts.append(att)
+		frames.append((slot.sequence_index if slot.sequence_index >= 0 else att.seq_setup) if att != null else 0)
+		colors.append(tint * slot.color * att.color if att != null else tint)
+	if clips:
+		_atts = []  # clipped shapes change every frame
+		_build_clipped(sk, slots, atts, frames, colors)
+	elif atts == _atts and frames == _frames and not atts.is_empty():
+		_update(sk, slots, colors)
+	else:
+		_atts = atts
+		_frames = frames
+		_colors = colors
+		_start()
+		for i in atts.size():
+			_parts.append(_add_attachment(sk, slots[i], atts[i], frames[i], colors[i]))
+
+
+func _start() -> void:
+	batches.clear()
+	_parts.clear()
+	_cur = null
+	_clipping = false
+
+
+# The same attachments as in the last frame: only their positions and colours can be different.
+func _update(sk: OsteonSkeleton, slots: Array, colors: PackedColorArray) -> void:
+	for b in batches:
+		b.points = PackedVector2Array()
+	for i in slots.size():
+		var part: Array = _parts[i]
+		if part.is_empty():
 			continue
-		if att != null and (att.type == OsteonData.AttachmentType.REGION or att.type == OsteonData.AttachmentType.MESH or att.type == OsteonData.AttachmentType.LINKED_MESH):
-			_add_attachment(sk, slot, att)
-		if _clipping and slot.index == _end_index(sk):
+		var batch: Batch = part[0]
+		batch.points.append_array(sk.draw_points(slots[i], _atts[i], _matrices))
+		if colors[i] != _colors[i]:
+			for v in range(part[1], part[1] + part[2]):
+				batch.colors[v] = colors[i]
+	_colors = colors
+
+
+func _build_clipped(sk: OsteonSkeleton, slots: Array, atts: Array, frames: PackedInt32Array, colors: PackedColorArray) -> void:
+	_start()
+	for i in slots.size():
+		var slot: OsteonSkeleton.Slot = slots[i]
+		var att: OsteonData.Attachment = atts[i]
+		if att != null and att.type == OsteonData.AttachmentType.CLIPPING:
+			_clip_convex = _convexes(_world_polygon(sk, slot, att))
+			_clip_end = -1 if att.end_slot == "" else sk.data.find_slot(att.end_slot)
+			_clipping = _clip_convex.size() > 0
+			continue
+		if att != null:
+			_add_attachment(sk, slot, att, frames[i], colors[i])
+		if _clipping and slot.index == _clip_end:
 			_clipping = false
-
-
-func _end_index(sk: OsteonSkeleton) -> int:
-	return -1 if _clip_end == "" else sk.data.find_slot(_clip_end)
-
-
-func _start_clip(sk: OsteonSkeleton, slot: OsteonSkeleton.Slot, att: OsteonData.Attachment) -> void:
-	var poly := _world_polygon(sk, slot, att)
-	_clip_convex = _convexes(poly)
-	_clip_end = att.end_slot
-	_clipping = _clip_convex.size() > 0
 
 
 static func _world_polygon(sk: OsteonSkeleton, slot: OsteonSkeleton.Slot, att: OsteonData.Attachment) -> PackedFloat64Array:
@@ -104,50 +163,43 @@ static func _world_polygon(sk: OsteonSkeleton, slot: OsteonSkeleton.Slot, att: O
 	return out
 
 
-func _add_attachment(sk: OsteonSkeleton, slot: OsteonSkeleton.Slot, att: OsteonData.Attachment) -> void:
-	var sd := sk.data.slots[slot.index]
-	var frame := slot.sequence_index if slot.sequence_index >= 0 else att.seq_setup
-	var region := atlas.find(_frame_name(att, frame))
-	if region == null:
-		return
-	var page := atlas.pages[region.page]
-	var vcount: int
-	var src_uv: PackedFloat64Array
-	var tris: PackedInt32Array
-	if att.type == OsteonData.AttachmentType.REGION:
-		vcount = 4
-		tris = PackedInt32Array([0, 1, 2, 2, 3, 0])
-		src_uv = PackedFloat64Array([0, 1, 0, 0, 1, 0, 1, 1])
-	else:
+func _add_attachment(sk: OsteonSkeleton, slot: OsteonSkeleton.Slot, att: OsteonData.Attachment, frame: int, col: Color) -> Array:
+	var tris := PackedInt32Array([0, 1, 2, 2, 3, 0])
+	var src_uv := PackedFloat64Array(_REGION_UVS)
+	if att.type != OsteonData.AttachmentType.REGION:
 		var geom := sk.geometry(slot, att)
 		if geom == null or geom.uvs.is_empty():
-			return
-		vcount = geom.world_vertices_length / 2
-		src_uv = geom.uvs
+			return []
 		tris = geom.triangles
-	var world := sk.world_vertices(slot, att)
-	if world.size() < vcount * 2:
-		return
-	var col := Color(sk.color.r * slot.color.r * att.color.r, sk.color.g * slot.color.g * att.color.g,
-			sk.color.b * slot.color.b * att.color.b, sk.color.a * slot.color.a * att.color.a)
-	var uv := PackedVector2Array()
-	uv.resize(vcount)
-	for i in vcount:
-		uv[i] = region.page_uv(page, src_uv[i * 2], src_uv[i * 2 + 1])  # page v points down, like Godot textures
-	var batch := _batch_for(region.page, sd.blend)
+		src_uv = geom.uvs
+	var drawn := atlas.drawn(att, src_uv, frame)
+	if drawn.is_empty():
+		return []
+	var uv: PackedVector2Array = drawn[1]
+	var world := sk.draw_points(slot, att, _matrices)
+	if world.size() != uv.size():
+		return []
+	var batch := _batch_for(drawn[0].page, sk.data.slots[slot.index].blend)
 	if _clipping:
 		var t := 0
 		while t + 2 < tris.size():
 			_clip_triangle(batch, world, uv, tris[t], tris[t + 1], tris[t + 2], col)
 			t += 3
-	else:
-		var base := batch.points.size()
-		for i in vcount:
-			batch.points.append(Vector2(world[i * 2], world[i * 2 + 1]))
-			batch.uvs.append(uv[i])
-			batch.colors.append(col)
+		return []
+	var base := batch.points.size()
+	batch.points.append_array(world)
+	batch.uvs.append_array(uv)
+	var part_colors := PackedColorArray()
+	part_colors.resize(world.size())
+	part_colors.fill(col)
+	batch.colors.append_array(part_colors)
+	var o := batch.indices.size()
+	batch.indices.append_array(tris)
+	if base > 0:
 		for t in tris:
-			batch.indices.append(base + t)
+			batch.indices[o] = base + t
+			o += 1
+	return [batch, base, world.size()]
 
 
 func _batch_for(page: int, blend: int) -> Batch:
@@ -239,12 +291,12 @@ static func _lerp_v(a: Array, b: Array, t: float) -> Array:
 	return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
 
 
-func _clip_triangle(batch: Batch, w: PackedFloat64Array, uv: PackedVector2Array, i0: int, i1: int, i2: int, col: Color) -> void:
+func _clip_triangle(batch: Batch, w: PackedVector2Array, uv: PackedVector2Array, i0: int, i1: int, i2: int, col: Color) -> void:
 	for convex in _clip_convex:
 		var poly: Array = [
-			[w[i0 * 2], w[i0 * 2 + 1], uv[i0].x, uv[i0].y],
-			[w[i1 * 2], w[i1 * 2 + 1], uv[i1].x, uv[i1].y],
-			[w[i2 * 2], w[i2 * 2 + 1], uv[i2].x, uv[i2].y]]
+			[w[i0].x, w[i0].y, uv[i0].x, uv[i0].y],
+			[w[i1].x, w[i1].y, uv[i1].x, uv[i1].y],
+			[w[i2].x, w[i2].y, uv[i2].x, uv[i2].y]]
 		for e in 3:
 			if poly.is_empty():
 				break

@@ -196,6 +196,26 @@ TEST(state_machine_blend_pose) {
     CHECK_NEAR(sk.bones[0].rotation, 5, 1e-2);
 }
 
+TEST(state_machine_blend_state_preview_pose) {
+    SkeletonData d = makeData();
+    Skeleton sk(d);
+    StateMachine m;
+    m.params.push_back({"speed", SmParamType::Float, 0.5f});
+    SmState move, stop;
+    move.name = "move";
+    move.blendParam = "speed";
+    move.blend = {{d.animations[0].name, 0}, {d.animations[1].name, 1}};
+    stop.name = "stop";
+    m.states = {move, stop};
+    poseTransition(d, sk, m, 0, 0.3f, 0, 0, 0);
+    CHECK_NEAR(sk.bones[0].rotation, 30, 1e-2); // halfway along the value
+    m.params[0].def = 1;
+    poseTransition(d, sk, m, 0, 0.3f, 1, 1, 0.5f); // half faded to nothing
+    CHECK_NEAR(sk.bones[0].rotation, 25, 1e-2);
+    CHECK_NEAR(stateDuration(d, m, 0), d.animations[1].duration(), 1e-4);
+    CHECK(stateDuration(d, m, 1) == 0 && stateDuration(d, m, -1) == 0);
+}
+
 TEST(state_machine_missing_animation_and_edits) {
     SkeletonData d = makeData();
     StateMachine m = makeMachine();
@@ -222,6 +242,56 @@ TEST(state_machine_missing_animation_and_edits) {
     CHECK(m.uniqueStateName("Idle") == "Idle 2");
 }
 
+TEST(state_machine_blend_state) {
+    SkeletonData d = makeData();
+    StateMachine m = makeMachine();
+    m.states[1].blend = {{"walk", 1}, {"idle", 0}}; // any order
+    m.states[1].blendParam = "speed";
+    AnimationState st(&d);
+    StateMachineRunner r(&m);
+    r.setFloat("speed", 0.5f);
+    r.update(0.01f, st);
+    r.update(0.01f, st);
+    CHECK(r.currentState() == "Walk");
+    for (int i = 0; i < 30; i++) r.update(0.016f, st);
+    CHECK_NEAR(rootRotation(d, st), 30, 1e-2); // halfway from idle (10) to walk (50)
+    CHECK_NEAR(st.entryDuration(*st.tracks[0]), 0.75, 1e-5);
+    const float phase = st.tracks[0]->trackTime / 0.75f;
+    r.setFloat("speed", 1);
+    r.update(0, st);
+    CHECK_NEAR(st.tracks[0]->trackTime / 0.5f, phase, 1e-4); // it keeps its place in the cycle
+    CHECK_NEAR(rootRotation(d, st), 50, 1e-2);
+    r.setFloat("speed", 9); // past the last clip
+    r.update(0.01f, st);
+    CHECK_NEAR(rootRotation(d, st), 50, 1e-2);
+    // Saved and read back, and edits keep up.
+    StateMachine back;
+    std::string err;
+    CHECK(readStateMachine(writeStateMachine(m), back, err));
+    CHECK(back.states[1].blend.size() == 2 && back.states[1].blendParam == "speed" && back.states[1].blend[0].at == 1);
+    m.renameParam("speed", "pace");
+    m.renameAnimation("walk", "run");
+    CHECK(m.states[1].blendParam == "pace" && m.states[1].blend[0].animation == "run");
+    m.states[1].blendParam = "jump"; // a trigger cannot drive a blend
+    CHECK(!validateStateMachine(m, err));
+    repairStateMachine(m);
+    CHECK(m.states[1].blendParam.empty());
+    // Exit times count passes of the blended length.
+    m = makeMachine();
+    m.entry = "Walk";
+    m.states[1].blend = {{"idle", 0}, {"walk", 1}};
+    m.states[1].blendParam = "speed";
+    SmTransition t; t.from = "Walk"; t.to = "Idle"; t.hasExitTime = true; t.exitTime = 1; t.mix = 0;
+    m.transitions = {t};
+    AnimationState st2(&d);
+    StateMachineRunner r2(&m);
+    r2.setFloat("speed", 0.5f);
+    for (int i = 0; i < 7; i++) r2.update(0.1f, st2);
+    CHECK(r2.currentState() == "Walk");
+    r2.update(0.1f, st2);
+    CHECK(r2.currentState() == "Idle");
+}
+
 TEST(state_machine_json_round_trip) {
     StateMachine m = makeMachine();
     m.states[0].x = 12; m.states[0].y = -4;
@@ -242,6 +312,49 @@ TEST(state_machine_json_round_trip) {
     CHECK_NEAR(back.params[0].def, 0.5, 1e-6);
     CHECK_NEAR(back.anyX, 7, 1e-6);
     CHECK(text.find("\"mixes\"") != std::string::npos);
+}
+
+TEST(state_machine_rename_with_the_states_own_name) {
+    // The editor passes the state's and the parameter's own name, which changes while it is being renamed.
+    StateMachine m = makeMachine();
+    m.entry = m.states[1].name;
+    m.renameState(m.states[1].name, "Run");
+    CHECK(m.states[1].name == "Run");
+    CHECK(m.transitions[0].to == "Run" && m.transitions[1].from == "Run" && m.entry == "Run");
+    const std::string param = m.transitions[0].conditions[0].param;
+    const int p = m.findParam(param);
+    m.renameParam(m.params[p].name, "velocity");
+    CHECK(m.params[p].name == "velocity" && m.transitions[0].conditions[0].param == "velocity");
+    std::string err;
+    CHECK(validateStateMachine(m, err));
+}
+
+TEST(state_machine_repairs_projects_with_lost_names) {
+    const StateMachine good = makeMachine();
+    std::string err;
+    StateMachine out;
+    // What 0.3.0 saved after a rename: the state has the new name, its arrows the old one.
+    StateMachine m = good;
+    m.states[1].name = "Run";
+    CHECK(!readStateMachine(writeStateMachine(m), out, err));
+    CHECK(readStateMachine(writeStateMachine(m), out, err, true));
+    CHECK(out.transitions.size() == good.transitions.size());
+    CHECK(out.transitions[0].to == "Run");
+    // Two renamed states: unclear which is which, so their arrows go and the states stay.
+    m.states[0].name = "Stand";
+    CHECK(readStateMachine(writeStateMachine(m), out, err, true));
+    CHECK(out.states.size() == good.states.size());
+    CHECK(out.findState(out.entry) >= 0);
+    // A lost parameter comes back.
+    m = good;
+    const std::string param = m.transitions[0].conditions[0].param;
+    m.params[m.findParam(param)].name = "velocity";
+    CHECK(readStateMachine(writeStateMachine(m), out, err, true));
+    CHECK(out.findParam(param) >= 0 && out.findParam("velocity") >= 0);
+    // A healthy machine is left as it is.
+    m = good;
+    repairStateMachine(m);
+    CHECK(writeStateMachine(m) == writeStateMachine(good));
 }
 
 TEST(state_machine_bad_data_refused) {

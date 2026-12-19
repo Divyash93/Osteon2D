@@ -3,6 +3,7 @@
 #include "Geometry.h"
 #include "Gfx.h"
 #include "SizeLimits.h"
+#include "RigChecks.h"
 #include "Psd.h"
 #include "LayeredImage.h"
 #include "KeyReduce.h"
@@ -46,14 +47,18 @@ void Document::trimUndo() {
 
 void Document::checkpoint(const std::string& label) {
     commitEdit(); // an edit still open keeps its pre-edit state as its own step
-    undoStack.push_back({data, selection, label, approxMemoryBytes(data)});
+    undoStack.push_back({data, selection, label, stateMachine, poses, approxMemoryBytes(data)});
     redoStack.clear();
     trimUndo();
     dirty = true;
 }
 
 void Document::beginEdit(const std::string& label) {
-    if (!openEdit) openEdit = Snapshot{data, selection, label};
+    if (!openEdit) openEdit = Snapshot{data, selection, label, stateMachine, poses};
+}
+
+void Document::beginMachineEdit(const std::string& label, const StateMachine& before) {
+    if (!openEdit) openEdit = Snapshot{data, selection, label, before, poses};
 }
 
 static std::string fingerprint(const SkeletonData& d) {
@@ -66,7 +71,7 @@ void Document::commitEdit() {
     // A gesture that changed nothing (a click on a slider) must not become an undo step.
     // The binary form is about 20x faster to write; it does not hold every editor field, so only when it is the same
     // is the full JSON compared.
-    if (writeSkeletonBinary(openEdit->data) == writeSkeletonBinary(data) && fingerprint(openEdit->data) == fingerprint(data)) {
+    if (writeStateMachine(openEdit->machine, false) == writeStateMachine(stateMachine, false) && writeSkeletonBinary(openEdit->data) == writeSkeletonBinary(data) && fingerprint(openEdit->data) == fingerprint(data)) {
         openEdit.reset();
         return;
     }
@@ -80,11 +85,31 @@ void Document::commitEdit() {
 
 void Document::cancelEdit() { openEdit.reset(); }
 
+void Document::followRenames(const SkeletonData& before) {
+    if (before.bones.size() == data.bones.size())
+        for (size_t i = 0; i < data.bones.size(); i++) {
+            const std::string &from = before.bones[i].name, &to = data.bones[i].name;
+            if (from != to && data.findBone(from) < 0)
+                for (auto& l : previewLayers) std::replace(l.bones.begin(), l.bones.end(), from, to);
+        }
+    if (before.animations.size() == data.animations.size())
+        for (size_t i = 0; i < data.animations.size(); i++) {
+            const std::string &from = before.animations[i].name, &to = data.animations[i].name;
+            if (from == to || data.findAnimation(from) >= 0) continue;
+            for (auto& l : previewLayers) if (l.animation == from) l.animation = to;
+            if (auto n = audioTracks.extract(from)) { n.key() = to; audioTracks.insert(std::move(n)); }
+            if (auto n = rootMotion.extract(from)) { n.key() = to; rootMotion.insert(std::move(n)); }
+        }
+}
+
 void Document::undo() {
     commitEdit();
     if (undoStack.empty()) return;
-    redoStack.push_back({data, selection, undoStack.back().label, undoStack.back().bytes});
+    redoStack.push_back({data, selection, undoStack.back().label, stateMachine, poses, undoStack.back().bytes});
     data = std::move(undoStack.back().data);
+    poses = std::move(undoStack.back().poses);
+    followRenames(redoStack.back().data);
+    stateMachine = std::move(undoStack.back().machine);
     selection = undoStack.back().selection;
     undoStack.pop_back();
     clearPending();
@@ -94,8 +119,11 @@ void Document::undo() {
 
 void Document::redo() {
     if (redoStack.empty()) return;
-    undoStack.push_back({data, selection, redoStack.back().label, redoStack.back().bytes});
+    undoStack.push_back({data, selection, redoStack.back().label, stateMachine, poses, redoStack.back().bytes});
     data = std::move(redoStack.back().data);
+    poses = std::move(redoStack.back().poses);
+    followRenames(undoStack.back().data);
+    stateMachine = std::move(redoStack.back().machine);
     selection = redoStack.back().selection;
     redoStack.pop_back();
     clearPending();
@@ -1082,7 +1110,14 @@ bool Document::renameSelection(const std::string& n) {
         return false;
     };
     switch (p.type) {
-    case SelType::Bone: if (taken(data.bones, p.index)) return false; checkpoint("Rename"); data.bones[p.index].name = n; return true;
+    case SelType::Bone: if (taken(data.bones, p.index)) return false; {
+        checkpoint("Rename");
+        const std::string old = data.bones[p.index].name;
+        data.bones[p.index].name = n;
+        for (auto& l : previewLayers) std::replace(l.bones.begin(), l.bones.end(), old, n);
+        for (auto& sp : poses) for (auto& b : sp.bones) if (b.bone == old) b.bone = n;
+        return true;
+    }
     case SelType::Slot: if (taken(data.slots, p.index)) return false; checkpoint("Rename"); data.slots[p.index].name = n; return true;
     case SelType::Ik: if (taken(data.ik, p.index)) return false; checkpoint("Rename"); data.renameSkinConstraint(data.ik[p.index].name, n); data.ik[p.index].name = n; return true;
     case SelType::Transform: if (taken(data.transforms, p.index)) return false; checkpoint("Rename"); data.renameSkinConstraint(data.transforms[p.index].name, n); data.transforms[p.index].name = n; return true;
@@ -1292,6 +1327,14 @@ std::vector<std::string> Document::imageSequence(const std::string& oneFrame) {
     return out;
 }
 
+/** Bone `b` as it stands now, as a difference from the setup pose. */
+static Document::SavedPose::BonePart posePart(const Document& doc, int b) {
+    const BoneData& bd = doc.data.bones[b];
+    const Document::LocalPose p = doc.bonePose(b);
+    return {bd.name, p.rotation - bd.rotation, p.x - bd.x, p.y - bd.y, bd.scaleX != 0 ? p.sx / bd.scaleX : 1, bd.scaleY != 0 ? p.sy / bd.scaleY : 1,
+            p.shx - bd.shearX, p.shy - bd.shearY};
+}
+
 void Document::applyLayered(Skeleton& s, float t) {
     s.setToSetupPose();
     Animation* anim = currentAnimation();
@@ -1303,11 +1346,89 @@ void Document::applyLayered(Skeleton& s, float t) {
         const Animation& la = data.animations[ai];
         const float d = la.duration();
         const float lt = d > 0 ? std::fmod(t, d) : 0; // layers loop
-        applyAnimation(la, s, lt, lt, false, nullptr, l.alpha, l.additive ? MixBlend::Add : (layered ? MixBlend::Replace : MixBlend::Setup));
+        std::vector<char> mask;
+        if (!l.bones.empty()) mask = boneMask(data, l.bones);
+        applyAnimation(la, s, lt, lt, false, nullptr, l.alpha, l.additive ? MixBlend::Add : (layered ? MixBlend::Replace : MixBlend::Setup),
+                       l.bones.empty() ? nullptr : &mask);
         layered = true;
     }
     // The edited animation goes on top; with layers under it, bones it does not key keep the layers' pose.
     if (anim) applyAnimation(*anim, s, t, t, false, nullptr, 1, layered ? MixBlend::Replace : MixBlend::Setup);
+}
+
+int Document::savePose(const std::string& name, bool selectedOnly) {
+    if (mode != Mode::Animate || !currentAnimation() || name.empty() || sk.bones.size() != data.bones.size()) return -1;
+    std::vector<int> bones;
+    if (selectedOnly) bones = selectedBones();
+    else for (int b = 0; b < (int)data.bones.size(); b++) bones.push_back(b);
+    if (bones.empty()) return -1;
+    checkpoint("Save pose");
+    SavedPose p;
+    auto taken = [&](const std::string& n) { return std::any_of(poses.begin(), poses.end(), [&](const SavedPose& o) { return o.name == n; }); };
+    p.name = name;
+    for (int i = 2; taken(p.name); i++) p.name = name + " " + std::to_string(i);
+    for (int b : bones) p.bones.push_back(posePart(*this, b));
+    poses.push_back(std::move(p));
+    return (int)poses.size() - 1;
+}
+
+bool Document::updateSavedPose(int index) {
+    if (index < 0 || index >= (int)poses.size() || mode != Mode::Animate || !currentAnimation() || sk.bones.size() != data.bones.size()) return false;
+    checkpoint("Update pose");
+    for (auto& part : poses[index].bones)
+        if (const int b = data.findBone(part.bone); b >= 0) part = posePart(*this, b);
+    return true;
+}
+
+bool Document::renamePose(int index, const std::string& name) {
+    if (index < 0 || index >= (int)poses.size() || name.empty() || poses[index].name == name) return false;
+    for (const SavedPose& p : poses) if (p.name == name) return false;
+    checkpoint("Rename pose");
+    poses[index].name = name;
+    return true;
+}
+
+void Document::deletePose(int index) {
+    if (index < 0 || index >= (int)poses.size()) return;
+    checkpoint("Delete pose");
+    poses.erase(poses.begin() + index);
+}
+
+int Document::applySavedPose(int index, float amount, bool selectedOnly) {
+    if (index < 0 || index >= (int)poses.size() || mode != Mode::Animate || !currentAnimation() || sk.bones.size() != data.bones.size()) return 0;
+    const std::vector<int> selected = selectedBones();
+    std::vector<std::pair<int, const SavedPose::BonePart*>> parts;
+    for (const auto& part : poses[index].bones) {
+        const int b = data.findBone(part.bone);
+        if (b >= 0 && (!selectedOnly || std::find(selected.begin(), selected.end(), b) != selected.end())) parts.push_back({b, &part});
+    }
+    if (parts.empty()) return 0;
+    const float w = std::clamp(amount, 0.0f, 1.0f);
+    checkpoint("Apply pose");
+    for (const auto& [b, part] : parts) {
+        const BoneData& bd = data.bones[b];
+        const LocalPose cur = bonePose(b);
+        LocalPose p = cur;
+        p.rotation += std::remainder(bd.rotation + part->rotation - cur.rotation, 360.0f) * w; // the short way round
+        p.x += (bd.x + part->x - cur.x) * w;
+        p.y += (bd.y + part->y - cur.y) * w;
+        p.sx += (bd.scaleX * part->sx - cur.sx) * w;
+        p.sy += (bd.scaleY * part->sy - cur.sy) * w;
+        p.shx += (bd.shearX + part->shx - cur.shx) * w;
+        p.shy += (bd.shearY + part->shy - cur.shy) * w;
+        // A channel is keyed when the pose changes it or the animation moves it already; the rest needs no keys.
+        auto differs = [](float x, float y) { return std::fabs(x - y) > 1e-3f; };
+        Animation& an = *currentAnimation();
+        auto has = [&](std::initializer_list<TimelineType> types) { for (TimelineType t : types) if (an.find(t, b)) return true; return false; };
+        int ch = 0;
+        if (differs(p.rotation, cur.rotation) || has({TimelineType::Rotate})) ch |= (int)Channel::Rotate;
+        if (differs(p.x, cur.x) || differs(p.y, cur.y) || has({TimelineType::Translate, TimelineType::TranslateX, TimelineType::TranslateY})) ch |= (int)Channel::Translate;
+        if (differs(p.sx, cur.sx) || differs(p.sy, cur.sy) || has({TimelineType::Scale, TimelineType::ScaleX, TimelineType::ScaleY})) ch |= (int)Channel::Scale;
+        if (differs(p.shx, cur.shx) || differs(p.shy, cur.shy) || has({TimelineType::Shear, TimelineType::ShearX, TimelineType::ShearY})) ch |= (int)Channel::Shear;
+        if (ch) setBonePose(b, p, ch);
+    }
+    updatePose();
+    return (int)parts.size();
 }
 
 int Document::bakeLayers(const std::string& name) {
@@ -1871,6 +1992,7 @@ void Document::newProject() {
     gameExport.clear();
     rootMotion.clear();
     previewLayers.clear();
+    poses.clear();
     undoStack.clear(); redoStack.clear(); openEdit.reset();
     selection.clear(); clearPending();
     mode = Mode::Setup; animation = -1; time = 0; skin = 0; playing = false;
@@ -1985,7 +2107,12 @@ std::string Document::editorState(const std::string& projectDir) const {
         if (ge.is_object()) j["gameExport"] = ge;
     }
     for (const PreviewLayer& l : previewLayers)
-        j["previewLayers"].push_back({{"animation", l.animation}, {"alpha", l.alpha}, {"additive", l.additive}, {"on", l.on}});
+        j["previewLayers"].push_back({{"animation", l.animation}, {"alpha", l.alpha}, {"additive", l.additive}, {"on", l.on}, {"bones", l.bones}});
+    for (const SavedPose& p : poses) {
+        nlohmann::json jp = {{"name", p.name}, {"bones", nlohmann::json::array()}};
+        for (const auto& b : p.bones) jp["bones"].push_back({{"bone", b.bone}, {"pose", {b.rotation, b.x, b.y, b.sx, b.sy, b.shx, b.shy}}});
+        j["poses"].push_back(jp);
+    }
     if (!rootMotion.empty()) j["rootMotion"] = rootMotionToJson(rootMotion);
     if (!stateMachine.empty()) j["stateMachine"] = nlohmann::json::parse(writeStateMachine(stateMachine, false));
     return j.dump();
@@ -2083,13 +2210,33 @@ void Document::applyEditorState(const std::string& text) {
                 l.alpha = std::clamp(num(jl, "alpha", 1), 0.0f, 1.0f);
                 l.additive = flag(jl, "additive", false);
                 l.on = flag(jl, "on", true);
+                if (jl.contains("bones") && jl["bones"].is_array())
+                    for (auto& b : jl["bones"]) if (b.is_string()) l.bones.push_back(b);
                 previewLayers.push_back(l);
+            }
+        poses.clear();
+        if (j.contains("poses") && j["poses"].is_array())
+            for (auto& jp : j["poses"]) {
+                if (!jp.is_object() || text(jp, "name").empty() || !jp.contains("bones") || !jp["bones"].is_array()) continue;
+                SavedPose p;
+                p.name = text(jp, "name");
+                for (auto& jb : jp["bones"]) {
+                    if (!jb.is_object() || text(jb, "bone").empty() || !jb.contains("pose") || !jb["pose"].is_array() || jb["pose"].size() != 7) continue;
+                    float v[7];
+                    bool ok = true;
+                    for (int i = 0; i < 7; i++) {
+                        v[i] = jb["pose"][i].is_number() ? jb["pose"][i].get<float>() : NAN;
+                        ok &= std::isfinite(v[i]);
+                    }
+                    if (ok) p.bones.push_back({text(jb, "bone"), v[0], v[1], v[2], v[3], v[4], v[5], v[6]});
+                }
+                poses.push_back(std::move(p));
             }
         rootMotion = j.contains("rootMotion") ? rootMotionFromJson(j["rootMotion"]) : std::map<std::string, RootMotionSetting>();
         stateMachine = StateMachine();
         if (j.contains("stateMachine") && j["stateMachine"].is_object()) {
             std::string err;
-            readStateMachine(j["stateMachine"].dump(), stateMachine, err); // damaged data: no state machine
+            readStateMachine(j["stateMachine"].dump(), stateMachine, err, true); // mends projects saved by 0.3.0; damaged data: no state machine
         }
     } catch (...) {}
 }
@@ -2196,8 +2343,10 @@ bool Document::exportWebPage(const std::string& path, const WebPageOptions& opti
     }
     if (names.empty()) { error = "No images found for this skeleton; set the images folder first"; return false; }
     PackedAtlas atlas = packImages(names, pixels, sizes, "skeleton", 4096, 2, false, false);
-    if (warnings)
+    if (warnings) {
         for (const std::string& n : atlas.tooBig) warnings->push_back("image larger than 4096 pixels left out: " + n);
+        for (const std::string& m : missingInGameRuntimes(data)) warnings->push_back(m);
+    }
     std::vector<std::pair<std::string, std::vector<uint8_t>>> pages;
     for (size_t p = 0; p < atlas.pages.size(); p++) {
         std::vector<uint8_t> png;
@@ -2925,6 +3074,14 @@ std::vector<Document::Problem> Document::findProblems() const {
         for (auto& c : data.paths) constraint(c.name);
         for (auto& c : data.physics) constraint(c.name);
         for (auto& c : data.sliders) constraint(c.name);
+    }
+    for (const auto& loop : findConstraintLoops(data)) {
+        if (loop.size() == 1) warn("Constraint '" + loop[0] + "' follows a bone that it moves itself: the bones can shake or drift. Move its target bone out of the bones it moves");
+        else {
+            std::string names;
+            for (size_t i = 0; i < loop.size(); i++) names += (i == 0 ? "'" : i + 1 == loop.size() ? " and '" : ", '") + loop[i] + "'";
+            warn("Constraints " + names + " follow each other in a circle: the result depends on their order and can shake. Give one of them a target the others do not move");
+        }
     }
     for (const BoneData& b : data.bones)
         if (b.scaleX == 0 || b.scaleY == 0)

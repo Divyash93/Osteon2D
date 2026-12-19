@@ -28,14 +28,18 @@ All the runtimes were **written independently for Osteon2D** from the public doc
 | Skins (incl. skin-required bones and constraints) | yes | yes | yes | yes |
 | Slot colours and attachment switching, draw order, sequences | yes | yes | yes | yes |
 | Animation tracks, queueing, crossfade mixing (default and per pair) | yes | yes | yes | yes |
+| 1D blends, bone masks, additive tracks, fade out | yes | yes | yes | yes |
+| State machines made in the editor (`.states.json`) | yes | yes | yes | yes |
 | Events (int, float, string) with callbacks / signals | yes | yes | yes (`onEvent`) | yes (`on_event`) |
+| "Animation finished" callback | yes | yes | yes (`onComplete`) | yes (`on_complete`) |
+| Physics constraints | yes | yes | yes | yes |
 | Clipping | yes | yes | yes | yes |
 | Blend modes (normal, additive, multiply, screen) | yes (all four) | yes (screen drawn as additive) | yes (all four) | yes (all four) |
 | Tint black (two colour) | yes (shader `Osteon2D/Tint Black`) | not yet | not yet | not yet |
 | Bone follower | yes | yes | bone positions via `player.skeleton.bones` | bone positions via `sk->bones` |
 | Editor preview (animates in the editor) | yes | yes | the web player page | — |
 | Flip, time scale, update modes (update, late, fixed, manual) | yes | yes | time scale, manual `update(dt)` | flip (`scale_x`), time scale, manual update |
-| Path constraints, physics constraints, slider constraints, Spine 4.3 transform property links | not yet | not yet | not yet | not yet |
+| Path constraints, slider constraints, Spine 4.3 transform property links | not yet | not yet | not yet | not yet |
 | UI (Canvas) rendering, Timeline / Mecanim integration | not yet | not yet | — | — |
 | Binary `.skel` loading | not yet (the editor exports `.skel`, see below) | not yet | not yet | not yet |
 
@@ -48,6 +52,7 @@ All the runtimes were **written independently for Osteon2D** from the public doc
 | C# core vs C++ engine | `runtimes\tests\run_core_test.bat` | 1696 checks, 0 mismatches on the sample rig; also 19 242 and 15 022 checks, 0 mismatches, on the CyberCoat project (meshes, weights, deform, IK, events, clipping, 4 skins, crossfades) |
 | GDScript core vs C++ engine | `runtimes\tests\run_godot_test.bat <godot console exe>` | the same suites, 0 mismatches (Godot 4.7.2 headless) |
 | JavaScript core vs C++ engine | `node runtimes\web\tests\test_core.mjs <skeleton> <golden.json>` | the same suites, 0 mismatches (Node 26) |
+| Motion: crossfade chains, masks, additive, blends, physics, state machines | part of `check_runtimes.ps1` (`runtimes/tests/motion_rig`) | every runtime plays 50 scenarios frame by frame like the C++ engine: 92 090 to 115 226 checks each, 0 mismatches |
 | Unity layer | `runtimes\tests\run_unity_compile_check.bat` | compiles against stand-ins for the Unity APIs it uses. This catches type errors only. |
 | Everything at once | `runtimes\tests\check_runtimes.ps1 -Godot <godot console exe>` | rebuilds the reference poses from the current engine for three rigs (the sample rig, `samples/spine_check/rich.json` and the picture test character), runs the C#, JavaScript and GDScript checks on each, then the picture checks below |
 | Pictures: Godot vs editor | part of `check_runtimes.ps1` (needs a graphics card) | `Osteon.exe --render` and the Godot runtime draw the same 6 frames of `runtimes/tests/picture_rig` (regions, a weighted mesh, IK, tint, image swaps, a draw-order change); at most 0.5% of the solid pixels and 1% of the covered area may differ. Measured: 0.11–0.32% and 0.02–0.05% |
@@ -71,7 +76,7 @@ Left out of the file (a warning is shown in the status bar): slider constraints 
 
 ## Unity quick start
 
-1. Package Manager > + > **Add package from git URL** > `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.0` (or **Add package from tarball** with `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases)). Samples > Basic has a ready character.
+1. Package Manager > + > **Add package from git URL** > `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.1` (or **Add package from tarball** with `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases)). Samples > Basic has a ready character.
 2. Export from Osteon2D: File > Export > JSON, and File > Texture Packer (writes `name.atlas` + PNG pages). Put the files in one folder of your project.
 3. Select the skeleton file in the Project window: right click > Create > Osteon2D > Skeleton Data From Selection.
 4. GameObject > Osteon2D > Skeleton Animation, assign the data asset and an animation name. Press Play.
@@ -137,6 +142,10 @@ Without WebGL (or in Node), use `osteon.js` alone: `SkeletonData.fromJson`, `Ske
 ## C / C++ quick start
 
 Copy `runtimes/c/osteon.h` (plus `osteon_sdl.h` or `osteon_raylib.h`) into your project, define `OSTEON_IMPLEMENTATION` (and `OSTEON_SDL_IMPLEMENTATION` / `OSTEON_RAYLIB_IMPLEMENTATION`) in one file, and follow [`c/README.md`](c/README.md). `c/examples` has a complete SDL3 and raylib program. With another renderer, `osteon.h` alone gives triangles, UVs and colours per atlas page and blend mode.
+
+## State machines, layers, blends and physics
+
+All the runtimes play the `<name>.states.json` the editor writes, 1D blends, masked and additive tracks, and physics constraints. Code for each engine is in the [runtime user guide](../docs/runtimes/USER_GUIDE.md#state-machines).
 
 ## Hitboxes and hurtboxes
 

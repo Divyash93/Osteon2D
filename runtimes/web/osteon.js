@@ -5,7 +5,7 @@
 // (runtimes/tests/check_runtimes.ps1). Licensed under the Osteon 2D Community License 1.0 (LICENSE).
 // No dependencies; works in browsers (ES module) and in Node 18+.
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 
 const DEG_RAD = Math.PI / 180;
 const RAD_DEG = 180 / Math.PI;
@@ -17,6 +17,7 @@ export const CurveType = { LINEAR: 0, STEPPED: 1, BEZIER: 2 };
 export const TimelineType = {
   ROTATE: 0, TRANSLATE: 1, TRANSLATE_X: 2, TRANSLATE_Y: 3, SCALE: 4, SCALE_X: 5, SCALE_Y: 6, SHEAR: 7, SHEAR_X: 8, SHEAR_Y: 9, INHERIT: 10,
   ATTACHMENT: 11, RGBA: 12, RGB: 13, ALPHA: 14, RGBA2: 15, RGB2: 16, DEFORM: 17, SEQUENCE: 18, DRAW_ORDER: 19, EVENT: 20, IK: 21, TRANSFORM: 22,
+  PHYSICS_INERTIA: 23, PHYSICS_STRENGTH: 24, PHYSICS_DAMPING: 25, PHYSICS_MASS: 26, PHYSICS_WIND: 27, PHYSICS_GRAVITY: 28, PHYSICS_MIX: 29, PHYSICS_RESET: 30,
 };
 export const MixBlend = { SETUP: 0, FIRST: 1, REPLACE: 2, ADD: 3 };
 
@@ -67,6 +68,16 @@ class TransformData {
     this.relative = false; this.local = false;
   }
 }
+class PhysicsData {
+  constructor() {
+    this.name = ""; this.order = 0; this.skinRequired = false; this.bone = 0;
+    this.x = 0; this.y = 0; this.rotate = 0; this.scaleX = 0; this.shearX = 0; this.limit = 5000; this.step = 1 / 60;
+    this.inertia = 1; this.strength = 100; this.damping = 1; this.massInverse = 1; this.wind = 0; this.gravity = 0; this.mix = 1;
+    this.global = {}; // property -> true: it follows the animation row for all constraints
+  }
+}
+/** The properties of a physics constraint that can be animated: [JSON name, state field, default key value]. */
+const PHYSICS_PROPS = [["inertia", "inertia", 1], ["strength", "strength", 0], ["damping", "damping", 1], ["mass", "massInverse", 1], ["wind", "wind", 0], ["gravity", "gravity", 0], ["mix", "mix", 1]];
 class KeyFrame {
   constructor() {
     this.time = 0; this.v = [0, 0, 0, 0, 0, 0, 0]; this.curve = 0; this.bezier = []; this.sval = ""; this.sval2 = "";
@@ -115,7 +126,7 @@ function parseBlend(s) {
 export class SkeletonData {
   constructor() {
     this.name = "skeleton"; this.version = ""; this.bones = []; this.slots = []; this.skins = []; this.events = []; this.animations = [];
-    this.ik = []; this.transforms = []; this.warnings = []; this.fps = 30; this.error = "";
+    this.ik = []; this.transforms = []; this.physics = []; this.referenceScale = 100; this.warnings = []; this.fps = 30; this.error = "";
   }
 
   /** Parses skeleton JSON (a string or an already parsed object). Throws an Error when the data cannot be used. */
@@ -146,7 +157,7 @@ export class SkeletonData {
     if (!isObj(root)) { this.error = "Not a skeleton JSON object"; return false; }
     const sk = isObj(root.skeleton) ? root.skeleton : {};
     this.version = str(sk, "spine", "");
-    this.fps = num(sk, "fps", 30);
+    this.fps = num(sk, "fps", 30); this.referenceScale = num(sk, "referenceScale", 100);
     if (this.version.startsWith("3")) { this.error = "Osteon2D runtimes read 4.x skeleton data; re-export this skeleton from Osteon2D."; return false; }
 
     for (const bj of root.bones || []) {
@@ -196,7 +207,19 @@ export class SkeletonData {
       if (c.bones.length === 0 || c.target < 0) { this.warnings.push("Transform constraint ignored: " + c.name); continue; }
       this.transforms.push(c);
     }
-    for (const k of ["path", "physics", "slider"])
+    for (const cj of root.physics || []) {
+      const c = new PhysicsData();
+      c.name = str(cj, "name", ""); c.order = int(cj, "order", 0); c.skinRequired = bool(cj, "skin", false);
+      c.bone = this.findBone(str(cj, "bone", ""));
+      c.x = num(cj, "x", 0); c.y = num(cj, "y", 0); c.rotate = num(cj, "rotate", 0); c.scaleX = num(cj, "scaleX", 0); c.shearX = num(cj, "shearX", 0);
+      c.limit = num(cj, "limit", 5000); c.step = 1 / Math.min(Math.max(num(cj, "fps", 60), 1), 1000);
+      c.inertia = num(cj, "inertia", 1); c.strength = num(cj, "strength", 100); c.damping = num(cj, "damping", 1);
+      c.massInverse = 1 / Math.max(num(cj, "mass", 1), 1e-3); c.wind = num(cj, "wind", 0); c.gravity = num(cj, "gravity", 0); c.mix = num(cj, "mix", 1);
+      for (const [name] of PHYSICS_PROPS) c.global[name] = bool(cj, name + "Global", false);
+      if (c.bone < 0) { this.warnings.push("Physics constraint ignored: " + c.name); continue; }
+      this.physics.push(c);
+    }
+    for (const k of ["path", "slider"])
       if (Array.isArray(root[k]) && root[k].length > 0) this.warnings.push(`'${k}' constraints are not supported by this runtime yet; their bones keep the animated pose`);
 
     if (Array.isArray(root.skins)) {
@@ -403,6 +426,18 @@ export class SkeletonData {
         list.push(tl);
       }
     }
+    if (isObj(aj.physics)) {
+      for (const cn of Object.keys(aj.physics)) {
+        const idx = cn === "" ? -1 : this.physics.findIndex((c) => c.name === cn); // an empty name is the row for all
+        if (cn !== "" && idx < 0) continue;
+        for (const tn of Object.keys(aj.physics[cn])) {
+          const arr = aj.physics[cn][tn], p = PHYSICS_PROPS.findIndex((x) => x[0] === tn);
+          if (tn === "reset") list.push(SkeletonData._curveTimeline(T.PHYSICS_RESET, idx, arr, [], []));
+          else if (p >= 0) list.push(SkeletonData._curveTimeline(T.PHYSICS_INERTIA + p, idx, arr, ["value"], [PHYSICS_PROPS[p][2]]));
+          else this.warnings.push("Unsupported physics timeline " + tn);
+        }
+      }
+    }
     // Deform lives under "attachments" (4.2) or "deform" (4.0/4.1): skin -> slot -> attachment.
     for (const dk of ["attachments", "deform"]) {
       const dm = aj[dk];
@@ -517,7 +552,16 @@ class Slot {
 class IkState { constructor() { this.mix = 1; this.softness = 0; this.bendDirection = 1; this.compress = false; this.stretch = false; this.active = true; } }
 class TransformState { constructor() { this.mixRotate = 1; this.mixX = 1; this.mixY = 1; this.mixScaleX = 1; this.mixScaleY = 1; this.mixShearY = 1; this.active = true; } }
 
-const CACHE_BONE = 0, CACHE_IK = 1, CACHE_TRANSFORM = 2;
+class PhysicsState {
+  constructor() {
+    this.inertia = 1; this.strength = 100; this.damping = 1; this.massInverse = 1; this.wind = 0; this.gravity = 0; this.mix = 1; this.active = true;
+    this.reset = true; this.ux = 0; this.uy = 0; this.cx = 0; this.cy = 0;
+    this.xOffset = 0; this.xVelocity = 0; this.yOffset = 0; this.yVelocity = 0;
+    this.rotateOffset = 0; this.rotateVelocity = 0; this.scaleOffset = 0; this.scaleVelocity = 0; this.remaining = 0; this.lastTime = 0;
+  }
+}
+
+const CACHE_BONE = 0, CACHE_IK = 1, CACHE_TRANSFORM = 2, CACHE_PHYSICS = 3;
 
 export function wrapDeg(d) {
   d = d % 360;
@@ -528,7 +572,10 @@ export function wrapDeg(d) {
 function wrapRad(r) { if (r > Math.PI) return r - 2 * Math.PI; if (r < -Math.PI) return r + 2 * Math.PI; return r; }
 const atan2Deg = (y, x) => Math.atan2(y, x) * RAD_DEG;
 
-/** A posed instance of SkeletonData: world transforms, IK and transform constraints, slot state. */
+/**
+ * A posed instance of SkeletonData: world transforms, IK, transform and physics constraints, slot state.
+ * Each frame: state.update(dt); skeleton.update(dt); skeleton.setToSetupPose(); state.apply(skeleton); skeleton.updateWorldTransform();
+ */
 export class Skeleton {
   constructor(data) {
     this.data = data;
@@ -538,10 +585,27 @@ export class Skeleton {
     this.drawOrder = this.slots.map((s, i) => i);
     this.ik = data.ik.map(() => new IkState());
     this.transforms = data.transforms.map(() => new TransformState());
+    this.physics = data.physics.map(() => new PhysicsState());
+    this.time = 0; // the clock physics constraints run on
     this.skin = 0; this.x = 0; this.y = 0; this.scaleX = 1; this.scaleY = 1; this.color = new Color();
     this._cache = [];
     this.updateCache();
     this.setToSetupPose();
+  }
+
+  /** Moves the physics clock on by `delta` seconds. Without it physics constraints stay still. */
+  update(delta) { this.time += delta; }
+
+  /** Tells physics constraints that the whole character moved by (dx, dy) skeleton units (y up) in the world, so that hair and
+   *  clothes swing when the game moves it. Call it before updateWorldTransform(). */
+  physicsTranslate(dx, dy) { for (const c of this.physics) { c.ux -= dx; c.uy -= dy; c.cx -= dx; c.cy -= dy; } }
+
+  /** Stops all physics motion: call it after moving the character somewhere else at once. */
+  resetPhysics() {
+    for (const c of this.physics) {
+      c.xOffset = c.xVelocity = c.yOffset = c.yVelocity = c.rotateOffset = c.rotateVelocity = c.scaleOffset = c.scaleVelocity = c.remaining = 0;
+      c.lastTime = this.time; c.reset = true;
+    }
   }
 
   setSkinByName(name) {
@@ -581,6 +645,7 @@ export class Skeleton {
     const order = [];
     data.ik.forEach((c, i) => order.push([c.order, CACHE_IK, i]));
     data.transforms.forEach((c, i) => order.push([c.order, CACHE_TRANSFORM, i]));
+    data.physics.forEach((c, i) => order.push([c.order, CACHE_PHYSICS, i]));
     const sortedList = [];
     for (const item of order) { // stable insertion sort by order
       let pos = sortedList.length;
@@ -607,6 +672,15 @@ export class Skeleton {
           sortReset(bones[parent].children);
           bones[child].sorted = true;
         }
+      } else if (type === CACHE_PHYSICS) {
+        const cd = data.physics[idx];
+        const act = bones[cd.bone].active && (!cd.skinRequired || (activeSkin !== null && activeSkin.constraints.includes(cd.name)));
+        this.physics[idx].active = act;
+        if (!act) continue;
+        sortBone(cd.bone);
+        cache.push([CACHE_PHYSICS, idx]);
+        sortReset(bones[cd.bone].children);
+        bones[cd.bone].sorted = true;
       } else {
         const cd = data.transforms[idx];
         let act = bones[cd.target].active && (!cd.skinRequired || (activeSkin !== null && activeSkin.constraints.includes(cd.name)));
@@ -636,6 +710,10 @@ export class Skeleton {
       const c = this.data.transforms[i];
       t.mixRotate = c.mixRotate; t.mixX = c.mixX; t.mixY = c.mixY; t.mixScaleX = c.mixScaleX; t.mixScaleY = c.mixScaleY; t.mixShearY = c.mixShearY;
     });
+    this.physics.forEach((p, i) => {
+      const c = this.data.physics[i];
+      p.inertia = c.inertia; p.strength = c.strength; p.damping = c.damping; p.massInverse = c.massInverse; p.wind = c.wind; p.gravity = c.gravity; p.mix = c.mix;
+    });
   }
 
   setSlotsToSetupPose() {
@@ -643,7 +721,8 @@ export class Skeleton {
       const sd = this.data.slots[i];
       this.drawOrder[i] = i;
       s.color = sd.color.copy(); s.hasDark = sd.hasDark; s.dark = sd.dark.copy();
-      if (s.attachment !== sd.attachment) { s.deform = []; s.deformFor = ""; }
+      if (s.deform.length > 0) s.deform = []; // the setup pose has no deform, whatever was shown before
+      s.deformFor = "";
       s.attachment = sd.attachment;
       s.sequenceIndex = -1;
     });
@@ -656,6 +735,7 @@ export class Skeleton {
     for (const [type, i] of this._cache) {
       if (type === CACHE_BONE) { const b = this.bones[i]; this.updateBone(b, b.x, b.y, b.rotation, b.scaleX, b.scaleY, b.shearX, b.shearY); }
       else if (type === CACHE_IK) this._applyIk(i);
+      else if (type === CACHE_PHYSICS) this._applyPhysics(i);
       else this._applyTransform(i);
     }
   }
@@ -792,6 +872,65 @@ export class Skeleton {
   }
 
   localToWorld(b, lx, ly) { return [lx * b.a + ly * b.b + b.worldX, lx * b.c + ly * b.d + b.worldY]; }
+
+  // ---- physics: a spring and damper on one bone, in fixed steps ----
+  _applyPhysics(index) {
+    const d = this.data.physics[index], c = this.physics[index];
+    if (!c.active) return;
+    const bone = this.bones[d.bone];
+    const moveX = d.x > 0, moveY = d.y > 0, turns = d.rotate > 0 || d.shearX > 0, scales = d.scaleX > 0;
+    const length = this.data.bones[d.bone].length;
+    const armX = bone.a * length, armY = bone.c * length, arm = Math.sqrt(armX * armX + armY * armY);
+    const angular = (turns || scales) && arm > 0.0001;
+    const bx = bone.worldX, by = bone.worldY;
+    const delta = this.time - c.lastTime;
+    c.lastTime = this.time;
+    if (c.reset || delta < 0) c.reset = false;
+    else if (delta > 0) {
+      const maxMove = d.limit * Math.min(delta, 1), inertia = c.inertia;
+      const limited = (x, y) => { const l2 = x * x + y * y; if (l2 > maxMove * maxMove && l2 > 0) { const s = maxMove / Math.sqrt(l2); return [x * s, y * s]; } return [x, y]; };
+      if (moveX || moveY) {
+        const [dx, dy] = limited(c.ux - bx, c.uy - by);
+        if (moveX) c.xOffset += dx * inertia;
+        if (moveY) c.yOffset += dy * inertia;
+      }
+      if (angular) {
+        const [mx, my] = limited(c.cx - bx - armX, c.cy - by - armY);
+        const px = armX + mx, py = armY + my;
+        if (turns) c.rotateOffset += Math.atan2(armX * py - armY * px, armX * px + armY * py) * inertia;
+        if (scales) c.scaleOffset += ((px * armX + py * armY) / (arm * arm) - 1) * inertia;
+      }
+      c.remaining += Math.min(delta, 1);
+      const step = d.step > 0 ? d.step : 1 / 60, m = c.massInverse * step, k = c.strength;
+      const damp = Math.pow(Math.min(1, Math.max(0, c.damping)), 60 * step), ref = this.data.referenceScale;
+      const fx = c.wind * ref * this.scaleX, fy = -c.gravity * ref * this.scaleY;
+      const ux = arm > 0 ? armX / arm : 1, uy = arm > 0 ? armY / arm : 0;
+      const torque = angular ? (ux * fy - uy * fx) / arm : 0, stretch = angular ? (ux * fx + uy * fy) / arm : 0;
+      while (c.remaining >= step - 1e-4) {
+        c.remaining -= step;
+        if (moveX) { c.xVelocity += (fx - c.xOffset * k) * m; c.xOffset += c.xVelocity * step; c.xVelocity *= damp; }
+        if (moveY) { c.yVelocity += (fy - c.yOffset * k) * m; c.yOffset += c.yVelocity * step; c.yVelocity *= damp; }
+        if (turns) { c.rotateVelocity += (torque - c.rotateOffset * k) * m; c.rotateOffset += c.rotateVelocity * step; c.rotateVelocity *= damp; }
+        if (scales) { c.scaleVelocity += (stretch - c.scaleOffset * k) * m; c.scaleOffset += c.scaleVelocity * step; c.scaleVelocity *= damp; }
+      }
+    }
+    c.ux = bx; c.uy = by; c.cx = bx + armX; c.cy = by + armY; // the pose without physics, for the next frame's motion
+    const mix = c.mix;
+    if (mix === 0) return;
+    if (moveX) bone.worldX += c.xOffset * mix * d.x;
+    if (moveY) bone.worldY += c.yOffset * mix * d.y;
+    if (angular) {
+      const r = c.rotateOffset * mix * d.rotate;
+      if (r !== 0) {
+        const cs = Math.cos(r), sn = Math.sin(r), a = bone.a, b = bone.b, cc = bone.c, dd = bone.d;
+        bone.a = cs * a - sn * cc; bone.b = cs * b - sn * dd; bone.c = sn * a + cs * cc; bone.d = sn * b + cs * dd;
+      }
+      const sh = c.rotateOffset * mix * d.shearX;
+      if (sh !== 0) { const cs = Math.cos(sh), sn = Math.sin(sh), a = bone.a, cc = bone.c; bone.a = cs * a - sn * cc; bone.c = sn * a + cs * cc; }
+      if (scales) { const s = 1 + c.scaleOffset * mix * d.scaleX; if (s > 0) { bone.a *= s; bone.c *= s; } }
+    }
+    this.updateAppliedTransform(bone);
+  }
 
   // ---- IK ----
   _applyIk(index) {
@@ -1405,12 +1544,42 @@ function applyConstraint(tl, sk, time, alpha, blend) {
   }
 }
 
+function applyPhysicsKeys(tl, sk, lastTime, time, alpha, blend) {
+  const T = TimelineType, all = tl.target < 0; // the row for all: the constraints that marked the property global
+  if (tl.type === T.PHYSICS_RESET) {
+    const hit = tl.keys.some((k) => (lastTime === time ? Math.abs(k.time - time) < 1e-4 : k.time > lastTime && k.time <= time));
+    if (hit) sk.physics.forEach((c, i) => { if (all || i === tl.target) c.reset = true; });
+    return;
+  }
+  const [name, field] = PHYSICS_PROPS[tl.type - T.PHYSICS_INERTIA];
+  const before = time < tl.keys[0].time;
+  let target = value(tl, 0, time);
+  if (name === "mass") target = target > 1e-6 ? 1 / target : 1e6;
+  for (let i = all ? 0 : tl.target; i < (all ? sk.physics.length : tl.target + 1); i++) {
+    const c = sk.physics[i], d = sk.data.physics[i];
+    if (!c || !c.active || d.global[name] !== all) continue;
+    c[field] = mixValue(c[field], d[field], target, before, alpha, blend);
+  }
+}
+
+/** A bone mask for applyAnimation and AnimationState.setTrackMask: an array with 1 for each named bone and, with `children`,
+ *  every bone below it. Only those bones and the slots on them are animated; draw order and constraint keys are left out. */
+export function boneMask(data, names, children = true) {
+  const m = [];
+  data.bones.forEach((b, i) => m.push(names.includes(b.name) || (children && b.parent >= 0 && m[b.parent]) ? 1 : 0));
+  return m;
+}
+
 /** Applies an animation to the skeleton's local pose. Events the playhead passed are appended to `events` (may be null). */
-export function applyAnimation(anim, sk, lastTime, time, loop, events, alpha, blend) {
+export function applyAnimation(anim, sk, lastTime, time, loop, events, alpha, blend, mask = null) {
   const duration = anim.duration, T = TimelineType;
   if (loop && duration > 0) { time = time % duration; if (lastTime > 0) lastTime = lastTime % duration; }
   for (const tl of anim.timelines) {
     if (tl.keys.length === 0) continue;
+    if (mask && tl.type !== T.EVENT) {
+      const onSlot = tl.type >= T.ATTACHMENT && tl.type <= T.SEQUENCE;
+      if (tl.type > T.SEQUENCE || !mask[onSlot ? sk.slots[tl.target].bone : tl.target]) continue;
+    }
     switch (tl.type) {
       case T.EVENT:
         if (events) {
@@ -1428,7 +1597,8 @@ export function applyAnimation(anim, sk, lastTime, time, loop, events, alpha, bl
       case T.DEFORM: if (tl.target >= 0 && tl.target < sk.slots.length) applyDeform(tl, sk, time, alpha, blend); break;
       case T.SEQUENCE: if (tl.target >= 0 && tl.target < sk.slots.length) applySequence(tl, sk, time, blend); break;
       case T.DRAW_ORDER: if (alpha >= 0.5 || blend === MixBlend.SETUP) applyDrawOrder(tl, sk, time, blend); break;
-      default: applyConstraint(tl, sk, time, alpha, blend);
+      case T.IK: case T.TRANSFORM: applyConstraint(tl, sk, time, alpha, blend); break;
+      default: applyPhysicsKeys(tl, sk, lastTime, time, alpha, blend);
     }
   }
 }
@@ -1439,12 +1609,86 @@ export class TrackEntry {
   constructor() {
     this.animation = -1; this.loop = true; this.trackTime = 0; this.lastTime = -1; this.timeScale = 1; this.alpha = 1;
     this.mixTime = 0; this.mixDuration = 0; this.delay = 0; this.animationStart = 0; this.animationEnd = 0; this.from = null; this.next = null;
+    this.blend = []; this.blendValue = 0; // a 1D blend: [{animation, at}] sorted by `at`; see AnimationState.setBlend
+    this._mixTurns = []; this._blendTurns = []; this._blendPair = -1; this._started = false;
+  }
+}
+
+/** Everything an animation can change on a skeleton, for mixing whole poses. */
+class SkeletonPose {
+  constructor() { this.bones = []; this.slots = []; this.drawOrder = []; this.ik = []; this.transforms = []; this.physics = []; }
+
+  save(sk) {
+    const B = this.bones;
+    let o = 0;
+    for (const b of sk.bones) { B[o++] = b.x; B[o++] = b.y; B[o++] = b.rotation; B[o++] = b.scaleX; B[o++] = b.scaleY; B[o++] = b.shearX; B[o++] = b.shearY; B[o++] = b.inherit; }
+    sk.slots.forEach((s, i) => {
+      const p = this.slots[i] || (this.slots[i] = {}), c = s.color, d = s.dark;
+      p.r = c.r; p.g = c.g; p.b = c.b; p.a = c.a; p.dr = d.r; p.dg = d.g; p.db = d.b;
+      p.attachment = s.attachment; p.deform = s.deform.length > 0 ? s.deform.slice() : s.deform; p.deformFor = s.deformFor; p.sequenceIndex = s.sequenceIndex;
+    });
+    this.drawOrder = sk.drawOrder.slice();
+    sk.ik.forEach((c, i) => { this.ik[i] = Object.assign(this.ik[i] || {}, c); });
+    sk.transforms.forEach((c, i) => { this.transforms[i] = Object.assign(this.transforms[i] || {}, c); });
+    sk.physics.forEach((c, i) => { this.physics[i] = Object.assign(this.physics[i] || {}, c); });
+  }
+
+  restore(sk) {
+    const B = this.bones;
+    let o = 0;
+    for (const b of sk.bones) { b.x = B[o++]; b.y = B[o++]; b.rotation = B[o++]; b.scaleX = B[o++]; b.scaleY = B[o++]; b.shearX = B[o++]; b.shearY = B[o++]; b.inherit = B[o++]; }
+    sk.slots.forEach((s, i) => {
+      const p = this.slots[i];
+      s.color = new Color(p.r, p.g, p.b, p.a); s.dark = new Color(p.dr, p.dg, p.db, s.dark.a);
+      s.attachment = p.attachment; s.deform = p.deform.slice(); s.deformFor = p.deformFor; s.sequenceIndex = p.sequenceIndex;
+    });
+    sk.drawOrder = this.drawOrder.slice();
+    sk.ik.forEach((c, i) => Object.assign(c, this.ik[i]));
+    sk.transforms.forEach((c, i) => Object.assign(c, this.transforms[i]));
+    sk.physics.forEach((c, i) => { const reset = c.reset || this.physics[i].reset; Object.assign(c, this.physics[i]); c.reset = reset; });
+  }
+
+  /** sk = this pose + (sk - this pose) * w. Rotations take the short way; `turns` remembers the way chosen at the start so
+   *  it does not flip half way. Things that cannot be mixed (attachments, draw order) are sk's. */
+  mixInto(sk, w, turns) {
+    const B = this.bones, mix = (to, from) => from + (to - from) * w;
+    let o = 0;
+    for (let i = 0; i < sk.bones.length; i++, o += 8) {
+      const b = sk.bones[i];
+      b.x = mix(b.x, B[o]); b.y = mix(b.y, B[o + 1]);
+      let turn = b.rotation - B[o + 2];
+      const way = (turn - (turns[i] || 0)) / 360;
+      turn -= Math.sign(way) * Math.round(Math.abs(way)) * 360;
+      turns[i] = turn;
+      b.rotation = B[o + 2] + turn * w;
+      b.scaleX = mix(b.scaleX, B[o + 3]); b.scaleY = mix(b.scaleY, B[o + 4]); b.shearX = mix(b.shearX, B[o + 5]); b.shearY = mix(b.shearY, B[o + 6]);
+    }
+    for (let i = 0; i < sk.slots.length; i++) {
+      const s = sk.slots[i], p = this.slots[i], c = s.color, d = s.dark;
+      c.r = mix(c.r, p.r); c.g = mix(c.g, p.g); c.b = mix(c.b, p.b); c.a = mix(c.a, p.a);
+      d.r = mix(d.r, p.dr); d.g = mix(d.g, p.dg); d.b = mix(d.b, p.db);
+      if (s.attachment !== p.attachment) continue;
+      const here = s.deform.length > 0, there = p.deform.length > 0;
+      if (!here && !there) continue;
+      if (here && there && (s.deform.length !== p.deform.length || s.deformFor !== p.deformFor)) continue;
+      if (!here) { s.deform = new Array(p.deform.length).fill(0); s.deformFor = p.deformFor; } // no deform is a deform of zeros
+      for (let k = 0; k < s.deform.length; k++) s.deform[k] = mix(s.deform[k], there ? p.deform[k] : 0);
+    }
+    const fields = (list, from, names) => list.forEach((c, i) => { for (const n of names) c[n] = mix(c[n], from[i][n]); });
+    fields(sk.ik, this.ik, ["mix", "softness"]);
+    fields(sk.transforms, this.transforms, ["mixRotate", "mixX", "mixY", "mixScaleX", "mixScaleY", "mixShearY"]);
+    fields(sk.physics, this.physics, ["inertia", "strength", "damping", "massInverse", "wind", "gravity", "mix"]);
+    sk.physics.forEach((c, i) => { c.reset = c.reset || this.physics[i].reset; });
   }
 }
 
 /** Track based playback with crossfades. Set onEvent = (track, FiredEvent) => {} to hear animation events. */
 export class AnimationState {
-  constructor(data) { this.data = data; this.timeScale = 1; this.defaultMix = 0.2; this.mixes = new Map(); this.tracks = []; this.onEvent = null; }
+  constructor(data) {
+    this.data = data; this.timeScale = 1; this.defaultMix = 0.2; this.mixes = new Map(); this.tracks = []; this.onEvent = null;
+    this.onComplete = null; // (track, entry) => {} when an animation reaches its end: once, or every pass when it loops
+    this._options = []; this._base = new SkeletonPose(); this._mixed = new SkeletonPose(); this._start = new SkeletonPose(); this._low = new SkeletonPose();
+  }
 
   setMix(fromName, toName, duration) { this.mixes.set(this.data.findAnimation(fromName) + ">" + this.data.findAnimation(toName), duration); }
   mixDuration(fromAnim, toAnim) { const k = fromAnim + ">" + toAnim; return this.mixes.has(k) ? this.mixes.get(k) : this.defaultMix; }
@@ -1460,8 +1704,13 @@ export class AnimationState {
     const e = new TrackEntry();
     e.animation = animation; e.loop = loop;
     if (animation >= 0) e.animationEnd = this.data.animations[animation].duration;
-    const cur = this.tracks[track];
-    if (cur && cur.animation >= 0) { e.from = cur; cur.next = null; e.mixDuration = this.mixDuration(cur.animation, animation); }
+    let cur = this.tracks[track];
+    if (cur) {
+      e.mixDuration = this.mixDuration(cur.animation, animation);
+      cur.next = null;
+      while (cur.from && cur.mixTime <= 0 && cur.mixDuration > 0) cur = cur.from; // a crossfade that has not advanced does not show
+      e.from = cur;
+    }
     this.tracks[track] = e;
     return e;
   }
@@ -1480,6 +1729,60 @@ export class AnimationState {
     return e;
   }
 
+  /** Fades the track out over `mix` seconds, back to the pose of the tracks below it (the setup pose for track 0). */
+  setEmpty(track, mix = this.defaultMix) {
+    const e = this.setAnimation(track, -1, false);
+    e.mixDuration = Math.max(0, mix);
+    if (e.mixDuration <= 0) e.from = null;
+    return e;
+  }
+
+  /** Plays a 1D blend: clips are [{animation: name or index, at}], for example idle at 0, walk at 1 and run at 3. The two clips
+   *  around `value` are mixed and kept in step. Change the value with setBlendValue(entry, value). */
+  setBlend(track, clips, value, loop = true) {
+    const list = clips.map((c) => ({ animation: typeof c.animation === "string" ? this.data.findAnimation(c.animation) : c.animation, at: c.at }))
+      .filter((c) => c.animation >= 0 && c.animation < this.data.animations.length).sort((x, y) => x.at - y.at);
+    const e = this.setAnimation(track, list.length > 0 ? list[0].animation : -1, loop);
+    e.blend = list; e.blendValue = value;
+    e.animationEnd = this.entryDuration(e);
+    return e;
+  }
+
+  /** Moves a blend to another value, keeping its place in the cycle. */
+  setBlendValue(e, value) {
+    if (e.blend.length === 0 || e.blendValue === value) return;
+    const before = this.entryDuration(e);
+    e.blendValue = value;
+    const after = this.entryDuration(e);
+    if (before > 0 && after > 0) { e.trackTime *= after / before; if (e.lastTime > 0) e.lastTime *= after / before; }
+    e.animationEnd = after;
+  }
+
+  /** How long one pass of the entry lasts now, in seconds. */
+  entryDuration(e) {
+    const length = (i) => (i >= 0 && i < this.data.animations.length ? this.data.animations[i].duration : 0);
+    if (e.blend.length === 0) return length(e.animation);
+    const [a, b, w] = AnimationState._blendClips(e), da = length(e.blend[a].animation);
+    return da + (length(e.blend[b].animation) - da) * w;
+  }
+
+  static _blendClips(e) { // [index, index, weight of the second]
+    const n = e.blend.length;
+    let b = 0;
+    while (b < n && e.blend[b].at <= e.blendValue) b++;
+    if (b === 0) return [0, 0, 0];
+    if (b === n) return [n - 1, n - 1, 0];
+    const span = e.blend[b].at - e.blend[b - 1].at;
+    return [b - 1, b, span > 0 ? (e.blendValue - e.blend[b - 1].at) / span : 0];
+  }
+
+  _option(track) { while (this._options.length <= track) this._options.push({ additive: false, mask: null }); return this._options[track]; }
+  /** An additive track adds its animations to the tracks below instead of replacing them (breathing, recoil). */
+  setTrackAdditive(track, additive) { this._option(track).additive = additive; }
+  /** Limits a track to some bones and the slots on them: setTrackMask(1, ["arm"]) animates the arm and everything below it.
+   *  null means all bones. It stays when the track's animation changes. */
+  setTrackMask(track, bones, children = true) { this._option(track).mask = bones && bones.length > 0 ? (typeof bones[0] === "string" ? boneMask(this.data, bones, children) : bones) : null; }
+
   clearTrack(track) { if (track < this.tracks.length) this.tracks[track] = null; }
   clearTracks() { this.tracks.length = 0; }
 
@@ -1488,14 +1791,18 @@ export class AnimationState {
     for (let i = 0; i < this.tracks.length; i++) {
       const t = this.tracks[i];
       if (!t) continue;
-      const d = delta * t.timeScale;
-      t.lastTime = t.trackTime;
-      t.trackTime += d;
-      if (t.from) {
-        t.mixTime += d;
-        if (t.mixTime >= t.mixDuration) t.from = null;
-        else { t.from.lastTime = t.from.trackTime; t.from.trackTime += d; }
+      // Every clip still fading out keeps its own speed; crossfades run in real time whatever the clips' speeds are.
+      for (let e = t; e; e = e.from) {
+        e.lastTime = e.trackTime;
+        e.trackTime += delta * e.timeScale;
+        if (!e.from) break;
+        e.mixTime += delta;
+        if (e.mixTime >= e.mixDuration) e.from = null;
       }
+      const length = this.entryDuration(t);
+      const ended = length > 0 ? (t.loop ? Math.floor(t.trackTime / length) > Math.floor(t.lastTime / length) : t.lastTime < length && t.trackTime >= length)
+        : !t.loop && !t._started && t.animation >= 0;
+      t._started = true;
       if (t.next) {
         const dur = t.animationEnd - t.animationStart;
         if (t.trackTime >= t.next.delay || (!t.loop && t.trackTime >= dur && t.next.delay <= t.trackTime)) {
@@ -1505,28 +1812,178 @@ export class AnimationState {
           this.tracks[i] = n;
         }
       }
+      if (ended && this.onComplete) this.onComplete(i, t);
     }
   }
 
+  _applyClip(t, animation, scale, sk, blend, mask, events) { // scale: this clip's seconds per second of the entry
+    const a = this.data.animations[animation], dur = a.duration;
+    const track = t.trackTime * scale, lastTrack = t.lastTime < 0 ? -1 : t.lastTime * scale;
+    applyAnimation(a, sk, lastTrack < 0 ? -1 : (t.loop ? lastTrack : Math.min(lastTrack, dur)), t.loop ? track : Math.min(track, dur), t.loop, events, t.alpha, blend, mask);
+  }
+
+  _applyEntry(t, sk, blend, mask, events) {
+    if (t.animation < 0 || t.animation >= this.data.animations.length) return;
+    if (t.blend.length === 0) { this._applyClip(t, t.animation, 1, sk, blend, mask, events); return; }
+    const [a, b, w] = AnimationState._blendClips(t), dur = this.entryDuration(t);
+    const scaleOf = (i) => (dur > 0 ? this.data.animations[t.blend[i].animation].duration / dur : 1);
+    if (a === b || w <= 0) { this._applyClip(t, t.blend[a].animation, scaleOf(a), sk, blend, mask, events); return; }
+    if (t._blendPair !== a) { t._blendPair = a; t._blendTurns.length = 0; }
+    this._start.save(sk);
+    this._applyClip(t, t.blend[a].animation, scaleOf(a), sk, blend, mask, w < 0.5 ? events : null); // the stronger clip's events
+    this._low.save(sk);
+    this._start.restore(sk);
+    this._applyClip(t, t.blend[b].animation, scaleOf(b), sk, blend, mask, w < 0.5 ? null : events);
+    this._low.mixInto(sk, w, t._blendTurns);
+  }
+
   apply(sk) {
-    const events = [];
     for (let ti = 0; ti < this.tracks.length; ti++) {
       const t = this.tracks[ti];
-      if (!t || t.animation < 0 || t.animation >= this.data.animations.length) continue;
-      let blend = ti === 0 ? MixBlend.FIRST : MixBlend.REPLACE;
-      let alpha = t.alpha;
-      if (t.from && t.from.animation >= 0 && t.from.animation < this.data.animations.length) {
-        applyAnimation(this.data.animations[t.from.animation], sk, t.from.lastTime, t.from.trackTime, t.from.loop, [], 1, blend);
-        blend = MixBlend.REPLACE;
-        alpha *= t.mixDuration > 0 ? Math.min(1, t.mixTime / t.mixDuration) : 1;
+      if (!t) continue;
+      const o = this._options[ti], mask = o ? o.mask : null, events = [];
+      const blend = o && o.additive ? MixBlend.ADD : ti === 0 ? MixBlend.FIRST : MixBlend.REPLACE;
+      if (!t.from) this._applyEntry(t, sk, blend, mask, events);
+      else {
+        // A crossfade mixes whole poses, each clip applied on its own to the pose below the track. So a bone that only the
+        // old clip moves glides back, and a crossfade that is cut short goes on from the pose it had reached.
+        const chain = [];
+        for (let e = t; e; e = e.from) chain.push(e);
+        this._base.save(sk);
+        for (let i = chain.length - 1; i >= 0; i--) {
+          const e = chain[i], oldest = i === chain.length - 1;
+          if (!oldest) { this._mixed.save(sk); this._base.restore(sk); }
+          this._applyEntry(e, sk, blend, mask, i === 0 ? events : null);
+          if (!oldest) this._mixed.mixInto(sk, e.mixDuration > 0 ? Math.min(1, e.mixTime / e.mixDuration) : 1, e._mixTurns);
+        }
       }
-      const a = this.data.animations[t.animation], dur = a.duration;
-      const time = t.loop ? t.trackTime : Math.min(t.trackTime, dur);
-      const last = t.lastTime < 0 ? -1 : (t.loop ? t.lastTime : Math.min(t.lastTime, dur));
-      const before = events.length;
-      applyAnimation(a, sk, last, time, t.loop, events, alpha, blend);
-      if (this.onEvent) for (let i = before; i < events.length; i++) this.onEvent(ti, events[i]);
+      if (this.onEvent) for (const ev of events) this.onEvent(ti, ev);
     }
+  }
+}
+
+// ---------------------------------------------------------------- state machine
+
+/** A state machine made in Osteon2D (<name>.states.json next to the exported skeleton). */
+export class StateMachine {
+  constructor() { this.parameters = []; this.states = []; this.transitions = []; this.entry = ""; }
+
+  static fromJson(json) {
+    const j = typeof json === "string" ? JSON.parse(json) : json, m = new StateMachine();
+    if (!isObj(j) || !Array.isArray(j.states)) throw new Error("Osteon2D: not a state machine");
+    if (int(j, "osteonStateMachine", 1) > 1) throw new Error("Osteon2D: this state machine was made by a newer Osteon2D; update the runtime");
+    m.entry = str(j, "entry", "");
+    for (const p of j.parameters || []) m.parameters.push({ name: str(p, "name", ""), type: str(p, "type", "bool"), def: str(p, "type", "") === "trigger" ? 0 : typeof p.default === "boolean" ? +p.default : num(p, "default", 0) });
+    for (const s of j.states)
+      m.states.push({ name: str(s, "name", ""), animation: str(s, "animation", ""), loop: bool(s, "loop", true), speed: num(s, "speed", 1), blendParameter: str(s, "blendParameter", ""),
+        blend: (s.blend || []).map((c) => ({ animation: str(c, "animation", ""), at: num(c, "at", 0) })) });
+    for (const t of j.transitions || [])
+      m.transitions.push({ anyState: bool(t, "anyState", false), from: str(t, "from", ""), to: str(t, "to", ""), hasExitTime: "exitTime" in t, exitTime: num(t, "exitTime", 1), mix: num(t, "mix", 0.2),
+        interruptible: bool(t, "interruptible", false), conditions: (t.conditions || []).map((c) => ({ param: str(c, "param", ""), op: str(c, "op", "true"), value: num(c, "value", 0) })) });
+    return m;
+  }
+
+  findState(name) { return this.states.findIndex((s) => s.name === name); }
+}
+
+/**
+ * Plays a StateMachine on track 0 of an AnimationState:
+ *   const runner = new StateMachineRunner(StateMachine.fromJson(text));
+ *   runner.setFloat("speed", 1); runner.setTrigger("jump");
+ *   runner.update(dt, state);       // instead of state.update(dt)
+ * onEnter(name) and onExit(name) are called when the state changes.
+ */
+export class StateMachineRunner {
+  constructor(machine) { this.machine = machine; this.onEnter = null; this.onExit = null; this.reset(); }
+
+  /** Parameter defaults, triggers unset, and back to the entry state on the next update. */
+  reset() { this._values = new Map(); this.currentState = ""; this.previousState = ""; this._transition = null; this._phase = 0; this._prevPhase = -1; this._started = false; }
+
+  setBool(name, v) { this._values.set(name, v ? 1 : 0); }
+  setFloat(name, v) { this._values.set(name, v); }
+  setInt(name, v) { this._values.set(name, v); }
+  setTrigger(name) { this._values.set(name, 1); }
+  resetTrigger(name) { this._values.set(name, 0); }
+  /** The current value (the parameter's default if it was never set; 0 for unknown names). */
+  value(name) {
+    if (this._values.has(name)) return this._values.get(name);
+    const p = this.machine.parameters.find((x) => x.name === name);
+    return p ? p.def : 0;
+  }
+  /** 0..1 through the crossfade, or -1 when none is running. */
+  transitionProgress(state) { const e = state.tracks[0]; return this._transition && e && e.from && e.mixDuration > 0 ? Math.min(1, e.mixTime / e.mixDuration) : -1; }
+
+  _passes(t) {
+    const whole = (v) => Math.sign(v) * Math.round(Math.abs(v));
+    for (const c of t.conditions) {
+      const v = this.value(c.param);
+      let ok = false;
+      switch (c.op) {
+        case "true": case "triggered": ok = v !== 0; break;
+        case "false": ok = v === 0; break;
+        case ">": ok = v > c.value; break;
+        case "<": ok = v < c.value; break;
+        case "==": ok = whole(v) === whole(c.value); break;
+        case "!=": ok = whole(v) !== whole(c.value); break;
+      }
+      if (!ok) return false;
+    }
+    return true;
+  }
+
+  _exitReached(t, s) {
+    if (this._phase < 0) return true;
+    if (this._phase < t.exitTime) return false;
+    return !s.loop || Math.floor(this._phase - t.exitTime) > Math.floor(this._prevPhase - t.exitTime);
+  }
+
+  _enter(index, transition, state) {
+    const s = this.machine.states[index];
+    const e = s.blend.length > 0 ? state.setBlend(0, s.blend, this.value(s.blendParameter), s.loop) : state.setAnimation(0, state.data.findAnimation(s.animation), s.loop);
+    e.timeScale = s.speed;
+    e.mixDuration = transition ? Math.max(0, transition.mix) : 0;
+    if (e.mixDuration <= 0) e.from = null;
+    this._transition = e.from ? transition : null;
+    this.previousState = this.currentState;
+    this.currentState = s.name;
+    this._phase = 0; this._prevPhase = -1e-6;
+    if (this.previousState !== "" && this.onExit) this.onExit(this.previousState);
+    if (this.onEnter) this.onEnter(this.currentState);
+  }
+
+  /** Advances `state` by `delta` seconds, then takes at most one transition whose conditions pass. */
+  update(delta, state) {
+    const m = this.machine;
+    let cur = m.findState(this.currentState);
+    if (!this._started || cur < 0 || !state.tracks[0]) {
+      if (!this._started || cur < 0) cur = m.states.length > 0 ? Math.max(0, m.findState(m.entry)) : -1;
+      if (cur < 0) return;
+      this._enter(cur, null, state);
+      this._started = true;
+    } else {
+      const s = m.states[cur];
+      if (s.blend.length > 0) state.setBlendValue(state.tracks[0], this.value(s.blendParameter));
+      this._prevPhase = Math.max(0, this._phase);
+    }
+    state.update(delta);
+    const e = state.tracks[0];
+    if (!e) return; // a callback cleared the track
+    const length = state.entryDuration(e);
+    this._phase = length > 0 ? e.trackTime / length : -1;
+    if (!e.from) this._transition = null;
+    if (this._transition && !this._transition.interruptible) return; // the crossfade finishes first
+    const s = m.states[cur];
+    for (const any of [true, false]) // Any State transitions first, then the current state's, each in list order
+      for (const t of m.transitions) {
+        if (t.anyState !== any || (!any && t.from !== this.currentState)) continue;
+        const to = m.findState(t.to);
+        if (to < 0 || (any && to === cur)) continue;
+        if (t.hasExitTime && !this._exitReached(t, s)) continue;
+        if (!this._passes(t)) continue;
+        for (const c of t.conditions) if (c.op === "triggered") this._values.set(c.param, 0); // used up by the transition it fires
+        this._enter(to, t, state);
+        return;
+      }
   }
 }
 
@@ -1560,7 +2017,7 @@ export class RootMotion {
     this.delta = { x: 0, y: 0 };      // last update, in the bone's parent space
     this.worldDelta = { x: 0, y: 0 }; // last update, in skeleton units
     this.pending = { x: 0, y: 0 };    // summed since the last take()
-    this._entry = null; this._pos = [0, 0];
+    this._seen = []; // {entry, animation, pos} of the last update
   }
 
   /** The bone used for animation `anim` (an index or a name), or -1. */
@@ -1610,37 +2067,57 @@ export class RootMotion {
     return Math.hypot(d.x, d.y) / a.duration;
   }
 
-  // Where the bone has got to on the track (loops played included), and the travel inside the current loop to cancel.
-  _sample(e) {
-    const a = this.data.animations[e.animation], bone = this.boneFor(e.animation), D = a.duration;
+  // Where the bone has got to in one clip (loops played included), and the travel inside the current loop to cancel.
+  _sample(animation, t, loop) {
+    const a = this.data.animations[animation], bone = this.boneFor(animation), D = a.duration;
     if (bone < 0) return null;
     const dist = RootMotion.travel(a, bone, D);
-    let t = e.trackTime, loops = 0;
-    if (e.loop && D > 0) { loops = Math.floor(t / D); t -= loops * D; } else t = Math.min(t, D);
+    let loops = 0;
+    if (loop && D > 0) { loops = Math.floor(t / D); t -= loops * D; } else t = Math.min(t, D);
     const inLoop = this.mode === "linear" ? (D > 0 ? [dist[0] * t / D, dist[1] * t / D] : [0, 0]) : RootMotion.travel(a, bone, t);
     return { bone, pos: [loops * dist[0] + inLoop[0], loops * dist[1] + inLoop[1]], inLoop };
+  }
+
+  // The clips that make up the track's pose now, with their shares: crossfades and blends play several.
+  _parts() {
+    const out = [], count = this.data.animations.length;
+    let rest = 1;
+    for (let e = this.state.tracks[this.track]; e && rest > 0; e = e.from) {
+      const w = e.from ? (e.mixDuration > 0 ? Math.min(1, e.mixTime / e.mixDuration) : 1) : 1, share = rest * w * e.alpha;
+      rest *= 1 - w;
+      if (e.animation < 0 || e.animation >= count) continue;
+      if (e.blend.length === 0) { out.push({ entry: e, animation: e.animation, time: e.trackTime, share }); continue; }
+      const [a, b, bw] = AnimationState._blendClips(e), dur = this.state.entryDuration(e);
+      for (const [i, part] of a === b ? [[a, 1]] : [[a, 1 - bw], [b, bw]]) {
+        const animation = e.blend[i].animation;
+        out.push({ entry: e, animation, time: dur > 0 ? e.trackTime * this.data.animations[animation].duration / dur : 0, share: share * part });
+      }
+    }
+    return out;
   }
 
   /** Call after state.apply(skeleton), before skeleton.updateWorldTransform(). Keeps the bone in place on the chosen
    *  axes and returns how far it moved since the last call, in skeleton units: { x, y }. */
   update() {
     this.delta = { x: 0, y: 0 }; this.worldDelta = { x: 0, y: 0 };
-    const e = this.state.tracks[this.track];
-    if (!e || e.animation < 0 || e.animation >= this.data.animations.length) { this._entry = null; return this.worldDelta; }
-    const s = this._sample(e);
-    if (!s) { this._entry = null; return this.worldDelta; }
-    if (e !== this._entry) { this._entry = e; this._pos = [0, 0]; } // a new animation starts from its own beginning
-    let dx = s.pos[0] - this._pos[0], dy = s.pos[1] - this._pos[1];
-    this._pos = s.pos;
-    if (!this.x) dx = 0;
-    if (!this.y) dy = 0;
-    const b = this.skeleton.bones[s.bone];
-    if (this.x) b.x -= s.inLoop[0];
-    if (this.y) b.y -= s.inLoop[1];
-    const p = b.parent >= 0 ? this.skeleton.bones[b.parent] : null;
-    const pa = p ? p.a : this.skeleton.scaleX, pb = p ? p.b : 0, pc = p ? p.c : 0, pd = p ? p.d : this.skeleton.scaleY;
-    this.delta = { x: dx, y: dy };
-    this.worldDelta = { x: pa * dx + pb * dy, y: pc * dx + pd * dy };
+    const seen = [];
+    for (const p of this._parts()) {
+      const s = this._sample(p.animation, p.time, p.entry.loop);
+      if (!s) continue;
+      const old = this._seen.find((o) => o.entry === p.entry && o.animation === p.animation);
+      // A new animation starts from its own beginning; a clip that joins a running blend starts where it is.
+      const from = old ? old.pos : this._seen.some((o) => o.entry === p.entry) ? s.pos : [0, 0];
+      seen.push({ entry: p.entry, animation: p.animation, pos: s.pos });
+      const dx = this.x ? (s.pos[0] - from[0]) * p.share : 0, dy = this.y ? (s.pos[1] - from[1]) * p.share : 0;
+      const b = this.skeleton.bones[s.bone];
+      if (this.x) b.x -= s.inLoop[0] * p.share;
+      if (this.y) b.y -= s.inLoop[1] * p.share;
+      const q = b.parent >= 0 ? this.skeleton.bones[b.parent] : null;
+      const pa = q ? q.a : this.skeleton.scaleX, pb = q ? q.b : 0, pc = q ? q.c : 0, pd = q ? q.d : this.skeleton.scaleY;
+      this.delta.x += dx; this.delta.y += dy;
+      this.worldDelta.x += pa * dx + pb * dy; this.worldDelta.y += pc * dx + pd * dy;
+    }
+    this._seen = seen;
     this.pending.x += this.worldDelta.x; this.pending.y += this.worldDelta.y;
     return this.worldDelta;
   }

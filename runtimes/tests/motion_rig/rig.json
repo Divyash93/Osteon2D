@@ -1,0 +1,842 @@
+{
+ "skeleton": {
+  "spine": "4.2.00",
+  "width": 100,
+  "height": 200
+ },
+ "bones": [
+  {
+   "name": "root"
+  },
+  {
+   "name": "body",
+   "parent": "root",
+   "length": 60,
+   "y": 80,
+   "rotation": 90
+  },
+  {
+   "name": "arm",
+   "parent": "body",
+   "length": 40,
+   "x": 50,
+   "rotation": -150
+  },
+  {
+   "name": "hand",
+   "parent": "arm",
+   "length": 20,
+   "x": 40
+  },
+  {
+   "name": "thigh",
+   "parent": "root",
+   "length": 40,
+   "y": 80,
+   "rotation": -80
+  },
+  {
+   "name": "shin",
+   "parent": "thigh",
+   "length": 40,
+   "x": 40,
+   "rotation": -20
+  },
+  {
+   "name": "foot",
+   "parent": "root",
+   "x": 10,
+   "y": 2
+  },
+  {
+   "name": "tail0",
+   "parent": "body",
+   "length": 25,
+   "x": 5,
+   "rotation": 100
+  },
+  {
+   "name": "tail1",
+   "parent": "tail0",
+   "length": 25,
+   "x": 25,
+   "rotation": 8
+  },
+  {
+   "name": "tail2",
+   "parent": "tail1",
+   "length": 25,
+   "x": 25,
+   "rotation": 8
+  },
+  {
+   "name": "tail3",
+   "parent": "tail2",
+   "length": 25,
+   "x": 25,
+   "rotation": 8
+  },
+  {
+   "name": "badge",
+   "parent": "body",
+   "length": 15,
+   "x": 30,
+   "y": 6
+  },
+  {
+   "name": "look",
+   "parent": "body",
+   "x": 60,
+   "rotation": 5
+  },
+  {
+   "name": "wheel",
+   "parent": "root",
+   "length": 10,
+   "x": -60
+  }
+ ],
+ "slots": [
+  {
+   "name": "tail",
+   "bone": "tail0",
+   "attachment": "tail"
+  },
+  {
+   "name": "body",
+   "bone": "body",
+   "attachment": "body"
+  },
+  {
+   "name": "hand",
+   "bone": "hand",
+   "attachment": "hand"
+  },
+  {
+   "name": "badge",
+   "bone": "badge",
+   "attachment": "badge",
+   "color": "ff8040c0"
+  }
+ ],
+ "ik": [
+  {
+   "name": "leg",
+   "order": 0,
+   "bones": [
+    "thigh",
+    "shin"
+   ],
+   "target": "foot",
+   "bendPositive": false
+  }
+ ],
+ "transform": [
+  {
+   "name": "look",
+   "order": 1,
+   "bones": [
+    "look"
+   ],
+   "target": "hand",
+   "mixRotate": 0.4,
+   "mixX": 0,
+   "mixScaleX": 0,
+   "mixShearY": 0
+  }
+ ],
+ "physics": [
+  {
+   "name": "tail0",
+   "order": 2,
+   "bone": "tail0",
+   "rotate": 1,
+   "inertia": 0.5,
+   "strength": 70,
+   "damping": 0.86,
+   "mass": 1.0
+  },
+  {
+   "name": "tail1",
+   "order": 3,
+   "bone": "tail1",
+   "rotate": 1,
+   "inertia": 0.6,
+   "strength": 70,
+   "damping": 0.86,
+   "mass": 1.2
+  },
+  {
+   "name": "tail2",
+   "order": 4,
+   "bone": "tail2",
+   "rotate": 1,
+   "inertia": 0.7,
+   "strength": 70,
+   "damping": 0.86,
+   "mass": 1.4,
+   "shearX": 0.3
+  },
+  {
+   "name": "tail3",
+   "order": 5,
+   "bone": "tail3",
+   "rotate": 1,
+   "inertia": 0.8,
+   "strength": 70,
+   "damping": 0.86,
+   "mass": 1.6,
+   "gravity": 2
+  },
+  {
+   "name": "badge",
+   "order": 7,
+   "bone": "badge",
+   "x": 1,
+   "y": 0.8,
+   "rotate": 0.5,
+   "scaleX": 0.6,
+   "inertia": 0.8,
+   "strength": 110,
+   "damping": 0.9,
+   "wind": 1,
+   "gravity": -1,
+   "limit": 2000,
+   "fps": 45,
+   "mix": 0.9,
+   "windGlobal": true
+  }
+ ],
+ "skins": [
+  {
+   "name": "default",
+   "attachments": {
+    "tail": {
+     "tail": {
+      "type": "mesh",
+      "uvs": [
+       0,
+       1,
+       0,
+       0,
+       1,
+       0,
+       1,
+       1
+      ],
+      "triangles": [
+       0,
+       1,
+       2,
+       2,
+       3,
+       0
+      ],
+      "hull": 4,
+      "width": 50,
+      "height": 10,
+      "vertices": [
+       1,
+       7,
+       0,
+       -5,
+       1,
+       1,
+       7,
+       0,
+       5,
+       1,
+       2,
+       8,
+       20,
+       5,
+       0.5,
+       9,
+       -5,
+       5,
+       0.5,
+       2,
+       8,
+       20,
+       -5,
+       0.5,
+       9,
+       -5,
+       -5,
+       0.5
+      ]
+     }
+    },
+    "body": {
+     "body": {
+      "x": 30,
+      "rotation": -90,
+      "width": 40,
+      "height": 60
+     }
+    },
+    "hand": {
+     "hand": {
+      "type": "mesh",
+      "uvs": [
+       0,
+       1,
+       0,
+       0,
+       1,
+       0,
+       1,
+       1
+      ],
+      "triangles": [
+       0,
+       1,
+       2,
+       2,
+       3,
+       0
+      ],
+      "hull": 4,
+      "width": 30,
+      "height": 20,
+      "vertices": [
+       0,
+       -10,
+       0,
+       10,
+       30,
+       10,
+       30,
+       -10
+      ]
+     },
+     "fist": {
+      "x": 8,
+      "width": 16,
+      "height": 16
+     }
+    },
+    "badge": {
+     "badge": {
+      "x": 7,
+      "width": 14,
+      "height": 14
+     }
+    }
+   }
+  }
+ ],
+ "events": {
+  "step": {},
+  "swing": {
+   "int": 3
+  },
+  "land": {
+   "string": "hard"
+  }
+ },
+ "animations": {
+  "idle": {
+   "bones": {
+    "body": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 0,
+       "curve": [
+        0.18,
+        0,
+        0.42,
+        3
+       ]
+      },
+      {
+       "time": 0.6,
+       "value": 3,
+       "curve": [
+        0.78,
+        3,
+        1.02,
+        0
+       ]
+      },
+      {
+       "time": 1.2,
+       "value": 0
+      }
+     ]
+    },
+    "arm": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 0,
+       "curve": [
+        0.18,
+        0,
+        0.42,
+        8
+       ]
+      },
+      {
+       "time": 0.6,
+       "value": 8,
+       "curve": [
+        0.78,
+        8,
+        1.02,
+        0
+       ]
+      },
+      {
+       "time": 1.2,
+       "value": 0
+      }
+     ]
+    }
+   }
+  },
+  "walk": {
+   "bones": {
+    "body": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": -4
+      },
+      {
+       "time": 0.4,
+       "value": 4
+      },
+      {
+       "time": 0.8,
+       "value": -4
+      }
+     ],
+     "translate": [
+      {
+       "time": 0
+      },
+      {
+       "time": 0.2,
+       "y": 5
+      },
+      {
+       "time": 0.4
+      },
+      {
+       "time": 0.6,
+       "y": 5
+      },
+      {
+       "time": 0.8
+      }
+     ]
+    },
+    "arm": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 30
+      },
+      {
+       "time": 0.4,
+       "value": -30
+      },
+      {
+       "time": 0.8,
+       "value": 30
+      }
+     ]
+    },
+    "foot": {
+     "translate": [
+      {
+       "time": 0,
+       "x": 20
+      },
+      {
+       "time": 0.4,
+       "x": -20
+      },
+      {
+       "time": 0.6,
+       "y": 12
+      },
+      {
+       "time": 0.8,
+       "x": 20
+      }
+     ]
+    }
+   },
+   "events": [
+    {
+     "time": 0.2,
+     "name": "step"
+    },
+    {
+     "time": 0.6,
+     "name": "step"
+    }
+   ]
+  },
+  "run": {
+   "bones": {
+    "body": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": -14
+      },
+      {
+       "time": 0.25,
+       "value": -8
+      },
+      {
+       "time": 0.5,
+       "value": -14
+      }
+     ]
+    },
+    "arm": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 80
+      },
+      {
+       "time": 0.25,
+       "value": -60
+      },
+      {
+       "time": 0.5,
+       "value": 80
+      }
+     ]
+    },
+    "hand": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 40
+      },
+      {
+       "time": 0.5,
+       "value": 40
+      }
+     ]
+    },
+    "foot": {
+     "translate": [
+      {
+       "time": 0,
+       "x": 35
+      },
+      {
+       "time": 0.25,
+       "x": -35
+      },
+      {
+       "time": 0.4,
+       "y": 25
+      },
+      {
+       "time": 0.5,
+       "x": 35
+      }
+     ]
+    }
+   },
+   "events": [
+    {
+     "time": 0.1,
+     "name": "step"
+    },
+    {
+     "time": 0.35,
+     "name": "step"
+    }
+   ]
+  },
+  "jump": {
+   "bones": {
+    "root": {
+     "translate": [
+      {
+       "time": 0
+      },
+      {
+       "time": 0.3,
+       "y": 70
+      },
+      {
+       "time": 0.6
+      }
+     ]
+    },
+    "body": {
+     "scale": [
+      {
+       "time": 0
+      },
+      {
+       "time": 0.1,
+       "x": 0.8,
+       "y": 1.2
+      },
+      {
+       "time": 0.6
+      }
+     ]
+    },
+    "wheel": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 0
+      },
+      {
+       "time": 0.6,
+       "value": 300
+      }
+     ]
+    }
+   },
+   "physics": {
+    "badge": {
+     "reset": [
+      {
+       "time": 0.3
+      }
+     ]
+    }
+   },
+   "events": [
+    {
+     "time": 0.6,
+     "name": "land"
+    }
+   ]
+  },
+  "attack": {
+   "bones": {
+    "arm": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 0
+      },
+      {
+       "time": 0.15,
+       "value": 175
+      },
+      {
+       "time": 0.4,
+       "value": -175
+      }
+     ],
+     "shear": [
+      {
+       "time": 0
+      },
+      {
+       "time": 0.2,
+       "x": 10,
+       "y": 4
+      },
+      {
+       "time": 0.4
+      }
+     ]
+    },
+    "wheel": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": -170
+      },
+      {
+       "time": 0.4,
+       "value": -100
+      }
+     ]
+    }
+   },
+   "slots": {
+    "hand": {
+     "attachment": [
+      {
+       "time": 0,
+       "name": "fist"
+      },
+      {
+       "time": 0.35,
+       "name": "hand"
+      }
+     ],
+     "rgba": [
+      {
+       "time": 0,
+       "color": "ffffffff"
+      },
+      {
+       "time": 0.2,
+       "color": "ff000080"
+      },
+      {
+       "time": 0.4,
+       "color": "ffffffff"
+      }
+     ]
+    }
+   },
+   "ik": {
+    "leg": [
+     {
+      "time": 0,
+      "mix": 1,
+      "bendPositive": false
+     },
+     {
+      "time": 0.2,
+      "mix": 0.2,
+      "bendPositive": false
+     },
+     {
+      "time": 0.4,
+      "mix": 1,
+      "bendPositive": false
+     }
+    ]
+   },
+   "drawOrder": [
+    {
+     "time": 0.1,
+     "offsets": [
+      {
+       "slot": "tail",
+       "offset": 2
+      }
+     ]
+    },
+    {
+     "time": 0.3
+    }
+   ],
+   "events": [
+    {
+     "time": 0.15,
+     "name": "swing",
+     "int": 9
+    }
+   ]
+  },
+  "squash": {
+   "bones": {
+    "hand": {
+     "rotate": [
+      {
+       "time": 0,
+       "value": 20
+      },
+      {
+       "time": 0.5,
+       "value": -20
+      },
+      {
+       "time": 1,
+       "value": 20
+      }
+     ]
+    }
+   },
+   "transform": {
+    "look": [
+     {
+      "time": 0,
+      "mixRotate": 1,
+      "mixX": 0,
+      "mixScaleX": 0,
+      "mixShearY": 0
+     },
+     {
+      "time": 1,
+      "mixRotate": 0,
+      "mixX": 0,
+      "mixScaleX": 0,
+      "mixShearY": 0
+     }
+    ]
+   },
+   "attachments": {
+    "default": {
+     "hand": {
+      "hand": {
+       "deform": [
+        {
+         "time": 0
+        },
+        {
+         "time": 0.5,
+         "offset": 2,
+         "vertices": [
+          6,
+          -3,
+          8,
+          2
+         ]
+        },
+        {
+         "time": 1
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "windy": {
+   "physics": {
+    "": {
+     "wind": [
+      {
+       "time": 0,
+       "value": 0
+      },
+      {
+       "time": 0.5,
+       "value": 8
+      },
+      {
+       "time": 1,
+       "value": -4
+      }
+     ]
+    },
+    "tail1": {
+     "strength": [
+      {
+       "time": 0,
+       "value": 30
+      },
+      {
+       "time": 1,
+       "value": 150
+      }
+     ],
+     "mix": [
+      {
+       "time": 0,
+       "value": 1
+      },
+      {
+       "time": 1,
+       "value": 0.4
+      }
+     ]
+    }
+   }
+  }
+ }
+}

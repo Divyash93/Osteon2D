@@ -69,7 +69,7 @@ struct Editor {
     Color ghostBefore{0.55f, 0.75f, 1, 1}, ghostAfter{1, 0.65f, 0.55f, 1};
     void ghostMenu();
     // Reference layers (View pictures, image sequences and videos to animate over), animation layers and the audio track.
-    bool showReferences = false, showAnimLayers = false;
+    bool showReferences = false, showAnimLayers = false, showPoses = false;
     struct RefView {
         VideoReader video;
         bool videoTried = false;
@@ -90,6 +90,11 @@ struct Editor {
     bool referenceQuad(const Document::ReferenceLayer& r, float now, ID3D11ShaderResourceView*& srv, float world[8]);
     void addReference(Document::ReferenceLayer::Kind kind);
     void layersWindow();
+    void poseLibraryWindow();
+    char poseName[64] = "";      // Pose Library: the name of the next pose, and while renaming one
+    char poseRename[64] = "";
+    float poseAmount = 1;
+    bool poseSelectedOnly = false;
     char bakeName[64] = "";
     std::string waveformPath, waveformError;
     AudioSummary waveform;
@@ -446,6 +451,8 @@ struct Editor {
     bool smFitPending = false; // frame every state on the next draw (the window just opened)
     bool smLinkDrag = false; // the transition being drawn is dragged out of a state's dot (else picked by a click)
     int smHoverNode = -2, smCtxTrans = -1;
+    ImGuiID smEditItem = 0;   // the control whose change is being collected into one undo step
+    bool smEditOpen = false;
     StateMachineRunner smRunner;
     Skeleton smGhostFrom, smGhostTo;
     void stateMachineWindow();

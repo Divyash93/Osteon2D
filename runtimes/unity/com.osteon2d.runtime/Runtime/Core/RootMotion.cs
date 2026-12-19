@@ -1,5 +1,6 @@
 // Root motion: a walk or run that moves forward plays in place while the game moves the object. Engine independent.
 using System;
+using System.Collections.Generic;
 
 namespace Osteon2D
 {
@@ -31,8 +32,8 @@ namespace Osteon2D
         /// <summary>Movement summed since the last Take, in skeleton units (y up).</summary>
         public float pendingX, pendingY;
 
-        AnimationState.Entry entry;
-        float posX, posY;
+        struct Part { public AnimationState.Entry entry; public int animation; public float time, share, posX, posY; }
+        List<Part> parts = new List<Part>(), seen = new List<Part>(); // this update's and the last one's
 
         public RootMotion(AnimationState state, Skeleton skeleton, string boneName = null, bool x = true, bool y = false, Mode mode = Mode.Linear)
         {
@@ -61,7 +62,7 @@ namespace Osteon2D
         /// <summary>The bone's translate offset at <paramref name="t"/> minus the one at 0, in its parent's space.</summary>
         public static void Travel(Animation anim, int bone, float t, out float x, out float y)
         {
-            float[] o = new float[2];
+            x = y = 0;
             for (int axis = 0; axis < 2; axis++)
             {
                 Timeline src = null; int vi = 0;
@@ -71,9 +72,10 @@ namespace Osteon2D
                     if (tl.type == TimelineType.Translate) { src = tl; vi = axis; }
                     else if (tl.type == (axis == 0 ? TimelineType.TranslateX : TimelineType.TranslateY)) { src = tl; vi = 0; }
                 }
-                if (src != null) o[axis] = AnimationApply.Value(src, vi, t) - AnimationApply.Value(src, vi, 0);
+                if (src == null) continue;
+                float v = AnimationApply.Value(src, vi, t) - AnimationApply.Value(src, vi, 0);
+                if (axis == 0) x = v; else y = v;
             }
-            x = o[0]; y = o[1];
         }
 
         public int BoneFor(int animation)
@@ -105,35 +107,65 @@ namespace Osteon2D
             return (float)Math.Sqrt(x * x + y * y) / state.data.animations[a].duration;
         }
 
+        // The clips that make up the track's pose now, with their shares: crossfades and blends play several.
+        void FindParts()
+        {
+            parts.Clear();
+            float rest = 1;
+            for (var e = track < state.tracks.Count ? state.tracks[track] : null; e != null && rest > 0; e = e.from)
+            {
+                float w = e.from != null && e.mixDuration > 0 ? Math.Min(1f, e.mixTime / e.mixDuration) : 1, share = rest * w * e.alpha;
+                rest *= 1 - w;
+                if (e.animation < 0 || e.animation >= state.data.animations.Count) continue;
+                if (e.blendAnimations == null) { parts.Add(new Part { entry = e, animation = e.animation, time = e.trackTime, share = share }); continue; }
+                int a, b; float bw, dur = state.EntryDuration(e);
+                AnimationState.BlendClips(e, out a, out b, out bw);
+                for (int k = 0; k < (a == b ? 1 : 2); k++)
+                {
+                    int animation = e.blendAnimations[k == 0 ? a : b];
+                    parts.Add(new Part { entry = e, animation = animation, time = dur > 0 ? e.trackTime * state.data.animations[animation].duration / dur : 0, share = share * (k == 0 ? 1 - bw : bw) });
+                }
+            }
+        }
+
         /// <summary>Keeps the bone in place and measures the movement since the last call (see <see cref="deltaX"/>).</summary>
         public void Update()
         {
             deltaX = deltaY = 0;
-            var e = track < state.tracks.Count ? state.tracks[track] : null;
-            if (e == null || e.animation < 0 || e.animation >= state.data.animations.Count) { entry = null; return; }
-            var anim = state.data.animations[e.animation];
-            int bone = BoneFor(e.animation);
-            if (bone < 0) { entry = null; return; }
-            float dur = anim.duration, distX, distY;
-            Travel(anim, bone, dur, out distX, out distY);
-            float t = e.trackTime, loops = 0;
-            if (e.loop && dur > 0) { loops = (float)Math.Floor(t / dur); t -= loops * dur; } else t = Math.Min(t, dur);
-            float inX, inY;
-            if (mode == Mode.Linear) { inX = dur > 0 ? distX * t / dur : 0; inY = dur > 0 ? distY * t / dur : 0; }
-            else Travel(anim, bone, t, out inX, out inY);
-            float px = loops * distX + inX, py = loops * distY + inY;
-            if (e != entry) { entry = e; posX = posY = 0; }
-            float dx = useX ? px - posX : 0, dy = useY ? py - posY : 0;
-            posX = px; posY = py;
-            var b = skeleton.bones[bone];
-            if (useX) b.x -= inX;
-            if (useY) b.y -= inY;
-            if (b.parent >= 0)
+            FindParts();
+            for (int i = 0; i < parts.Count; i++)
             {
-                var p = skeleton.bones[b.parent];
-                deltaX = p.a * dx + p.b * dy; deltaY = p.c * dx + p.d * dy;
+                var p = parts[i];
+                var anim = state.data.animations[p.animation];
+                int bone = BoneFor(p.animation);
+                if (bone < 0) continue;
+                float dur = anim.duration, distX, distY, t = p.time, loops = 0, inX, inY;
+                Travel(anim, bone, dur, out distX, out distY);
+                if (p.entry.loop && dur > 0) { loops = (float)Math.Floor(t / dur); t -= loops * dur; } else t = Math.Min(t, dur);
+                if (mode == Mode.Linear) { inX = dur > 0 ? distX * t / dur : 0; inY = dur > 0 ? distY * t / dur : 0; }
+                else Travel(anim, bone, t, out inX, out inY);
+                p.posX = loops * distX + inX; p.posY = loops * distY + inY;
+                parts[i] = p;
+                // A new animation starts from its own beginning; a clip that joins a running blend starts where it is.
+                float fromX = 0, fromY = 0;
+                foreach (var o in seen)
+                {
+                    if (o.entry != p.entry) continue;
+                    if (o.animation == p.animation) { fromX = o.posX; fromY = o.posY; break; }
+                    fromX = p.posX; fromY = p.posY;
+                }
+                float dx = useX ? (p.posX - fromX) * p.share : 0, dy = useY ? (p.posY - fromY) * p.share : 0;
+                var b = skeleton.bones[bone];
+                if (useX) b.x -= inX * p.share;
+                if (useY) b.y -= inY * p.share;
+                if (b.parent >= 0)
+                {
+                    var q = skeleton.bones[b.parent];
+                    deltaX += q.a * dx + q.b * dy; deltaY += q.c * dx + q.d * dy;
+                }
+                else { deltaX += dx * skeleton.scaleX; deltaY += dy * skeleton.scaleY; }
             }
-            else { deltaX = dx * skeleton.scaleX; deltaY = dy * skeleton.scaleY; }
+            var old = seen; seen = parts; parts = old;
             pendingX += deltaX; pendingY += deltaY;
         }
 

@@ -26,6 +26,11 @@ static func key_before(keys: Array[OsteonData.KeyFrame], time: float) -> int:
 	return i
 
 
+## The last key at or before `time`, or -1.
+static func key_index(tl: OsteonData.Timeline, time: float) -> int:
+	return tl.times.bsearch(time, false) - 1
+
+
 static func bezier_value(time: float, t0: float, v0: float, cx1: float, cy1: float, cx2: float, cy2: float, t1: float, v1: float) -> float:
 	if time <= t0:
 		return v0
@@ -63,7 +68,7 @@ static func value(tl: OsteonData.Timeline, vi: int, time: float) -> float:
 	var keys := tl.keys
 	if keys.is_empty():
 		return 0.0
-	var i := key_before(keys, time)
+	var i := key_index(tl, time)
 	if i < 0:
 		return keys[0].v[vi]
 	var k0 := keys[i]
@@ -174,7 +179,7 @@ static func _apply_bone(tl: OsteonData.Timeline, sk: OsteonSkeleton, time: float
 				if blend == MixBlend.SETUP or blend == MixBlend.FIRST:
 					b.inherit = d.inherit
 			else:
-				b.inherit = tl.keys[key_before(tl.keys, time)].int_value
+				b.inherit = tl.keys[key_index(tl, time)].int_value
 
 
 static func _mix_color(c: Color, setup: Color, v: Color, alpha: float, blend: int, rgb_only: bool) -> Color:
@@ -211,11 +216,12 @@ static func _apply_slot(tl: OsteonData.Timeline, sk: OsteonSkeleton, time: float
 			if blend == MixBlend.SETUP or blend == MixBlend.FIRST:
 				s.attachment = sd.attachment
 			return
-		var n := tl.keys[key_before(tl.keys, time)].sval
+		var n := tl.keys[key_index(tl, time)].sval
 		if s.attachment != n:
 			s.attachment = n
-			s.deform = PackedFloat64Array()
-			s.deform_for = ""
+			if s.deform_for != "":
+				s.deform = PackedFloat64Array()
+				s.deform_for = ""
 		return
 	if before:
 		if blend == MixBlend.SETUP:
@@ -264,23 +270,24 @@ static func _apply_deform(tl: OsteonData.Timeline, sk: OsteonSkeleton, time: flo
 	if s.deform.size() != n:
 		s.deform = PackedFloat64Array()
 		s.deform.resize(n)
-	var target := PackedFloat64Array()
-	target.resize(n)
-	if time >= tl.keys[0].time:
-		var i := key_before(tl.keys, time)
-		if i + 1 >= tl.keys.size():
-			var kd := tl.keys[i].deform
+	if time < tl.keys[0].time:
+		if blend == MixBlend.SETUP or blend == MixBlend.FIRST:
 			for j in n:
-				target[j] = kd[j] if j < kd.size() else 0.0
-		else:
-			var p := _curve_percent(tl, i, time)
-			var ka := tl.keys[i].deform
-			var kb := tl.keys[i + 1].deform
-			for j in n:
-				var av := ka[j] if j < ka.size() else 0.0
-				var bv := kb[j] if j < kb.size() else 0.0
-				target[j] = av + (bv - av) * p
-	elif blend != MixBlend.SETUP and blend != MixBlend.FIRST:
+				s.deform[j] = s.deform[j] * (1.0 - alpha) if blend == MixBlend.FIRST else 0.0
+		return
+	var i := key_index(tl, time)
+	var target := tl.keys[i].deform
+	var p := _curve_percent(tl, i, time) if i + 1 < tl.keys.size() else 0.0
+	if target.size() != n:
+		target = target.duplicate()
+		target.resize(n)
+	if p != 0.0:
+		var kb := tl.keys[i + 1].deform
+		target = target.duplicate()
+		for j in mini(n, kb.size()):
+			target[j] += (kb[j] - target[j]) * p
+	if alpha == 1.0 and blend != MixBlend.ADD:
+		s.deform = target.duplicate()
 		return
 	for j in n:
 		match blend:
@@ -300,7 +307,7 @@ static func _apply_sequence(tl: OsteonData.Timeline, sk: OsteonSkeleton, time: f
 		if blend == MixBlend.SETUP or blend == MixBlend.FIRST:
 			s.sequence_index = -1
 		return
-	var k := tl.keys[key_before(tl.keys, time)]
+	var k := tl.keys[key_index(tl, time)]
 	var count := att.seq_count
 	var index := k.int_value
 	var mode := k.sval
@@ -329,7 +336,7 @@ static func _apply_draw_order(tl: OsteonData.Timeline, sk: OsteonSkeleton, time:
 			for i in sk.draw_order.size():
 				sk.draw_order[i] = i
 		return
-	var k := tl.keys[key_before(tl.keys, time)]
+	var k := tl.keys[key_index(tl, time)]
 	if k.draw_order.size() != sk.draw_order.size():
 		for i in sk.draw_order.size():
 			sk.draw_order[i] = i
@@ -386,7 +393,7 @@ static func _apply_constraint(tl: OsteonData.Timeline, sk: OsteonSkeleton, time:
 				c.compress = d.compress
 				c.stretch = d.stretch
 		else:
-			var k := tl.keys[key_before(tl.keys, time)]
+			var k := tl.keys[key_index(tl, time)]
 			c.bend_direction = 1 if k.flag1 else -1
 			c.compress = k.flag2
 			c.stretch = k.flag3
@@ -403,42 +410,77 @@ static func _apply_constraint(tl: OsteonData.Timeline, sk: OsteonSkeleton, time:
 		c.mix_shear_y = _mix_value(c.mix_shear_y, d.mix_shear_y, 0.0 if before else value(tl, 5, time), before, alpha, blend)
 
 
-## Applies `anim` to the skeleton's local pose. Events the playhead passed are appended to `events` (may be null).
-static func apply(anim: OsteonData.Anim, sk: OsteonSkeleton, last_time: float, time: float, loop: bool, events: Array, alpha: float, blend: int) -> void:
+static func _apply_physics(tl: OsteonData.Timeline, sk: OsteonSkeleton, last_time: float, time: float, alpha: float, blend: int) -> void:
+	var all := tl.target < 0  # the row for all: the constraints that marked the property global
+	if tl.type == OsteonData.TimelineType.PHYSICS_RESET:
+		var hit := false
+		for k in tl.keys:
+			hit = hit or (absf(k.time - time) < 1e-4 if last_time == time else k.time > last_time and k.time <= time)
+		if hit:
+			for i in sk.physics.size():
+				if all or i == tl.target:
+					sk.physics[i].reset = true
+		return
+	var p: int = tl.type - OsteonData.TimelineType.PHYSICS_INERTIA
+	var before := time < tl.keys[0].time
+	var v := value(tl, 0, time)
+	if p == 3:  # kept as 1 / mass
+		v = 1.0 / v if v > 1e-6 else 1e6
+	for i in sk.physics.size():
+		if not all and i != tl.target:
+			continue
+		var c := sk.physics[i]
+		var d := sk.data.physics[i]
+		if c.active and d.from_all[p] == all:
+			c.props[p] = _mix_value(c.props[p], d.props[p], v, before, alpha, blend)
+
+
+## A mask for apply() and OsteonState.set_track_mask: 1 for each named bone and, with `children`, every bone below it.
+## Only those bones and the slots on them are animated; draw order and constraint keys are left out.
+static func bone_mask(data: OsteonData, names: Array, children := true) -> PackedByteArray:
+	var m := PackedByteArray()
+	for b in data.bones:
+		m.append(1 if names.has(b.name) or (children and b.parent >= 0 and m[b.parent] == 1) else 0)
+	return m
+
+
+## Applies `anim` to the skeleton's local pose. Events the playhead passed are appended to `events`. An empty `mask` means
+## all bones.
+static func apply(anim: OsteonData.Anim, sk: OsteonSkeleton, last_time: float, time: float, loop: bool, events: Array, alpha: float, blend: int, mask := PackedByteArray()) -> void:
 	var duration := anim.duration
 	if loop and duration > 0.0:
 		time = fmod(time, duration)
 		if last_time > 0.0:
 			last_time = fmod(last_time, duration)
+	var masked := not mask.is_empty()
 	for tl in anim.timelines:
 		if tl.keys.is_empty():
 			continue
-		match tl.type:
-			OsteonData.TimelineType.EVENT:
-				if events != null:
-					if last_time > time:
-						_fire_events(tl, sk.data, last_time, duration, events)
-						_fire_events(tl, sk.data, -1.0, time, events)
-					else:
-						_fire_events(tl, sk.data, last_time, time, events)
-			OsteonData.TimelineType.ROTATE, OsteonData.TimelineType.TRANSLATE, OsteonData.TimelineType.TRANSLATE_X, \
-			OsteonData.TimelineType.TRANSLATE_Y, OsteonData.TimelineType.SCALE, OsteonData.TimelineType.SCALE_X, \
-			OsteonData.TimelineType.SCALE_Y, OsteonData.TimelineType.SHEAR, OsteonData.TimelineType.SHEAR_X, \
-			OsteonData.TimelineType.SHEAR_Y, OsteonData.TimelineType.INHERIT:
-				if tl.target >= 0 and tl.target < sk.bones.size():
-					_apply_bone(tl, sk, time, alpha, blend)
-			OsteonData.TimelineType.ATTACHMENT, OsteonData.TimelineType.RGBA, OsteonData.TimelineType.RGB, \
-			OsteonData.TimelineType.ALPHA, OsteonData.TimelineType.RGBA2, OsteonData.TimelineType.RGB2:
-				if tl.target >= 0 and tl.target < sk.slots.size():
-					_apply_slot(tl, sk, time, alpha, blend)
-			OsteonData.TimelineType.DEFORM:
-				if tl.target >= 0 and tl.target < sk.slots.size():
-					_apply_deform(tl, sk, time, alpha, blend)
-			OsteonData.TimelineType.SEQUENCE:
-				if tl.target >= 0 and tl.target < sk.slots.size():
-					_apply_sequence(tl, sk, time, blend)
-			OsteonData.TimelineType.DRAW_ORDER:
-				if alpha >= 0.5 or blend == MixBlend.SETUP:
-					_apply_draw_order(tl, sk, time, blend)
-			_:
-				_apply_constraint(tl, sk, time, alpha, blend)
+		var type := tl.type
+		if type <= OsteonData.TimelineType.INHERIT:
+			if not masked or mask[tl.target] == 1:
+				_apply_bone(tl, sk, time, alpha, blend)
+		elif type <= OsteonData.TimelineType.SEQUENCE:
+			if masked and mask[sk.slots[tl.target].bone] == 0:
+				continue
+			if type == OsteonData.TimelineType.DEFORM:
+				_apply_deform(tl, sk, time, alpha, blend)
+			elif type == OsteonData.TimelineType.SEQUENCE:
+				_apply_sequence(tl, sk, time, blend)
+			else:
+				_apply_slot(tl, sk, time, alpha, blend)
+		elif type == OsteonData.TimelineType.EVENT:
+			if last_time > time:
+				_fire_events(tl, sk.data, last_time, duration, events)
+				_fire_events(tl, sk.data, -1.0, time, events)
+			else:
+				_fire_events(tl, sk.data, last_time, time, events)
+		elif masked:
+			continue
+		elif type == OsteonData.TimelineType.DRAW_ORDER:
+			if alpha >= 0.5 or blend == MixBlend.SETUP:
+				_apply_draw_order(tl, sk, time, blend)
+		elif type <= OsteonData.TimelineType.TRANSFORM:
+			_apply_constraint(tl, sk, time, alpha, blend)
+		else:
+			_apply_physics(tl, sk, last_time, time, alpha, blend)

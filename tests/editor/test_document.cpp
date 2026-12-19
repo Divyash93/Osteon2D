@@ -648,5 +648,14 @@ TEST(doc_problems_find_what_breaks_exports) {
     CHECK(has(false, "scaled to 0"));
     CHECK(has(false, "do not add up to 100%"));
     CHECK(has(false, "'walk' has no keys"));
+    // Two constraints that follow each other.
+    const int c = doc.createBone(0, {90, 0}, {50, 0}, "c"), e = doc.createBone(0, {0, 90}, {50, 0}, "e");
+    for (int k = 0; k < 2; k++) {
+        TransformConstraintData t;
+        t.name = k ? "second" : "first"; t.bones = {k ? c : e}; t.target = k ? e : c;
+        doc.data.transforms.push_back(t);
+    }
+    problems = doc.findProblems();
+    CHECK(has(false, "'first' and 'second' follow each other in a circle"));
     for (auto& p : problems) std::printf("      %s %s\n", p.error ? "error:" : "warn: ", p.text.c_str());
 }

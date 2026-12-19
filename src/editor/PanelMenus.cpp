@@ -12,7 +12,7 @@ std::vector<std::pair<const char*, bool*>> Editor::closablePanels() {
     return {{"Tree", &showTree}, {"Properties", &showProps}, {"Dopesheet", &showDopesheet}, {"Graph", &showGraph}, {"Animations", &showAnimations},
             {"Skins", &showSkins}, {"Events", &showEvents}, {"Mesh Tools", &showMeshTools}, {"Weights", &showWeights}, {"Preview", &showPreview},
             {"Metrics", &showMetrics}, {"Outline", &showOutline}, {"Problems", &showProblems}, {"Reference Layers", &showReferences},
-            {"Animation Layers", &showAnimLayers}, {"State Machine", &showStateMachine}, {"Root Motion", &showRootMotion}};
+            {"Animation Layers", &showAnimLayers}, {"Pose Library", &showPoses}, {"State Machine", &showStateMachine}, {"Root Motion", &showRootMotion}};
 }
 
 static bool dockedLeaf(const ImGuiDockNode* n) { return n && n->IsLeafNode() && n->IsVisible && n->HostWindow && n->Windows.Size > 0; }

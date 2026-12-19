@@ -27,8 +27,7 @@ var track := 0
 var delta := Vector2.ZERO
 var pending := Vector2.ZERO
 
-var _entry: OsteonState.Entry = null
-var _pos := Vector2.ZERO
+var _seen: Array = []  # [entry, animation, position] of the last update
 
 
 func _init(osteon_sprite: Osteon2DSprite, bone := "", x := true, y := false, motion_mode := Mode.LINEAR, on_track := 0) -> void:
@@ -122,58 +121,85 @@ func speed(animation_name: String) -> float:
 	return distance(animation_name).length() / data.animations[a].duration
 
 
+# The clips that make up the track's pose now, with their shares: crossfades and blends play several. [entry, animation, time, share]
+func _parts(state: OsteonState) -> Array:
+	var out: Array = []
+	var anims := state.data.animations
+	var rest := 1.0
+	var e: OsteonState.Entry = state.tracks[track] if track < state.tracks.size() else null
+	while e != null and rest > 0.0:
+		var w := minf(1.0, e.mix_time / e.mix_duration) if e.from != null and e.mix_duration > 0.0 else 1.0
+		var share := rest * w * e.alpha
+		rest *= 1.0 - w
+		if e.animation >= 0 and e.animation < anims.size():
+			if e.blend_animations.is_empty():
+				out.append([e, e.animation, e.track_time, share])
+			else:
+				var pair := OsteonState.blend_clips(e)
+				var dur := state.entry_duration(e)
+				for k in (1 if pair[0] == pair[1] else 2):
+					var a: int = e.blend_animations[pair[k]]
+					var part: float = pair[2] if k == 1 else 1.0 - pair[2]
+					out.append([e, a, e.track_time * anims[a].duration / dur if dur > 0.0 else 0.0, share * part])
+		e = e.from
+	return out
+
+
 func _on_local_updated() -> void:
 	delta = Vector2.ZERO
 	var state: OsteonState = sprite.get_state()
 	var sk: OsteonSkeleton = sprite.skeleton
-	if state == null or sk == null or track >= state.tracks.size() or state.tracks[track] == null:
-		_entry = null
+	if state == null or sk == null:
 		return
-	var e: OsteonState.Entry = state.tracks[track]
-	var data: OsteonData = sprite.data
-	if e.animation < 0 or e.animation >= data.animations.size():
-		_entry = null
-		return
-	var anim := data.animations[e.animation]
-	var bone := bone_for(e.animation)
-	if bone < 0:
-		_entry = null
-		return
-	var dur := anim.duration
-	var dist := travel(anim, bone, dur)
-	var t := e.track_time
-	var loops := 0.0
-	if e.loop and dur > 0.0:
-		loops = floorf(t / dur)
-		t -= loops * dur
-	else:
-		t = minf(t, dur)
-	var in_loop: Vector2
-	if mode == Mode.LINEAR:
-		in_loop = dist * (t / dur) if dur > 0.0 else Vector2.ZERO
-	else:
-		in_loop = travel(anim, bone, t)
-	var pos := dist * loops + in_loop
-	if e != _entry:
-		_entry = e
-		_pos = Vector2.ZERO
-	var d := pos - _pos
-	_pos = pos
-	if not use_x:
-		d.x = 0.0
-	if not use_y:
-		d.y = 0.0
-	var b: OsteonSkeleton.Bone = sk.bones[bone]
-	if use_x:
-		b.x -= in_loop.x
-	if use_y:
-		b.y -= in_loop.y
-	# Into skeleton units with the parent's world matrix, then into Godot's y-down, flipped, scaled node space.
-	var w := Vector2(d.x * sk.scale_x, d.y * sk.scale_y)
-	if b.parent >= 0:
-		var p: OsteonSkeleton.Bone = sk.bones[b.parent]
-		w = Vector2(p.a * d.x + p.b * d.y, p.c * d.x + p.d * d.y)
-	var local := Vector2(w.x, -w.y) * sprite._flip_scale()
-	delta = sprite.transform.basis_xform(local)
+	var seen: Array = []
+	for p in _parts(state):
+		var e: OsteonState.Entry = p[0]
+		var anim := state.data.animations[p[1]]
+		var bone := bone_for(p[1])
+		if bone < 0:
+			continue
+		var dur := anim.duration
+		var dist := travel(anim, bone, dur)
+		var t: float = p[2]
+		var loops := 0.0
+		if e.loop and dur > 0.0:
+			loops = floorf(t / dur)
+			t -= loops * dur
+		else:
+			t = minf(t, dur)
+		var in_loop: Vector2
+		if mode == Mode.LINEAR:
+			in_loop = dist * (t / dur) if dur > 0.0 else Vector2.ZERO
+		else:
+			in_loop = travel(anim, bone, t)
+		var pos := dist * loops + in_loop
+		# A new animation starts from its own beginning; a clip that joins a running blend starts where it is.
+		var from := Vector2.ZERO
+		for o in _seen:
+			if o[0] != e:
+				continue
+			if o[1] == p[1]:
+				from = o[2]
+				break
+			from = pos
+		seen.append([e, p[1], pos])
+		var share: float = p[3]
+		var d := (pos - from) * share
+		if not use_x:
+			d.x = 0.0
+		if not use_y:
+			d.y = 0.0
+		var b: OsteonSkeleton.Bone = sk.bones[bone]
+		if use_x:
+			b.x -= in_loop.x * share
+		if use_y:
+			b.y -= in_loop.y * share
+		# Into skeleton units with the parent's world matrix, then into Godot's y-down, flipped, scaled node space.
+		var w := Vector2(d.x * sk.scale_x, d.y * sk.scale_y)
+		if b.parent >= 0:
+			var q: OsteonSkeleton.Bone = sk.bones[b.parent]
+			w = Vector2(q.a * d.x + q.b * d.y, q.c * d.x + q.d * d.y)
+		delta += sprite.transform.basis_xform(Vector2(w.x, -w.y) * sprite._flip_scale())
+	_seen = seen
 	pending += delta
 	moved.emit(delta)

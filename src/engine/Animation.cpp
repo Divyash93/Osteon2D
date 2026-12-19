@@ -486,7 +486,8 @@ void applySlider(Skeleton& sk, int index) {
 }
 
 void applyAnimation(const Animation& anim, Skeleton& sk, float lastTime, float time, bool loop,
-                    std::vector<FiredEvent>* events, float alpha, MixBlend blend) {
+                    std::vector<FiredEvent>* events, float alpha, MixBlend blend, const std::vector<char>* mask) {
+    if (mask && mask->empty()) mask = nullptr;
     float duration = anim.duration();
     if (loop && duration > 0) {
         time = std::fmod(time, duration);
@@ -502,6 +503,12 @@ void applyAnimation(const Animation& anim, Skeleton& sk, float lastTime, float t
                 fireEvents(tl, *sk.data, lastTime, time, events);
             }
             continue;
+        }
+        if (mask) { // bones in the mask and the slots on them, nothing else
+            const bool onSlot = isSlotTimeline(tl.type) || tl.type == TimelineType::Deform || tl.type == TimelineType::Sequence;
+            if (!isBoneTimeline(tl.type) && !onSlot) continue;
+            const int bone = !onSlot ? tl.target : tl.target >= 0 && tl.target < (int)sk.slots.size() ? sk.slots[tl.target].bone : -1;
+            if (bone < 0 || bone >= (int)mask->size() || !(*mask)[bone]) continue;
         }
         if (isBoneTimeline(tl.type)) {
             if (tl.target >= 0 && tl.target < (int)sk.bones.size()) applyBoneTimeline(tl, sk, time, alpha, blend);
@@ -534,14 +541,79 @@ std::shared_ptr<AnimationState::Entry> AnimationState::setAnimation(int track, i
     e->animation = animation;
     e->loop = loop;
     if (data && animation >= 0) e->animationEnd = data->animations[animation].duration();
-    auto cur = tracks[track];
-    if (cur && cur->animation >= 0) {
-        e->from = cur;
-        cur->next.reset();
+    if (auto cur = tracks[track]) {
         e->mixDuration = mixDuration(cur->animation, animation);
+        cur->next.reset();
+        // A crossfade that has not advanced yet does not show: skip what it was going to.
+        while (cur->from && cur->mixTime <= 0 && cur->mixDuration > 0) cur = cur->from;
+        e->from = cur;
     }
     tracks[track] = e;
     return e;
+}
+
+std::shared_ptr<AnimationState::Entry> AnimationState::setEmpty(int track, float mix) {
+    auto e = setAnimation(track, -1, false);
+    e->mixDuration = std::max(0.0f, mix);
+    if (e->mixDuration <= 0) e->from.reset();
+    return e;
+}
+
+std::shared_ptr<AnimationState::Entry> AnimationState::setBlend(int track, std::vector<Entry::BlendClip> clips, float value, bool loop) {
+    const int count = data ? (int)data->animations.size() : 0;
+    clips.erase(std::remove_if(clips.begin(), clips.end(), [&](const Entry::BlendClip& c) { return c.animation < 0 || c.animation >= count; }), clips.end());
+    std::stable_sort(clips.begin(), clips.end(), [](const Entry::BlendClip& x, const Entry::BlendClip& y) { return x.at < y.at; });
+    auto e = setAnimation(track, clips.empty() ? -1 : clips[0].animation, loop);
+    e->blend = std::move(clips);
+    e->blendValue = value;
+    e->animationEnd = entryDuration(*e);
+    return e;
+}
+
+void AnimationState::blendClips(const Entry& e, int& a, int& b, float& w) const {
+    a = b = 0;
+    w = 0;
+    const int n = (int)e.blend.size();
+    while (b < n && e.blend[b].at <= e.blendValue) b++;
+    if (b == 0) return;
+    if (b == n) { a = b = n - 1; return; }
+    a = b - 1;
+    const float span = e.blend[b].at - e.blend[a].at;
+    w = span > 0 ? (e.blendValue - e.blend[a].at) / span : 0;
+}
+
+float AnimationState::entryDuration(const Entry& e) const {
+    auto length = [&](int i) { return data && i >= 0 && i < (int)data->animations.size() ? data->animations[i].duration() : 0.0f; };
+    if (e.blend.empty()) return length(e.animation);
+    int a, b;
+    float w;
+    blendClips(e, a, b, w);
+    const float da = length(e.blend[a].animation), db = length(e.blend[b].animation);
+    return da + (db - da) * w;
+}
+
+void AnimationState::setBlendValue(Entry& e, float value) const {
+    if (e.blend.empty() || e.blendValue == value) return;
+    const float before = entryDuration(e);
+    e.blendValue = value;
+    const float after = entryDuration(e);
+    if (before > 0 && after > 0) {
+        e.trackTime *= after / before;
+        if (e.lastTime > 0) e.lastTime *= after / before;
+    }
+    e.animationEnd = after;
+}
+
+void AnimationState::setTrackAdditive(int track, bool additive) {
+    if (track < 0) return;
+    if ((int)options.size() <= track) options.resize(track + 1);
+    options[track].additive = additive;
+}
+
+void AnimationState::setTrackMask(int track, std::vector<char> mask) {
+    if (track < 0) return;
+    if ((int)options.size() <= track) options.resize(track + 1);
+    options[track].mask = std::move(mask);
 }
 
 std::shared_ptr<AnimationState::Entry> AnimationState::addAnimation(int track, int animation, bool loop, float delay) {
@@ -569,13 +641,13 @@ void AnimationState::update(float delta) {
     delta *= timeScale;
     for (auto& t : tracks) {
         if (!t) continue;
-        float d = delta * t->timeScale;
-        t->lastTime = t->trackTime;
-        t->trackTime += d;
-        if (t->from) {
-            t->mixTime += d;
-            if (t->mixTime >= t->mixDuration) t->from.reset();
-            else { t->from->lastTime = t->from->trackTime; t->from->trackTime += d; }
+        // Every clip still fading out keeps its own speed; crossfades run in real time whatever the clips' speeds are.
+        for (Entry* e = t.get(); e; e = e->from.get()) {
+            e->lastTime = e->trackTime;
+            e->trackTime += delta * e->timeScale;
+            if (!e->from) break;
+            e->mixTime += delta;
+            if (e->mixTime >= e->mixDuration) e->from.reset();
         }
         if (t->next) {
             float dur = t->animationEnd - t->animationStart;
@@ -590,28 +662,164 @@ void AnimationState::update(float delta) {
     }
 }
 
+void AnimationState::applyEntry(Entry& t, Skeleton& sk, MixBlend blend, const std::vector<char>* mask, std::vector<FiredEvent>* events) {
+    if (!data || t.animation < 0 || t.animation >= (int)data->animations.size()) return;
+    auto apply = [&](int animation, float scale, std::vector<FiredEvent>* out) { // scale: this clip's seconds per second of the entry
+        const Animation& a = data->animations[animation];
+        const float dur = a.duration();
+        const float track = t.trackTime * scale, lastTrack = t.lastTime < 0 ? -1 : t.lastTime * scale;
+        const float time = t.loop ? track : std::min(track, dur);
+        const float last = lastTrack < 0 ? -1 : (t.loop ? lastTrack : std::min(lastTrack, dur));
+        applyAnimation(a, sk, last, time, t.loop, out, t.alpha, blend, mask);
+    };
+    if (t.blend.empty()) { apply(t.animation, 1, events); return; }
+    int a, b;
+    float w;
+    blendClips(t, a, b, w);
+    const float dur = entryDuration(t);
+    auto scaleOf = [&](int i) { return dur > 0 ? data->animations[t.blend[i].animation].duration() / dur : 1.0f; };
+    if (a == b || w <= 0) { apply(t.blend[a].animation, scaleOf(a), events); return; }
+    if (t.blendPair != a) { t.blendPair = a; t.blendTurns.clear(); }
+    blendStart.save(sk);
+    apply(t.blend[a].animation, scaleOf(a), w < 0.5f ? events : nullptr); // the stronger clip's events
+    blendLow.save(sk);
+    blendStart.restore(sk);
+    apply(t.blend[b].animation, scaleOf(b), w < 0.5f ? nullptr : events);
+    blendLow.mixInto(sk, w, t.blendTurns);
+}
+
 void AnimationState::apply(Skeleton& sk) {
     std::vector<FiredEvent> events;
+    std::vector<Entry*> chain; // the clips still fading out, oldest first, then the current one
     for (size_t ti = 0; ti < tracks.size(); ti++) {
-        auto& t = tracks[ti];
-        if (!t || t->animation < 0 || t->animation >= (int)data->animations.size()) continue;
-        MixBlend blend = ti == 0 ? MixBlend::First : MixBlend::Replace;
-        float alpha = t->alpha;
-        if (t->from && t->from->animation >= 0 && t->from->animation < (int)data->animations.size()) {
-            const Animation& fa = data->animations[t->from->animation];
-            applyAnimation(fa, sk, t->from->lastTime, t->from->trackTime, t->from->loop, nullptr, 1, blend);
-            blend = MixBlend::Replace;
-            alpha *= t->mixDuration > 0 ? std::min(1.0f, t->mixTime / t->mixDuration) : 1.0f;
+        if (!tracks[ti]) continue;
+        const auto t = tracks[ti]; // an event handler may change the tracks
+        const TrackOptions* o = ti < options.size() ? &options[ti] : nullptr;
+        const std::vector<char>* mask = o && !o->mask.empty() ? &o->mask : nullptr;
+        const MixBlend blend = o && o->additive ? MixBlend::Add : ti == 0 ? MixBlend::First : MixBlend::Replace;
+        events.clear();
+        if (!t->from) {
+            applyEntry(*t, sk, blend, mask, &events);
+        } else {
+            // A crossfade mixes whole poses, each clip applied on its own to the pose below the track. So a bone that only
+            // the old clip moves glides back, and a crossfade that is cut short goes on from the pose it had reached.
+            chain.clear();
+            for (Entry* e = t.get(); e; e = e->from.get()) chain.push_back(e);
+            base.save(sk);
+            for (size_t i = chain.size(); i-- > 0;) {
+                Entry& e = *chain[i];
+                const bool oldest = i + 1 == chain.size();
+                if (!oldest) { mixed.save(sk); base.restore(sk); }
+                applyEntry(e, sk, blend, mask, i == 0 ? &events : nullptr);
+                if (!oldest) mixed.mixInto(sk, e.mixDuration > 0 ? std::min(1.0f, e.mixTime / e.mixDuration) : 1.0f, e.mixTurns);
+            }
         }
-        const Animation& a = data->animations[t->animation];
-        float dur = a.duration();
-        float time = t->loop ? t->trackTime : std::min(t->trackTime, dur);
-        float last = t->lastTime < 0 ? -1 : (t->loop ? t->lastTime : std::min(t->lastTime, dur));
-        size_t before = events.size();
-        applyAnimation(a, sk, last, time, t->loop, &events, alpha, blend);
         if (onEvent)
-            for (size_t i = before; i < events.size(); i++) onEvent((int)ti, events[i]);
+            for (size_t i = 0; i < events.size(); i++) onEvent((int)ti, events[i]);
     }
+}
+
+// ---- mixing whole poses ---------------------------------------------------------------------
+
+std::vector<char> boneMask(const SkeletonData& data, const std::vector<std::string>& names, bool children) {
+    std::vector<char> m(data.bones.size(), 0);
+    for (size_t i = 0; i < data.bones.size(); i++) {
+        const int p = data.bones[i].parent;
+        if (children && p >= 0 && p < (int)i && m[p]) m[i] = 1;
+        if (std::find(names.begin(), names.end(), data.bones[i].name) != names.end()) m[i] = 1;
+    }
+    return m;
+}
+
+void SkeletonPose::save(const Skeleton& sk) {
+    bones.resize(sk.bones.size());
+    for (size_t i = 0; i < bones.size(); i++) {
+        const Bone& b = sk.bones[i];
+        bones[i] = {b.x, b.y, b.rotation, b.scaleX, b.scaleY, b.shearX, b.shearY, b.inherit};
+    }
+    slots = sk.slots;
+    drawOrder = sk.drawOrder;
+    ik = sk.ik;
+    transforms = sk.transforms;
+    paths.resize(sk.paths.size());
+    for (size_t i = 0; i < paths.size(); i++) {
+        const PathConstraint& p = sk.paths[i];
+        paths[i] = {p.position, p.spacing, p.mixRotate, p.mixX, p.mixY};
+    }
+    physics = sk.physics;
+    sliders = sk.sliders;
+}
+
+void SkeletonPose::restore(Skeleton& sk) const {
+    for (size_t i = 0; i < bones.size(); i++) {
+        Bone& b = sk.bones[i];
+        const BonePose& p = bones[i];
+        b.x = p.x; b.y = p.y; b.rotation = p.rotation; b.scaleX = p.scaleX; b.scaleY = p.scaleY;
+        b.shearX = p.shearX; b.shearY = p.shearY; b.inherit = p.inherit;
+    }
+    sk.slots = slots;
+    sk.drawOrder = drawOrder;
+    sk.ik = ik;
+    sk.transforms = transforms;
+    for (size_t i = 0; i < paths.size(); i++) {
+        PathConstraint& p = sk.paths[i];
+        p.position = paths[i].position; p.spacing = paths[i].spacing;
+        p.mixRotate = paths[i].mixRotate; p.mixX = paths[i].mixX; p.mixY = paths[i].mixY;
+    }
+    for (size_t i = 0; i < physics.size(); i++) {
+        const bool reset = sk.physics[i].reset || physics[i].reset;
+        sk.physics[i] = physics[i];
+        sk.physics[i].reset = reset;
+    }
+    sk.sliders = sliders;
+}
+
+void SkeletonPose::mixInto(Skeleton& sk, float w, std::vector<float>& turns) const {
+    auto mix = [w](float& to, float from) { to = from + (to - from) * w; };
+    const bool first = turns.size() != bones.size();
+    if (first) turns.assign(bones.size(), 0.0f);
+    for (size_t i = 0; i < bones.size(); i++) {
+        Bone& b = sk.bones[i];
+        const BonePose& p = bones[i];
+        mix(b.x, p.x); mix(b.y, p.y); mix(b.scaleX, p.scaleX); mix(b.scaleY, p.scaleY); mix(b.shearX, p.shearX); mix(b.shearY, p.shearY);
+        // The turn nearest to the last one (at first: nearest to none, so the short way).
+        float turn = b.rotation - p.rotation;
+        turn -= std::round((turn - turns[i]) / 360) * 360;
+        turns[i] = turn;
+        b.rotation = p.rotation + turn * w;
+    }
+    for (size_t i = 0; i < slots.size(); i++) {
+        Slot& s = sk.slots[i];
+        const Slot& p = slots[i];
+        mix(s.color.r, p.color.r); mix(s.color.g, p.color.g); mix(s.color.b, p.color.b); mix(s.color.a, p.color.a);
+        mix(s.dark.r, p.dark.r); mix(s.dark.g, p.dark.g); mix(s.dark.b, p.dark.b);
+        if (s.attachment != p.attachment) continue;
+        const bool here = !s.deform.empty(), there = !p.deform.empty();
+        if (!here && !there) continue;
+        if (here && there && (s.deform.size() != p.deform.size() || s.deformFor != p.deformFor)) continue;
+        if (!here) { s.deform.assign(p.deform.size(), 0.0f); s.deformFor = p.deformFor; } // no deform is a deform of zeros
+        for (size_t k = 0; k < s.deform.size(); k++) mix(s.deform[k], there ? p.deform[k] : 0.0f);
+    }
+    for (size_t i = 0; i < ik.size(); i++) { mix(sk.ik[i].mix, ik[i].mix); mix(sk.ik[i].softness, ik[i].softness); }
+    for (size_t i = 0; i < transforms.size(); i++) {
+        TransformConstraint& c = sk.transforms[i];
+        const TransformConstraint& p = transforms[i];
+        mix(c.mixRotate, p.mixRotate); mix(c.mixX, p.mixX); mix(c.mixY, p.mixY);
+        mix(c.mixScaleX, p.mixScaleX); mix(c.mixScaleY, p.mixScaleY); mix(c.mixShearY, p.mixShearY);
+    }
+    for (size_t i = 0; i < paths.size(); i++) {
+        PathConstraint& c = sk.paths[i];
+        mix(c.position, paths[i].position); mix(c.spacing, paths[i].spacing);
+        mix(c.mixRotate, paths[i].mixRotate); mix(c.mixX, paths[i].mixX); mix(c.mixY, paths[i].mixY);
+    }
+    for (size_t i = 0; i < physics.size(); i++) {
+        PhysicsConstraint& c = sk.physics[i];
+        const PhysicsConstraint& p = physics[i];
+        mix(c.inertia, p.inertia); mix(c.strength, p.strength); mix(c.damping, p.damping); mix(c.massInverse, p.massInverse);
+        mix(c.wind, p.wind); mix(c.gravity, p.gravity); mix(c.mix, p.mix);
+        c.reset = c.reset || p.reset;
+    }
+    for (size_t i = 0; i < sliders.size(); i++) { mix(sk.sliders[i].time, sliders[i].time); mix(sk.sliders[i].mix, sliders[i].mix); }
 }
 
 } // namespace osteon
