@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <exception>
 #include <new>
+#ifdef __SANITIZE_ADDRESS__
+#include <sanitizer/asan_interface.h>
+#endif
 
 namespace osteon {
 
@@ -12,6 +15,16 @@ static double nowMs() {
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&t);
     return t.QuadPart * 1000.0 / f.QuadPart;
+}
+
+// AddressSanitizer does not know fibers: after an exception its marks stay on the fiber's stack, and the next thread that
+// Windows gives the same memory would be reported. The marks are cleared before the stack is freed.
+static void clearStackMarks() {
+#ifdef __SANITIZE_ADDRESS__
+    ULONG_PTR low = 0, high = 0;
+    GetCurrentThreadStackLimits(&low, &high);
+    __asan_unpoison_memory_region((void*)low, high - low);
+#endif
 }
 
 ExportJob::~ExportJob() { if (fiber_) DeleteFiber(fiber_); }
@@ -52,6 +65,7 @@ void __stdcall ExportJob::entry(void* self) {
     }
     job.progress_ = 1;
     job.running_ = false;
+    clearStackMarks();
     SwitchToFiber(job.main_); // step() deletes this fiber
 }
 
