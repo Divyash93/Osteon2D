@@ -24,27 +24,38 @@ std::vector<int> triangulateMesh(const std::vector<float>& points, int hullCount
 float polygonArea(const std::vector<float>& polygon);
 bool pointInPolygon(const std::vector<float>& polygon, float x, float y);
 
-// ---- Image hull ---------------------------------------------------------------------------
+// ---- Image outline (Trace.cpp) --------------------------------------------------------------
+// Pixel coordinates (x right, y down); outlines and hulls have positive polygonArea (clockwise on screen).
 
-/**
- * Traces the outline of the largest 8-connected component of pixels with alpha > threshold,
- * simplifies it (Douglas-Peucker) to at most maxVertices and offsets it outward by padding.
- * Pixel coordinates (x right, y down); output has positive polygonArea (clockwise on screen).
- */
+/** The exact pixel edge of every separate shape with alpha > threshold, largest first (tiny specks left out). */
+std::vector<std::vector<float>> imageOutlines(const uint8_t* rgba, int w, int h, int alphaThreshold);
+
+/** One edge round the whole image: separate shapes are joined by thin bridges where they are closest. Reading the
+ *  pixels is the slow part of a trace, so keep the result to trace again with other options (hullFromOutline). */
+std::vector<float> joinedOutline(const uint8_t* rgba, int w, int h, int alphaThreshold);
+
+/** Leaves out the points that are within `tolerance` pixels of the line without them, down to at most maxPoints. */
+std::vector<float> simplifyOutline(const std::vector<float>& outline, float tolerance, int maxPoints);
+
+/** The outline of the largest shape with at most maxVertices points, moved outward by padding. */
 std::vector<float> traceHull(const uint8_t* rgba, int w, int h, int alphaThreshold, int maxVertices, float padding);
 
 /** Trace settings, as Spine's Mesh Tools: Detail, Concavity and Refinement run 0-100. */
 struct TraceOptions {
-    float detail = 20;       // how many vertices the hull gets (traceVertexBudget)
+    float detail = 60;       // how closely the hull follows the outline (traceTolerance, traceVertexBudget)
     float concavity = 50;    // priority for vertices in concave areas of the outline
     float refinement = 50;   // effort spent sliding vertices to hug the outline
     int alphaThreshold = 8;  // pixels with alpha <= this are ignored
-    float padding = 0;       // pixels between the image and the hull
+    float padding = 1;       // pixels between the image and the hull (the soft edge of the art stays inside)
     float uniform = 0.3f;    // subdivides long hull edges for more even spacing (0 = off)
     int seed = 0;            // Refresh: a different seed gives slightly different results
 };
-/** The vertex count Detail aims for. */
+/** The most vertices Detail allows (Uniform adds more). */
 int traceVertexBudget(float detail);
+/** How far, in pixels, the hull may be from the outline of a shape of this size (the diagonal of its bounds). */
+float traceTolerance(float detail, float size);
+/** The hull of an outline from joinedOutline. It never crosses itself. */
+std::vector<float> hullFromOutline(const std::vector<float>& outline, const TraceOptions& options);
 std::vector<float> traceHull(const uint8_t* rgba, int w, int h, const TraceOptions& options);
 
 /** Grid points (spacing apart) strictly inside the hull and at least spacing/2 from its edges. */

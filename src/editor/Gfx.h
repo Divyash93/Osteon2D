@@ -13,7 +13,10 @@ struct Image {
     int w = 0, h = 0;
     std::vector<uint8_t> rgba; // straight alpha, kept for hull tracing and packing
     ID3D11ShaderResourceView* srv = nullptr;
-    ~Image() { if (srv) srv->Release(); }
+    ID3D11ShaderResourceView* glow = nullptr; // for outlines, made when first needed: where its see-through areas are a glow
+    unsigned id = 0;           // new for every load, so what was worked out from the pixels can tell they changed
+    int64_t stamp = 0, bytes = 0; // the file when it was read (time and size)
+    ~Image() { if (srv) srv->Release(); if (glow) glow->Release(); }
 };
 
 // WIC helpers (paths are UTF-8).
@@ -66,7 +69,10 @@ public:
 
     /** Returns the cached image for an absolute file path (loads on first use; nullptr if missing). */
     Image* image(const std::string& path);
-    void reloadImages() { images.clear(); }
+    /** Reads several images at once, on several threads: opening a project does not wait for them one by one. */
+    void preload(const std::vector<std::string>& paths);
+    /** Reads images again whose file changed (or that were missing); the others stay loaded. */
+    void reloadImages();
 
     /** A shader-resource texture from straight-alpha RGBA (what ImGui expects); the caller releases it. */
     ID3D11ShaderResourceView* createTexture(int w, int h, const uint8_t* straightRgba);
@@ -77,6 +83,10 @@ public:
     void begin(RenderTarget& rt, float camX, float camY, float zoom, const RenderOptions& opt);
     /** `imagePath(attachment, sequenceIndex)` resolves an attachment's image file (-1 = setup frame). */
     void drawSkeleton(const Skeleton& sk, const std::function<std::string(const Attachment&, int)>& imagePath, const RenderOptions& opt);
+    /** An outline round the images of these slots, drawn from their own alpha over what is in the target. A hard edge gets
+     *  a crisp line `width` pixels wide just outside it, at any zoom; a soft edge (a glow) is tinted as softly as it fades. */
+    void drawOutline(const Skeleton& sk, const std::vector<int>& slots, const std::function<std::string(const Attachment&, int)>& imagePath,
+                     const Color& color, float width);
     /** One textured quad (corners in world units: bottom-left, top-left, top-right, bottom-right) at `alpha`. */
     void drawImage(ID3D11ShaderResourceView* srv, const float world[8], float alpha);
     void end();
@@ -91,18 +101,27 @@ private:
     void flush();
     void setBlend(BlendMode b);
     void drawBackground(const RenderOptions& opt);
+    /** The image a slot shows now, with its world vertices in `world`; nullptr when it shows none. */
+    Image* addImage(const std::string& path, std::unique_ptr<Image> img, const std::vector<uint8_t>& premultiplied);
+    Image* slotImage(const Skeleton& sk, int slot, const std::function<std::string(const Attachment&, int)>& imagePath,
+                     std::vector<float>& world, const Attachment*& geom);
+    void addSlotGeometry(const Attachment& geom, const std::vector<float>& world, uint32_t light, uint32_t dark);
 
     std::map<std::string, std::unique_ptr<Image>> images;
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader* ps = nullptr;
     ID3D11PixelShader* psChecker = nullptr;
     ID3D11PixelShader* psStencil = nullptr;
+    ID3D11PixelShader* psMask = nullptr, *psOutline = nullptr;
     ID3D11InputLayout* layout = nullptr;
     ID3D11Buffer* vb = nullptr;
     ID3D11Buffer* ib = nullptr;
     ID3D11Buffer* cb = nullptr;
     ID3D11BlendState* blends[4] = {};
     ID3D11BlendState* noColorWrite = nullptr;
+    ID3D11BlendState* blendMax = nullptr;
+    RenderTarget maskRT;   // drawOutline: where the edges of the outlined images are
+    float viewZoom = 1;
     ID3D11RasterizerState* raster = nullptr;
     ID3D11SamplerState* sampler = nullptr;
     ID3D11SamplerState* samplerPoint = nullptr;
@@ -114,6 +133,7 @@ private:
     ID3D11ShaderResourceView* batchTex = nullptr;
     BlendMode batchBlend = BlendMode::Normal;
     size_t vbCap = 0, ibCap = 0;
+    size_t vbPos = 0, ibPos = 0; // where the next batch goes
 };
 
 } // namespace osteon

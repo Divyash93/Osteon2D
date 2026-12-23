@@ -952,6 +952,7 @@ void Document::addRegionAttachment(int si, const std::string& image, Vec2 world,
     int w = 0, h = 0;
     if (!file.empty() && loadImageFileSize(file, w, h)) { a.width = (float)w; a.height = (float)h; }
     else { a.width = a.height = 64; }
+    if (data.slots[si].bone >= (int)sk.bones.size()) updatePose(); // a bone made just now
     const Bone& b = sk.bones[data.slots[si].bone];
     Vec2 l = b.worldToLocal(world);
     a.x = l.x; a.y = l.y;
@@ -1989,8 +1990,9 @@ std::string Document::imagePathFor(const Attachment& a, int sequenceIndex) const
 
 void Document::scanImages() {
     imageNames.clear();
+    imagesPartial = false;
     if (imagesDir.empty()) return;
-    for (auto& f : listFiles(imagesDir, {".png", ".jpg", ".jpeg", ".bmp"})) imageNames.push_back(stripExtension(f));
+    for (auto& f : listFiles(imagesDir, {".png", ".jpg", ".jpeg", ".bmp"}, 20000, 500, &imagesPartial)) imageNames.push_back(stripExtension(f));
 }
 
 void Document::newProject() {
@@ -2702,6 +2704,7 @@ int Document::importImagesAsSlots() {
         int si = createSlot(0, fileName(n));
         addRegionAttachment(si, n, {0, 0});
     }
+    updatePose(); // the new slots are in the pose at once: panels read it in the same frame
     return (int)missing.size();
 }
 
@@ -2741,6 +2744,7 @@ int Document::importImageFiles(const std::vector<std::string>& files, Vec2 at, s
         addRegionAttachment(last, n, at);
     }
     selection = {{SelType::Slot, last, ""}};
+    updatePose(); // the new slots are in the pose at once: panels read it in the same frame
     return (int)names.size();
 }
 

@@ -57,6 +57,9 @@ static bool createDevice(HWND hwnd) {
         hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &sd, &g_swap,
                                            &g_device, &got, &g_ctx);
     if (FAILED(hr)) return false;
+    // At most one finished picture waits for the screen (Windows allows three): what is dragged keeps up with the mouse.
+    IDXGIDevice1* dxgi = nullptr;
+    if (SUCCEEDED(g_device->QueryInterface(IID_PPV_ARGS(&dxgi)))) { dxgi->SetMaximumFrameLatency(1); dxgi->Release(); }
     createRenderTarget();
     return true;
 }
@@ -639,6 +642,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
     g_inStep = false;
     };
     bool running = true;
+    ULONGLONG lastInput = GetTickCount64();
     while (running) {
         if (!g_deferred.empty()) {
             std::vector<DeferredMsg> replay;
@@ -649,6 +653,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
         }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            lastInput = GetTickCount64();
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
             if (msg.message == WM_QUIT) running = false;
@@ -661,6 +666,9 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
             continue;
         }
         g_step();
+        // Nothing moves and nobody touched anything for a second: draw 10 times a second instead of 60 (the text cursor
+        // still blinks) and wake at once on the next mouse move or key.
+        if (!editor.animating() && GetTickCount64() - lastInput > 1000) MsgWaitForMultipleObjectsEx(0, nullptr, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
 
     g_step = nullptr;

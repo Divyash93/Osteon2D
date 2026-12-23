@@ -142,7 +142,8 @@ void Editor::treeView() {
         }
     }
     // Drag-and-drop in the tree: dropping on the top/bottom edge of a row places the item before/after it, on the
-    // middle reparents. Changes run after the tree is drawn, since they renumber bones and slots.
+    // middle reparents. Changes run after the tree is drawn, since they renumber (and move in memory) bones and slots;
+    // the same goes for what the right-click menus add.
     std::function<void()> deferredTreeAction;
     const ImGuiDragDropFlags previewDrop = ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
     auto dropZone = [&]() { // -1 = above the row, 0 = onto it, +1 = below it
@@ -243,7 +244,7 @@ void Editor::treeView() {
         }
         if (ImGui::BeginPopupContextItem()) {
             if (ImGui::MenuItem(tr("Rename"), "F2")) beginRename();
-            if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D")) doc.duplicateSelection();
+            if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D")) deferredTreeAction = [this] { doc.duplicateSelection(); };
             if (ImGui::MenuItem(tr("Delete"), "Del")) requestDelete();
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Set Parent"))) {
@@ -300,9 +301,9 @@ void Editor::treeView() {
                     setStatus("Click the new parent bone (Esc cancels)");
                 }
                 if (ImGui::MenuItem(tr("Rename"), "F2")) beginRename();
-                if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D")) doc.duplicateSelection();
+                if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D")) deferredTreeAction = [this] { doc.duplicateSelection(); };
                 if (ImGui::MenuItem(tr("Delete"), "Del")) requestDelete();
-                if (a->type == AttachmentType::Region && ImGui::MenuItem(tr("Convert to Mesh"))) doc.convertToMesh(si, n);
+                if (a->type == AttachmentType::Region && ImGui::MenuItem(tr("Convert to Mesh"))) deferredTreeAction = [this, si, n = n] { doc.convertToMesh(si, n); };
                 ImGui::EndPopup();
             }
         }
@@ -358,23 +359,25 @@ void Editor::treeView() {
                         if (p->IsDelivery()) deferredTreeAction = [this, from, bi]() { doc.reparentBones({from}, bi); };
                     }
                 }
-                if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("OSTEON_SLOT")) doc.reparentSlot(*(const int*)p->Data, bi);
+                if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("OSTEON_SLOT")) deferredTreeAction = [this, from = *(const int*)p->Data, bi] { doc.reparentSlot(from, bi); };
                 if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("OSTEON_IMAGE")) {
                     std::string img((const char*)p->Data, p->DataSize);
-                    doc.checkpoint("New slot");
-                    int si = doc.createSlot(bi, fileName(img));
-                    doc.updatePose();
-                    const Bone& bb = doc.sk.bones[bi];
-                    doc.addRegionAttachment(si, img, {bb.worldX, bb.worldY});
+                    deferredTreeAction = [this, bi, img] {
+                        doc.checkpoint("New slot");
+                        int si = doc.createSlot(bi, fileName(img));
+                        doc.updatePose();
+                        const Bone& bb = doc.sk.bones[bi];
+                        doc.addRegionAttachment(si, img, {bb.worldX, bb.worldY});
+                    };
                 }
                 ImGui::EndDragDropTarget();
             }
             if (ImGui::BeginPopupContextItem()) {
                 if (ImGui::MenuItem(tr("New Bone"))) {
-                    const Bone& rb = doc.sk.bones[bi];
-                    doc.createBone(bi, {rb.worldX, rb.worldY}, {rb.worldX + 50, rb.worldY});
+                    const Vec2 at{doc.sk.bones[bi].worldX, doc.sk.bones[bi].worldY};
+                    deferredTreeAction = [this, bi, at] { doc.createBone(bi, at, {at.x + 50, at.y}); };
                 }
-                if (ImGui::MenuItem(tr("New Slot"))) { doc.checkpoint("New slot"); doc.selection = {{SelType::Slot, doc.createSlot(bi, "slot"), ""}}; }
+                if (ImGui::MenuItem(tr("New Slot"))) deferredTreeAction = [this, bi] { doc.checkpoint("New slot"); doc.selection = {{SelType::Slot, doc.createSlot(bi, "slot"), ""}}; };
                 if (ImGui::BeginMenu(tr("New Constraint"))) {
                     std::vector<int> sel = doc.selectedBones();
                     if (ImGui::MenuItem(tr("IK (selected bones -> this target)"), nullptr, false, !sel.empty() && sel.size() <= 2))
@@ -386,7 +389,7 @@ void Editor::treeView() {
                 }
                 ImGui::Separator();
                 if (ImGui::MenuItem(tr("Rename"), "F2")) beginRename();
-                if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, bi > 0)) doc.duplicateSelection();
+                if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, bi > 0)) deferredTreeAction = [this] { doc.duplicateSelection(); };
                 if (ImGui::MenuItem(tr("Delete"), "Del", false, bi > 0)) requestDelete();
                 ImGui::EndPopup();
             }
@@ -481,8 +484,13 @@ void Editor::treeView() {
             if (doc.imagesDir.empty()) ImGui::TextDisabled(tr("No images folder. File > Set Images Folder..."));
             else ImGui::TextDisabled("%s", doc.imagesDir.c_str());
             if (ImGui::SmallButton(tr("Refresh"))) { doc.scanImages(); gfx.reloadImages(); }
-            for (auto& img : doc.imageNames) {
-                if (searching && !matches(img, filter)) continue;
+            if (doc.imagesPartial) ImGui::TextDisabled("%s", tr("Very large folder: only a part is listed."));
+            std::vector<const std::string*> rows;
+            for (auto& img : doc.imageNames) if (!searching || matches(img, filter)) rows.push_back(&img);
+            ImGuiListClipper clipper; // only the rows in view are drawn: a folder can hold thousands of images
+            clipper.Begin((int)rows.size());
+            while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
+                const std::string& img = *rows[row];
                 ImGui::Selectable(img.c_str(), doc.isSelected({SelType::Image, 0, img}));
                 if (ImGui::IsItemClicked()) doc.select({SelType::Image, 0, img});
                 if (ImGui::BeginDragDropSource()) {
@@ -2126,8 +2134,65 @@ static void setMeshHull(Attachment& a, const std::vector<float>& local, const st
     for (int h = 0; h < a.hullLength; h++) { a.edges.push_back(h); a.edges.push_back((h + 1) % a.hullLength); }
 }
 
+void Editor::hullStep() {
+    hullUndo.push_back(newHull);
+    hullRedo.clear();
+}
+
+void Editor::undo() {
+    if (drag.active) return; // finish the drag first: it would go on changing what was just undone
+    if (meshMode == MeshMode::New) {
+        if (!hullUndo.empty()) {
+            hullRedo.push_back(std::move(newHull));
+            newHull = std::move(hullUndo.back());
+            hullUndo.pop_back();
+            setStatus("Undo: " + std::to_string(newHull.size()) + " hull vertices placed");
+        } else { // nothing placed: undo New itself; the mesh is still as it was
+            meshFinishNew(false);
+            setStatus("Undo: New cancelled");
+        }
+        return;
+    }
+    const bool reopen = !closedHull.hull.empty() && doc.undoStack.size() == closedHull.depth && doc.undoLabel() == "New mesh";
+    doc.undo();
+    meshSelection.clear(); // the vertices are numbered differently now
+    if (!reopen) return;
+    const Attachment* a = selectedAttachment();
+    if (!a || a->type != AttachmentType::Mesh || !showMeshTools) return;
+    // newHullOn still names this mesh. The hull just closed opens again with every point still in place, so the next undo takes back only the last one.
+    meshMode = MeshMode::New;
+    newHull = closedHull.hull;
+    hullUndo = closedHull.steps;
+    hullRedo.clear();
+    setStatus("Undo: the hull is open again, " + std::to_string(newHull.size()) + " vertices placed");
+}
+
+void Editor::redo() {
+    if (drag.active) return;
+    if (meshMode == MeshMode::New && !hullRedo.empty()) {
+        hullUndo.push_back(std::move(newHull));
+        newHull = std::move(hullRedo.back());
+        hullRedo.pop_back();
+        return;
+    }
+    if (!doc.canRedo()) return;
+    if (meshMode == MeshMode::New) {
+        // Closing the hull again after undo opened it. A hull with other points in it is new work: never thrown away here.
+        const bool same = newHull.size() == closedHull.hull.size() &&
+                          std::equal(newHull.begin(), newHull.end(), closedHull.hull.begin(), [](Vec2 l, Vec2 r) { return l.x == r.x && l.y == r.y; });
+        if (!newHull.empty() && !same) return;
+        meshFinishNew(false);
+    }
+    doc.redo();
+    meshSelection.clear();
+}
+
 void Editor::meshBeginNew() {
     newHull.clear();
+    hullUndo.clear();
+    hullRedo.clear();
+    int si = -1;
+    if (const Attachment* a = selectedAttachment(&si)) newHullOn = std::to_string(si) + "/" + a->name;
     meshMode = MeshMode::New;
     meshSelection.clear();
     setStatus("New: click to place hull vertices, drag to move them. Click the first vertex or New again to finish (Esc cancels)");
@@ -2136,7 +2201,10 @@ void Editor::meshBeginNew() {
 void Editor::meshFinishNew(bool apply) {
     meshMode = apply ? MeshMode::Create : MeshMode::Modify; // Spine drops into Create once the new hull is closed
     std::vector<Vec2> pts = std::move(newHull);
+    std::vector<std::vector<Vec2>> steps = std::move(hullUndo);
     newHull.clear();
+    hullUndo.clear();
+    hullRedo.clear();
     if (!apply) return;
     int si = -1;
     Attachment* a = selectedAttachment(&si);
@@ -2159,8 +2227,8 @@ void Editor::meshFinishNew(bool apply) {
         uvs.push_back(clampf((float)(cy[0] * p.x + cy[1] * p.y + cy[2]), 0, 1));
     }
     setMeshHull(*a, local, uvs);
+    closedHull = {std::move(steps), pts, doc.undoStack.size()};
     meshSelection.clear();
-    traceLive = false;
     setStatus("New hull: " + std::to_string(pts.size()) + " vertices");
 }
 
@@ -2181,6 +2249,10 @@ void Editor::meshToolsView() {
     const bool isPath = a->type == AttachmentType::Path;
     bool setup = doc.mode == Mode::Setup;
     if (!isMesh && meshMode == MeshMode::New) { meshMode = MeshMode::Modify; newHull.clear(); }
+    if (meshMode == MeshMode::New && newHullOn != std::to_string(si) + "/" + a->name) { // its points belong to the other mesh
+        meshFinishNew(false);
+        setStatus("New cancelled: another mesh was selected");
+    }
     ImGui::Text("%s  %s", attachmentTypeName(a->type), a->name.c_str());
 
     // Layout follows Spine's Edit Mesh box: Modify/Create/Delete, then New/Reset/Generate/Trace, then the
@@ -2239,7 +2311,6 @@ void Editor::meshToolsView() {
         meshMode = MeshMode::Off;
         newHull.clear();
         meshSelection.clear();
-        traceLive = false;
         showMeshTools = false;
         meshTriangles = false; // after Apply only the dots show; Edit Mesh > Triangles brings the wireframe back
         setStatus("Mesh applied: drag its dots to deform it");
@@ -2256,7 +2327,13 @@ void Editor::meshToolsView() {
         auto runTrace = [&](bool fresh) {
             Image* im = gfx.image(doc.imagePathFor(*a));
             if (!im) { setStatus("Image not found"); return; }
-            std::vector<float> hull = traceHull(im->rgba.data(), im->w, im->h, trace);
+            // Reading the pixels is the slow part: it is only done again for another image or alpha threshold.
+            if (traceSource.image != im->id || traceSource.alpha != trace.alphaThreshold) {
+                traceSource.outline = joinedOutline(im->rgba.data(), im->w, im->h, trace.alphaThreshold);
+                traceSource.image = im->id;
+                traceSource.alpha = trace.alphaThreshold;
+            }
+            std::vector<float> hull = hullFromOutline(traceSource.outline, trace);
             if (hull.size() < 6) { setStatus("Trace failed (image fully transparent?)"); return; }
             if (fresh) doc.checkpoint("Trace mesh");
             a = selectedAttachment(&si);
@@ -2276,8 +2353,10 @@ void Editor::meshToolsView() {
                 local.push_back((float)(cy[0] * uu + cy[1] * vv + cy[2]));
             }
             setMeshHull(*a, local, uvs);
+            if (traceVerts.size() > 30) traceVerts.erase(traceVerts.begin());
+            traceVerts.push_back(a->vertices);
             meshSelection.clear();
-            traceLive = true;
+            doc.dirty = true;
             setStatus("Traced hull: " + std::to_string(a->hullLength) + " vertices");
         };
 
@@ -2292,10 +2371,14 @@ void Editor::meshToolsView() {
             if (ImGui::Button(tr("Cancel"))) { pendingWeightOp = 0; ImGui::CloseCurrentPopup(); }
             ImGui::EndPopup();
         }
+        // Another operation ends New: with an outline to work on, Generate and Grid use it; Reset and Trace replace it.
+        auto leaveNew = [&](bool useHull) { if (meshMode == MeshMode::New) meshFinishNew(useHull && newHull.size() >= 3); };
         auto weightGate = [&](int op, bool clicked) {
-            if (confirmed == op) return true;
+            if (confirmed == op || (clicked && !a->isWeighted())) {
+                if (op != 4) leaveNew(op == 1 || (op == 5 && gridKeepOutline));
+                return true;
+            }
             if (!clicked) return false;
-            if (!a->isWeighted()) return true;
             pendingWeightOp = op;
             ImGui::OpenPopup("Attachment weights");
             return false;
@@ -2319,7 +2402,6 @@ void Editor::meshToolsView() {
             meshImageCorners(*a, corners); // where the image really is, not a square around the bone
             setMeshHull(*a, std::vector<float>(corners, corners + 8), {0, 1, 0, 0, 1, 0, 1, 1});
             meshSelection.clear();
-            traceLive = false;
             setStatus("Mesh reset to its four corners");
         }
         ImGui::SameLine();
@@ -2338,7 +2420,6 @@ void Editor::meshToolsView() {
             }
             a->worldVerticesLength = (int)a->vertices.size();
             a->triangles = triangulateMesh(a->vertices, a->hullLength);
-            traceLive = false;
             setStatus("Generated " + std::to_string(added) + " vertices (" + std::to_string(a->vertexCount() - a->hullLength) + " inside the hull)");
         }
         ImGui::SameLine();
@@ -2368,15 +2449,16 @@ void Editor::meshToolsView() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Keeps the mesh's outline (from Trace or New) and puts the grid points inside it"));
         sameLineIfFits(110 * u);
         if (iconButton("##mSubdivide", Icon::Adjust, tr("Subdivide"), false, ImVec2(110 * u, bh), "Splits every triangle into four. Weights and deform keys are kept")) {
+            leaveNew(true);
+            a = selectedAttachment(&si);
             const std::string an = a->name;
             const bool ok = doc.subdivideMesh(si, an);
             a = selectedAttachment(&si);
             meshSelection.clear();
-            traceLive = false;
             setStatus(ok ? "Subdivided: " + std::to_string(a->vertexCount()) + " vertices" : "The mesh has too many vertices to subdivide again");
         }
         if (weightGate(5, makeGrid)) {
-            if (!gridLive) doc.checkpoint("Grid mesh");
+            if (!gridLive || !meshGesture) doc.checkpoint("Grid mesh"); // one step for each click or slider move
             a = selectedAttachment(&si);
             doc.dropMeshBindings(si, *a);
             const int cols = std::clamp(gridColumns, 1, 32), rows = std::clamp(gridRows, 1, 32); // a number still being typed can be out of range
@@ -2386,14 +2468,15 @@ void Editor::meshToolsView() {
                 gridMesh(*a, corners, cols, rows);
             }
             gridVerts = a->vertices;
+            meshGesture = true;
             meshSelection.clear();
-            traceLive = false;
+            doc.dirty = true;
             setStatus("Grid mesh: " + std::to_string(a->vertexCount()) + " vertices");
         }
         ImGui::SeparatorText(tr("Trace"));
 
         // Trace settings; after a Trace they re-trace live.
-        if (traceLive && (selectedAttachment(&si) == nullptr || !a)) traceLive = false;
+        const bool traceLive = meshMode != MeshMode::New && std::find(traceVerts.begin(), traceVerts.end(), a->vertices) != traceVerts.end(); // edited, undone or another mesh: no longer the trace
         bool changed = false;
         ImGui::PushItemWidth(-90 * u);
         changed |= sliderFloat("Detail", &trace.detail, 0, 100, "%.0f");
@@ -2409,8 +2492,9 @@ void Editor::meshToolsView() {
         changed |= sliderFloat("Padding", &trace.padding, 0, 30, "%.1f px");
         if (sliderHovered()) ImGui::SetTooltip(tr("Space between the image and the hull"));
         ImGui::PopItemWidth();
-        if (iconButton("##mRefresh", Icon::Sync, tr("Refresh"), false, ImVec2(-1, bh), "Trace again with the same settings: the result differs slightly each time")) { trace.seed++; runTrace(!traceLive); refresh = true; }
-        if (!refresh && traceLive && changed) runTrace(false);
+        if (iconButton("##mRefresh", Icon::Sync, tr("Refresh"), false, ImVec2(-1, bh), "Trace again with the same settings: the result differs slightly each time")) { trace.seed++; leaveNew(false); runTrace(true); refresh = true; }
+        if (!refresh && traceLive && changed) { runTrace(!meshGesture); meshGesture = true; } // one undo step for each slider move
+        if (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) meshGesture = false;
     } else if (!setup) {
         ImGui::Separator();
         ImGui::TextDisabled(tr("Animate mode: dragging a vertex keys a deform."));

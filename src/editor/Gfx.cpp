@@ -4,9 +4,14 @@
 #include "SizeLimits.h"
 #include "Geometry.h"
 #include "Util.h"
+#include <atomic>
+#include <thread>
+#include <memory>
+#include <cfloat>
 #include <d3dcompiler.h>
 #include <wincodec.h>
 #include <propvarutil.h>
+#include <filesystem>
 
 namespace osteon {
 
@@ -241,6 +246,7 @@ cbuffer View : register(b0) { float4 cam; float4 size; float4 bgA; float4 bgB; }
 struct VSIn { float2 pos : POSITION; float2 uv : TEXCOORD0; float4 light : COLOR0; float4 dark : COLOR1; };
 struct PSIn { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float4 light : COLOR0; float4 dark : COLOR1; };
 Texture2D tex : register(t0);
+Texture2D glowMap : register(t1); // ps_mask: 0 in the even see-through areas of the image, else 1
 SamplerState smp : register(s0);
 SamplerState smpPoint : register(s1);
 PSIn vs_main(VSIn i) {
@@ -273,6 +279,53 @@ float4 ps_checker(PSIn i) : SV_TARGET {
   return fmod(abs(c.x + c.y), 2.0) < 1.0 ? bgA : bgB;
 }
 float4 ps_stencil(PSIn i) : SV_TARGET { return float4(0, 0, 0, 0); }
+
+// ---- outlines ----
+static const float2 ring[8] = { float2(1, 0), float2(0.7071, 0.7071), float2(0, 1), float2(-0.7071, 0.7071),
+                                float2(-1, 0), float2(-0.7071, -0.7071), float2(0, -1), float2(0.7071, -0.7071) };
+float alphaAt(float2 uv) { // outside the image there is nothing
+  float2 inside = step(0, uv) * step(uv, 1);
+  return tex.Sample(smp, uv).a * inside.x * inside.y;
+}
+// What the outline pass needs to know of each pixel: r = the solid side of a hard edge, g = solid, b = glow, a = drawn.
+// Hard or soft is judged in the image's own pixels, so it does not change with the zoom.
+float4 ps_mask(PSIn i) : SV_TARGET {
+  float w, h;
+  tex.GetDimensions(w, h);
+  float2 s = max(2.0 / float2(w, h), 1.5 * fwidth(i.uv));
+  float a = alphaAt(i.uv);
+  float lo1 = a, hi1 = a, lo2 = a, hi2 = a;
+  [unroll] for (int k = 0; k < 8; k++) {
+    float n = alphaAt(i.uv + ring[k] * s), m = alphaAt(i.uv + ring[k] * s * 3);
+    lo1 = min(lo1, n); hi1 = max(hi1, n);
+    lo2 = min(lo2, m); hi2 = max(hi2, m);
+  }
+  float near = hi1 - lo1, wide = max(hi1, hi2) - min(lo1, lo2);
+  // Hard: nearly all of the change happens within two pixels, and it goes down to (almost) nothing.
+  float hard = smoothstep(0.45, 0.7, near / max(wide, 0.001)) * smoothstep(0.02, 0.06, near) * smoothstep(0.82, 0.94, 1 - lo1 / max(hi1, 0.001));
+  float crisp = saturate((a - hi1 * 0.5) / max(fwidth(a), 0.02) + 0.5);
+  float solid = lerp(smoothstep(0.03, 0.25, a), crisp, hard);
+  float glow = (1 - hard) * glowMap.Sample(smp, i.uv).r * smoothstep(0.97, 0.75, a) * saturate(a * 1.7);
+  return float4(solid * hard, solid, glow, 1);
+}
+// uv.x = line width in pixels. tex = the mask, as large as the target.
+float4 ps_outline(PSIn i) : SV_TARGET {
+  float4 c = tex.SampleLevel(smp, i.pos.xy / size.xy, 0);
+  float edge = 0, around = 0;
+  [unroll] for (int k = 0; k < 16; k++) {
+    float2 d;
+    sincos(k * 0.3926991, d.y, d.x);
+    float4 m = tex.SampleLevel(smp, (i.pos.xy + d * i.uv.x) / size.xy, 0);
+    float4 n = tex.SampleLevel(smp, (i.pos.xy + d * i.uv.x * 0.5) / size.xy, 0);
+    float4 o = tex.SampleLevel(smp, (i.pos.xy + d * (i.uv.x + 1.2)) / size.xy, 0);
+    // A mesh or image that ends in the middle of the art has its edge there too.
+    edge = max(edge, max(max(m.r, m.g * (1 - c.a)), max(n.r, n.g * (1 - c.a))));
+    around = max(around, max(o.r, o.g * (1 - c.a)));
+  }
+  float a = max(saturate(edge * 1.3) * (1 - c.g), c.b) * i.light.a;
+  float shade = saturate(around) * (1 - c.g) * 0.35 * (1 - a); // a thin dark rim, so a white line shows on white art
+  return float4(i.light.rgb * a, a + shade);
+}
 )";
 
 static ID3DBlob* compile(const char* entry, const char* target) {
@@ -292,7 +345,12 @@ bool Gfx::init(ID3D11Device* dev, ID3D11DeviceContext* c) {
     ID3DBlob* psb = compile("ps_main", "ps_4_0");
     ID3DBlob* pcb = compile("ps_checker", "ps_4_0");
     ID3DBlob* psb2 = compile("ps_stencil", "ps_4_0");
-    if (!vsb || !psb || !pcb || !psb2) return false;
+    ID3DBlob* pmb = compile("ps_mask", "ps_4_0");
+    ID3DBlob* pob = compile("ps_outline", "ps_4_0");
+    if (!vsb || !psb || !pcb || !psb2 || !pmb || !pob) return false;
+    device->CreatePixelShader(pmb->GetBufferPointer(), pmb->GetBufferSize(), nullptr, &psMask);
+    device->CreatePixelShader(pob->GetBufferPointer(), pob->GetBufferSize(), nullptr, &psOutline);
+    pmb->Release(); pob->Release();
     device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs);
     device->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps);
     device->CreatePixelShader(pcb->GetBufferPointer(), pcb->GetBufferSize(), nullptr, &psChecker);
@@ -329,6 +387,13 @@ bool Gfx::init(ID3D11Device* dev, ID3D11DeviceContext* c) {
     D3D11_BLEND_DESC nb = {};
     nb.RenderTarget[0].RenderTargetWriteMask = 0;
     device->CreateBlendState(&nb, &noColorWrite);
+    D3D11_BLEND_DESC mb = {}; // the mask keeps the strongest value where triangles overlap
+    auto& mt = mb.RenderTarget[0];
+    mt.BlendEnable = TRUE;
+    mt.SrcBlend = mt.DestBlend = mt.SrcBlendAlpha = mt.DestBlendAlpha = D3D11_BLEND_ONE;
+    mt.BlendOp = mt.BlendOpAlpha = D3D11_BLEND_OP_MAX;
+    mt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    device->CreateBlendState(&mb, &blendMax);
 
     D3D11_RASTERIZER_DESC rd = {};
     rd.FillMode = D3D11_FILL_SOLID;
@@ -373,6 +438,8 @@ bool Gfx::init(ID3D11Device* dev, ID3D11DeviceContext* c) {
 
 void Gfx::shutdown() {
     images.clear();
+    maskRT.release();
+    safeRelease(psMask); safeRelease(psOutline); safeRelease(blendMax);
     safeRelease(vs); safeRelease(ps); safeRelease(psChecker); safeRelease(psStencil); safeRelease(layout);
     safeRelease(vb); safeRelease(ib); safeRelease(cb);
     vbCap = ibCap = 0; // remade on the next flush (after a graphics card reset, on the new device)
@@ -398,20 +465,79 @@ ID3D11ShaderResourceView* Gfx::createTexture(int w, int h, const uint8_t* straig
     return srv;
 }
 
+static void fileState(const std::string& path, int64_t& stamp, int64_t& bytes) {
+    std::error_code ec;
+    const std::filesystem::path p(widen(path));
+    const auto t = std::filesystem::last_write_time(p, ec);
+    stamp = ec ? 0 : (int64_t)t.time_since_epoch().count();
+    const auto n = std::filesystem::file_size(p, ec);
+    bytes = ec ? 0 : (int64_t)n;
+}
+
+void Gfx::reloadImages() {
+    for (auto it = images.begin(); it != images.end();) {
+        int64_t stamp = 0, bytes = 0;
+        if (it->second) fileState(it->first, stamp, bytes);
+        if (it->second && stamp && stamp == it->second->stamp && bytes == it->second->bytes) ++it;
+        else it = images.erase(it);
+    }
+}
+
+// Reads an image and makes its premultiplied copy for the graphics card (safe on any thread once wic() exists).
+static bool readImage(const std::string& path, Image& img, std::vector<uint8_t>& pm) {
+    fileState(path, img.stamp, img.bytes); // before reading: a file saved meanwhile counts as changed
+    if (!loadImageFile(path, img.w, img.h, img.rgba)) return false;
+    pm = img.rgba;
+    for (size_t i = 0; i < pm.size(); i += 4) {
+        uint32_t a = pm[i + 3];
+        if (a == 255) continue;
+        pm[i] = (uint8_t)(pm[i] * a / 255); pm[i + 1] = (uint8_t)(pm[i + 1] * a / 255); pm[i + 2] = (uint8_t)(pm[i + 2] * a / 255);
+    }
+    return true;
+}
+
+void Gfx::preload(const std::vector<std::string>& paths) {
+    struct Job { std::string path; std::unique_ptr<Image> img = std::make_unique<Image>(); std::vector<uint8_t> pm; bool ok = false; };
+    std::vector<Job> jobs;
+    for (const std::string& p : paths)
+        if (!p.empty() && !images.count(p) && std::none_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.path == p; })) jobs.emplace_back().path = p;
+    if (jobs.size() < 2 || !wic()) return; // image() reads a single one just as fast
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (size_t k; (k = next++) < jobs.size();) {
+            try { jobs[k].ok = readImage(jobs[k].path, *jobs[k].img, jobs[k].pm); } catch (const std::exception&) { jobs[k].ok = false; } // image() tries again and says why
+        }
+    };
+    std::vector<std::thread> threads;
+    const size_t count = std::min<size_t>({jobs.size(), std::max(1u, std::thread::hardware_concurrency()), 8});
+    for (size_t t = 1; t < count; t++)
+        threads.emplace_back([&] {
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            work();
+            if (SUCCEEDED(com)) CoUninitialize();
+        });
+    work();
+    for (std::thread& t : threads) t.join();
+    for (Job& j : jobs)
+        if (j.ok) addImage(j.path, std::move(j.img), j.pm);
+}
+
 Image* Gfx::image(const std::string& path) {
     auto it = images.find(path);
     if (it != images.end()) return it->second.get();
     auto img = std::make_unique<Image>();
-    if (!loadImageFile(path, img->w, img->h, img->rgba)) {
+    std::vector<uint8_t> pm;
+    if (!readImage(path, *img, pm)) {
         images[path] = nullptr;
         return nullptr;
     }
-    // Upload premultiplied, with mips for smooth zoomed-out display.
-    std::vector<uint8_t> pm(img->rgba);
-    for (size_t i = 0; i < pm.size(); i += 4) {
-        uint32_t a = pm[i + 3];
-        pm[i] = (uint8_t)(pm[i] * a / 255); pm[i + 1] = (uint8_t)(pm[i + 1] * a / 255); pm[i + 2] = (uint8_t)(pm[i + 2] * a / 255);
-    }
+    return addImage(path, std::move(img), pm);
+}
+
+// Uploads with mips for smooth zoomed-out display.
+Image* Gfx::addImage(const std::string& path, std::unique_ptr<Image> img, const std::vector<uint8_t>& pm) {
+    static unsigned nextId = 0;
+    img->id = ++nextId;
     D3D11_TEXTURE2D_DESC td = {};
     td.Width = img->w; td.Height = img->h; td.MipLevels = 0; td.ArraySize = 1;
     td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
@@ -454,6 +580,7 @@ bool Gfx::ensureTarget(RenderTarget& rt, int w, int h) {
 
 void Gfx::begin(RenderTarget& rt, float camX, float camY, float zoom, const RenderOptions& opt) {
     current = &rt;
+    viewZoom = zoom;
     float clear[4] = {0, 0, 0, 0};
     if (!rt.rtv || !rt.dsv) { current = nullptr; return; } // the target could not be made: draw nothing
     ctx->ClearRenderTargetView(rt.rtv, clear);
@@ -502,44 +629,161 @@ void Gfx::setBlend(BlendMode b) {
 
 void Gfx::flush() {
     if (indices.empty()) return;
-    if (verts.size() > vbCap) {
-        safeRelease(vb);
-        vbCap = verts.size() * 2;
-        D3D11_BUFFER_DESC bd = {};
-        bd.ByteWidth = (UINT)(vbCap * sizeof(Vertex));
-        bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        device->CreateBuffer(&bd, nullptr, &vb);
-    }
-    if (indices.size() > ibCap) {
-        safeRelease(ib);
-        ibCap = indices.size() * 2;
-        D3D11_BUFFER_DESC bd = {};
-        bd.ByteWidth = (UINT)(ibCap * 4);
-        bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_INDEX_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        device->CreateBuffer(&bd, nullptr, &ib);
-    }
-    D3D11_MAPPED_SUBRESOURCE m;
+    // Batches are written one after another into the buffers, and only a full buffer is started again (discarded): a
+    // discard for each small batch makes the driver keep many copies, and wait for the graphics card when it runs out.
+    auto room = [&](ID3D11Buffer*& buf, size_t& cap, size_t& pos, size_t need, size_t itemSize, UINT bind) {
+        if (need > cap) {
+            safeRelease(buf);
+            cap = std::max<size_t>(need * 2, 32768);
+            pos = 0;
+            D3D11_BUFFER_DESC bd = {};
+            bd.ByteWidth = (UINT)(cap * itemSize);
+            bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = bind; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            device->CreateBuffer(&bd, nullptr, &buf);
+        }
+        if (pos + need > cap) pos = 0;
+    };
+    room(vb, vbCap, vbPos, verts.size(), sizeof(Vertex), D3D11_BIND_VERTEX_BUFFER);
+    room(ib, ibCap, ibPos, indices.size(), 4, D3D11_BIND_INDEX_BUFFER);
+    auto write = [&](ID3D11Buffer* buf, size_t pos, const void* data, size_t count, size_t itemSize) {
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(ctx->Map(buf, 0, pos ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
+        memcpy((uint8_t*)m.pData + pos * itemSize, data, count * itemSize);
+        ctx->Unmap(buf, 0);
+        return true;
+    };
     // A buffer that could not be made or mapped (out of video memory, a lost device): skip this batch, never write
     // through a null pointer. A lost device is noticed at Present and everything is remade.
-    if (!vb || !ib || FAILED(ctx->Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+    if (!vb || !ib || !write(vb, vbPos, verts.data(), verts.size(), sizeof(Vertex)) || !write(ib, ibPos, indices.data(), indices.size(), 4)) {
         if (!vb || !ib) { safeRelease(vb); safeRelease(ib); vbCap = ibCap = 0; }
         verts.clear();
         indices.clear();
         return;
     }
-    memcpy(m.pData, verts.data(), verts.size() * sizeof(Vertex));
-    ctx->Unmap(vb, 0);
-    if (FAILED(ctx->Map(ib, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { verts.clear(); indices.clear(); return; }
-    memcpy(m.pData, indices.data(), indices.size() * 4);
-    ctx->Unmap(ib, 0);
     UINT stride = sizeof(Vertex), offset = 0;
     ctx->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
     ctx->IASetIndexBuffer(ib, DXGI_FORMAT_R32_UINT, 0);
     ID3D11ShaderResourceView* srv = batchTex ? batchTex : whiteSrv;
     ctx->PSSetShaderResources(0, 1, &srv);
-    ctx->DrawIndexed((UINT)indices.size(), 0, 0);
+    ctx->DrawIndexed((UINT)indices.size(), (UINT)ibPos, (INT)vbPos);
+    vbPos += verts.size();
+    ibPos += indices.size();
     verts.clear();
     indices.clear();
+}
+
+Image* Gfx::slotImage(const Skeleton& sk, int si, const std::function<std::string(const Attachment&, int)>& imagePath,
+                      std::vector<float>& world, const Attachment*& geom) {
+    const Slot& slot = sk.slots[si];
+    const Attachment* att = sk.attachmentFor(slot);
+    if (!att || (att->type != AttachmentType::Region && att->type != AttachmentType::Mesh && att->type != AttachmentType::LinkedMesh)) return nullptr;
+    geom = att;
+    if (att->type == AttachmentType::LinkedMesh)
+        geom = sk.data->findAttachment(att->parentSkin.empty() ? 0 : sk.data->findSkin(att->parentSkin), si, att->parentMesh);
+    Image* img = geom ? image(imagePath(*att, slot.sequenceIndex)) : nullptr;
+    return img && img->srv && sk.worldVertices(slot, *att, world) ? img : nullptr;
+}
+
+void Gfx::addSlotGeometry(const Attachment& geom, const std::vector<float>& world, uint32_t light, uint32_t dark) {
+    const uint32_t base = (uint32_t)verts.size();
+    if (geom.type == AttachmentType::Region) {
+        const float uv[8] = {0, 1, 0, 0, 1, 0, 1, 1};
+        for (int i = 0; i < 4; i++) verts.push_back({world[i * 2], world[i * 2 + 1], uv[i * 2], uv[i * 2 + 1], light, dark});
+        for (int t : {0, 1, 2, 2, 3, 0}) indices.push_back(base + t);
+    } else {
+        for (size_t i = 0; i + 1 < world.size() && i + 1 < geom.uvs.size(); i += 2)
+            verts.push_back({world[i], world[i + 1], geom.uvs[i], geom.uvs[i + 1], light, dark});
+        for (int t : geom.triangles) indices.push_back(base + t);
+    }
+}
+
+// A see-through area is a glow when its alpha varies, and glass or a flat shadow when it is even: only the first is tinted by
+// an outline. Decided for each connected area as a whole, so a glow never gets holes where it happens to be flat.
+static std::vector<uint8_t> glowAreas(const Image& im, int& w, int& h) {
+    const int step = std::max(1, (std::max(im.w, im.h) + 1023) / 1024); // a coarse look is enough, and quick on big images
+    w = (im.w + step - 1) / step; h = (im.h + step - 1) / step;
+    auto alpha = [&](int i) { return im.rgba[((size_t)(i / w * step) * im.w + (size_t)(i % w) * step) * 4 + 3]; };
+    std::vector<uint8_t> out((size_t)w * h * 4, 255);
+    std::vector<char> seen((size_t)w * h, 0);
+    std::vector<int> area;
+    for (int first = 0; first < w * h; first++) {
+        auto visit = [&](int i) {
+            const int a = alpha(i);
+            if (seen[i] || a < 8 || a > 247) return;
+            seen[i] = 1;
+            area.push_back(i);
+        };
+        area.clear();
+        visit(first);
+        if (area.empty()) continue;
+        int count[256] = {};
+        for (size_t k = 0; k < area.size(); k++) {
+            const int i = area[k], x = i % w;
+            count[alpha(i)]++;
+            if (x > 0) visit(i - 1);
+            if (x + 1 < w) visit(i + 1);
+            if (i >= w) visit(i - w);
+            if (i + w < w * h) visit(i + w);
+        }
+        int most = 0; // the most pixels within a narrow band of alpha
+        for (int a = 0, sum = 0; a < 256; a++) {
+            sum += count[a] - (a >= 13 ? count[a - 13] : 0);
+            most = std::max(most, sum);
+        }
+        if (most * 5 >= (int)area.size() * 3)
+            for (int i : area) out[(size_t)i * 4] = 0;
+    }
+    return out;
+}
+
+void Gfx::drawOutline(const Skeleton& sk, const std::vector<int>& slots, const std::function<std::string(const Attachment&, int)>& imagePath,
+                      const Color& color, float width) {
+    if (!current || slots.empty()) return;
+    flush();
+    RenderTarget& target = *current;
+    if (!ensureTarget(maskRT, target.w, target.h)) return;
+    const float none[4] = {0, 0, 0, 0};
+    ctx->ClearRenderTargetView(maskRT.rtv, none);
+    ctx->OMSetRenderTargets(1, &maskRT.rtv, nullptr);
+    ctx->OMSetDepthStencilState(dsOff, 0);
+    ctx->OMSetBlendState(blendMax, none, 0xffffffff);
+    ctx->PSSetShader(psMask, nullptr, 0);
+    float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+    std::vector<float> world;
+    for (int si : slots) {
+        const Attachment* geom = nullptr;
+        if (si < 0 || si >= (int)sk.slots.size() || !sk.bones[sk.slots[si].bone].active) continue;
+        Image* img = slotImage(sk, si, imagePath, world, geom);
+        if (!img) continue;
+        if (!img->glow) {
+            int w = 0, h = 0;
+            const std::vector<uint8_t> areas = glowAreas(*img, w, h);
+            img->glow = createTexture(w, h, areas.data());
+        }
+        ID3D11ShaderResourceView* glow = img->glow ? img->glow : whiteSrv;
+        ctx->PSSetShaderResources(1, 1, &glow);
+        batchTex = img->srv;
+        addSlotGeometry(*geom, world, 0xffffffff, 0);
+        for (const Vertex& v : verts) { x0 = std::min(x0, v.x); x1 = std::max(x1, v.x); y0 = std::min(y0, v.y); y1 = std::max(y1, v.y); }
+        flush();
+    }
+    ctx->OMSetRenderTargets(1, &target.rtv, target.dsv);
+    setBlend(BlendMode::Normal);
+    if (x0 <= x1 && y0 <= y1) { // only round the images: the rest of the target has no outline
+        const float m = (width + 3) / viewZoom;
+        x0 -= m; y0 -= m; x1 += m; y1 += m;
+        const uint32_t c = color.toABGR();
+        verts = {{x0, y0, width, 0, c, 0}, {x0, y1, width, 0, c, 0}, {x1, y1, width, 0, c, 0}, {x1, y0, width, 0, c, 0}};
+        indices = {0, 1, 2, 2, 3, 0};
+        ctx->PSSetShader(psOutline, nullptr, 0);
+        batchTex = maskRT.srv;
+        flush();
+    }
+    ID3D11ShaderResourceView* unbind[2] = {};
+    ctx->PSSetShaderResources(0, 2, unbind); // the mask is drawn into again next time
+    ctx->PSSetShader(ps, nullptr, 0);
+    batchTex = nullptr;
+    batchBlend = BlendMode::Normal;
 }
 
 void Gfx::drawSkeleton(const Skeleton& sk, const std::function<std::string(const Attachment&, int)>& imagePath, const RenderOptions& opt) {
@@ -578,13 +822,8 @@ void Gfx::drawSkeleton(const Skeleton& sk, const std::function<std::string(const
             continue;
         }
         if (att && (att->type == AttachmentType::Region || att->type == AttachmentType::Mesh || att->type == AttachmentType::LinkedMesh)) {
-            const Attachment* geom = att;
-            if (att->type == AttachmentType::LinkedMesh) {
-                int ps2 = att->parentSkin.empty() ? 0 : sk.data->findSkin(att->parentSkin);
-                geom = sk.data->findAttachment(ps2, si, att->parentMesh);
-            }
-            Image* img = geom ? image(imagePath(*att, slot.sequenceIndex)) : nullptr;
-            if (img && img->srv && sk.worldVertices(slot, *att, world)) {
+            const Attachment* geom = nullptr;
+            if (Image* img = slotImage(sk, si, imagePath, world, geom)) {
                 const SlotData& sd = sk.data->slots[si];
                 BlendMode blend = sd.blend;
                 if (img->srv != batchTex || blend != batchBlend) {
@@ -596,16 +835,7 @@ void Gfx::drawSkeleton(const Skeleton& sk, const std::function<std::string(const
                 light.a *= opt.alphaScale;
                 uint32_t lc = light.toABGR();
                 uint32_t dc = slot.hasDark ? Color(slot.dark.r, slot.dark.g, slot.dark.b, 1).toABGR() : 0;
-                uint32_t base = (uint32_t)verts.size();
-                if (att->type == AttachmentType::Region) {
-                    const float uv[8] = {0, 1, 0, 0, 1, 0, 1, 1};
-                    for (int i = 0; i < 4; i++) verts.push_back({world[i * 2], world[i * 2 + 1], uv[i * 2], uv[i * 2 + 1], lc, dc});
-                    for (int t : {0, 1, 2, 2, 3, 0}) indices.push_back(base + t);
-                } else {
-                    for (size_t i = 0; i + 1 < world.size() && i + 1 < geom->uvs.size(); i += 2)
-                        verts.push_back({world[i], world[i + 1], geom->uvs[i], geom->uvs[i + 1], lc, dc});
-                    for (int t : geom->triangles) indices.push_back(base + t);
-                }
+                addSlotGeometry(*geom, world, lc, dc);
             }
         }
         if (clipping && si == clipEnd) endClip();

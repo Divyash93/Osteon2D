@@ -111,9 +111,9 @@ struct TriMesh {
     std::vector<std::array<int, 3>> tris;
     std::map<std::pair<int, int>, int> edges;    // directed edge -> triangle
     std::set<std::pair<int, int>> fixed;          // undirected (min, max) constrained edges
-    double eps;
+    double ext, eps; // the size of the point set (measured once: the loops below use it all the time)
 
-    explicit TriMesh(const std::vector<P2>& pts) : p(pts) { eps = extent(pts) * extent(pts) * 1e-10; }
+    explicit TriMesh(const std::vector<P2>& pts) : p(pts), ext(extent(pts)), eps(ext * ext * 1e-10) {}
 
     static std::pair<int, int> key(int a, int b) { return {std::min(a, b), std::max(a, b)}; }
     void set(int i, std::array<int, 3> t) {
@@ -149,7 +149,7 @@ struct TriMesh {
             int t1 = find(u, v), t2 = find(v, u);
             if (t1 < 0 || t2 < 0) continue;
             int w = third(tris[t1], u, v), x = third(tris[t2], u, v);
-            double scale = std::max(1e-30, std::fabs(orient(p[u], p[v], p[w])) * extent(p) * extent(p));
+            double scale = std::max(1e-30, std::fabs(orient(p[u], p[v], p[w])) * ext * ext);
             if (inCircle(p[u], p[v], p[w], p[x]) <= scale * 1e-9) continue;
             if (orient(p[u], p[x], p[w]) <= eps || orient(p[x], p[v], p[w]) <= eps) continue; // non-convex quad
             set(t1, {u, x, w});
@@ -162,7 +162,7 @@ struct TriMesh {
     bool insert(int k) {
         P2 q = p[k];
         int best = -1, bestEdge = -1;
-        double bestMin = -1e300, tol = extent(p) * 1e-7;
+        double bestMin = -1e300, tol = ext * 1e-7;
         for (int i = 0; i < (int)tris.size(); i++) {
             const auto& t = tris[i];
             double m = 1e300; int me = -1, onEdges = 0;
@@ -234,289 +234,6 @@ std::vector<int> triangulateMesh(const std::vector<float>& points, int hullCount
         out.insert(out.end(), t.begin(), t.end());
     }
     return out;
-}
-
-// ---- Image hull ---------------------------------------------------------------------------
-
-namespace {
-
-// `mult` (optional) scales each point's deviation, so points in concave pockets win a vertex sooner.
-void douglasPeucker(const std::vector<P2>& p, int first, int last, double eps, std::vector<char>& keep, const std::vector<double>* mult) {
-    std::vector<std::pair<int, int>> stack{{first, last}};
-    int n = (int)p.size();
-    while (!stack.empty()) {
-        auto [a, b] = stack.back();
-        stack.pop_back();
-        double maxD = -1; int idx = -1;
-        for (int i = a + 1; i < b; i++) {
-            double d = pointSegmentDist(p[i % n], p[a % n], p[b % n]);
-            if (mult) d *= (*mult)[i % n];
-            if (d > maxD) { maxD = d; idx = i; }
-        }
-        if (idx >= 0 && maxD > eps) {
-            keep[idx % n] = 1;
-            stack.push_back({a, idx});
-            stack.push_back({idx, b});
-        }
-    }
-}
-
-/** Indices (ascending) of the loop points kept by Douglas-Peucker; `anchor` is the first one kept. */
-std::vector<int> simplifyIndices(const std::vector<P2>& p, double eps, int anchor, const std::vector<double>* mult) {
-    int n = (int)p.size();
-    std::vector<int> all(n);
-    for (int i = 0; i < n; i++) all[i] = i;
-    if (n <= 3) return all;
-    anchor = ((anchor % n) + n) % n;
-    int far = anchor; double farD = -1;
-    for (int i = 0; i < n; i++) {
-        double d = std::hypot(p[i].x - p[anchor].x, p[i].y - p[anchor].y);
-        if (d > farD) { farD = d; far = i; }
-    }
-    // Run both halves on a rotated copy so anchor is index 0.
-    std::vector<P2> q(n);
-    std::vector<double> qm;
-    for (int i = 0; i < n; i++) q[i] = p[(anchor + i) % n];
-    if (mult) { qm.resize(n); for (int i = 0; i < n; i++) qm[i] = (*mult)[(anchor + i) % n]; }
-    int qf = (far - anchor + n) % n;
-    std::vector<char> keep(n, 0);
-    keep[0] = keep[qf] = 1;
-    douglasPeucker(q, 0, qf, eps, keep, mult ? &qm : nullptr);
-    douglasPeucker(q, qf, n, eps, keep, mult ? &qm : nullptr);
-    std::vector<int> out;
-    for (int i = 0; i < n; i++) if (keep[i]) out.push_back((anchor + i) % n);
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
-std::vector<P2> pick(const std::vector<P2>& p, const std::vector<int>& idx) {
-    std::vector<P2> out;
-    for (int i : idx) out.push_back(p[i]);
-    return out;
-}
-
-std::vector<P2> simplifyClosed(const std::vector<P2>& p, double eps) { return pick(p, simplifyIndices(p, eps, 0, nullptr)); }
-
-/** Convex hull (monotone chain) of loop points. */
-std::vector<P2> convexHullOf(std::vector<P2> pts) {
-    std::sort(pts.begin(), pts.end(), [](P2 a, P2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
-    pts.erase(std::unique(pts.begin(), pts.end(), [](P2 a, P2 b) { return a.x == b.x && a.y == b.y; }), pts.end());
-    if (pts.size() < 3) return pts;
-    std::vector<P2> h(pts.size() * 2);
-    size_t k = 0;
-    auto cross = [](P2 o, P2 a, P2 b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
-    for (size_t i = 0; i < pts.size(); i++) { while (k >= 2 && cross(h[k - 2], h[k - 1], pts[i]) <= 0) k--; h[k++] = pts[i]; }
-    for (size_t i = pts.size() - 1, t = k + 1; i > 0; i--) { while (k >= t && cross(h[k - 2], h[k - 1], pts[i - 1]) <= 0) k--; h[k++] = pts[i - 1]; }
-    h.resize(k - 1);
-    return h;
-}
-
-} // namespace
-
-static std::vector<P2> traceLoop(const uint8_t* rgba, int w, int h, int alphaThreshold) {
-    if (!rgba || w <= 0 || h <= 0) return {};
-    std::vector<int> label(w * h, -1);
-    auto solid = [&](int x, int y) { return rgba[((size_t)y * w + x) * 4 + 3] > alphaThreshold; };
-    // Largest 8-connected component.
-    int bestLabel = -1, bestSize = 0, bestStart = -1, nextLabel = 0;
-    std::vector<int> queue;
-    for (int i = 0; i < w * h; i++) {
-        if (label[i] >= 0 || !solid(i % w, i / w)) continue;
-        int l = nextLabel++, size = 0;
-        queue.assign(1, i);
-        label[i] = l;
-        while (!queue.empty()) {
-            int c = queue.back();
-            queue.pop_back();
-            size++;
-            int cx = c % w, cy = c / w;
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++) {
-                    int nx = cx + dx, ny = cy + dy;
-                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-                    int ni = ny * w + nx;
-                    if (label[ni] < 0 && solid(nx, ny)) { label[ni] = l; queue.push_back(ni); }
-                }
-        }
-        if (size > bestSize) { bestSize = size; bestLabel = l; bestStart = i; }
-    }
-    if (bestLabel < 0) return {};
-    auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && label[y * w + x] == bestLabel; };
-    // Boundary edges along pixel corners, interior on the right in screen space.
-    // Directions: 0 = +x, 1 = +y, 2 = -x, 3 = -y. Each corner has at most two outgoing edges.
-    const int DX[4] = {1, 0, -1, 0}, DY[4] = {0, 1, 0, -1};
-    int W = w + 1;
-    std::vector<uint8_t> out((size_t)W * (h + 1), 0); // bitmask of outgoing directions
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            if (!in(x, y)) continue;
-            if (!in(x, y - 1)) out[y * W + x] |= 1;               // top: (x,y) -> (x+1,y)
-            if (!in(x + 1, y)) out[y * W + x + 1] |= 2;           // right: (x+1,y) -> (x+1,y+1)
-            if (!in(x, y + 1)) out[(y + 1) * W + x + 1] |= 4;     // bottom: (x+1,y+1) -> (x,y+1)
-            if (!in(x - 1, y)) out[(y + 1) * W + x] |= 8;         // left: (x,y+1) -> (x,y)
-        }
-    int sx = bestStart % w, sy = bestStart / w, cx = sx, cy = sy, dir = 0;
-    std::vector<P2> loop;
-    size_t guard = out.size() * 4 + 8;
-    do {
-        uint8_t m = out[cy * W + cx];
-        int nd = dir;
-        if (m & (m - 1)) {
-            // Pinch corner: turn away from the interior so diagonal neighbours stay joined.
-            int left = (dir + 3) % 4; // y-down: (dir+3)%4 has negative cross product with dir
-            nd = (m & (1 << left)) ? left : (dir + 1) % 4;
-        } else {
-            for (int d = 0; d < 4; d++) if (m & (1 << d)) nd = d;
-        }
-        if (nd != dir || loop.empty()) loop.push_back({(double)cx, (double)cy});
-        out[cy * W + cx] &= (uint8_t)~(1 << nd);
-        dir = nd;
-        cx += DX[dir]; cy += DY[dir];
-    } while ((cx != sx || cy != sy) && --guard);
-    // The start corner is always a turn (top-left of the top-left pixel), so loop[0] is a corner.
-    return loop;
-}
-
-static std::vector<float> finishHull(const std::vector<P2>& simple, float padding) {
-    int n = (int)simple.size();
-    std::vector<float> result(n * 2);
-    for (int i = 0; i < n; i++) {
-        P2 a = simple[(i + n - 1) % n], b = simple[i], c = simple[(i + 1) % n];
-        double ox = 0, oy = 0;
-        if (padding != 0) {
-            // Positive-area winding: the outward normal of edge (dx,dy) is (dy,-dx).
-            double l1 = std::max(1e-9, std::hypot(b.x - a.x, b.y - a.y)), l2 = std::max(1e-9, std::hypot(c.x - b.x, c.y - b.y));
-            double n1x = (b.y - a.y) / l1, n1y = -(b.x - a.x) / l1, n2x = (c.y - b.y) / l2, n2y = -(c.x - b.x) / l2;
-            double bx = n1x + n2x, by = n1y + n2y, bl = std::hypot(bx, by);
-            if (bl < 1e-9) { bx = n1x; by = n1y; bl = 1; }
-            bx /= bl; by /= bl;
-            double s = padding / std::max(0.35, bx * n1x + by * n1y); // limit spikes on sharp corners
-            ox = bx * s; oy = by * s;
-        }
-        result[i * 2] = (float)(b.x + ox);
-        result[i * 2 + 1] = (float)(b.y + oy);
-    }
-    if (polygonArea(result) < 0) { // keep a consistent winding
-        std::vector<float> r(result.size());
-        for (int i = 0; i < n; i++) { r[i * 2] = result[(n - 1 - i) * 2]; r[i * 2 + 1] = result[(n - 1 - i) * 2 + 1]; }
-        result.swap(r);
-    }
-    return result;
-}
-
-std::vector<float> traceHull(const uint8_t* rgba, int w, int h, int alphaThreshold, int maxVertices, float padding) {
-    std::vector<P2> loop = traceLoop(rgba, w, h, alphaThreshold);
-    if (loop.empty()) return {};
-    maxVertices = std::max(3, maxVertices);
-    double diag = std::hypot((double)w, (double)h);
-    std::vector<P2> simple = simplifyClosed(loop, 1.0);
-    if ((int)simple.size() > maxVertices) {
-        double lo = 1.0, hi = diag;
-        simple = simplifyClosed(loop, hi);
-        for (int it = 0; it < 30; it++) {
-            double mid = (lo + hi) * 0.5;
-            std::vector<P2> s = simplifyClosed(loop, mid);
-            if ((int)s.size() <= maxVertices) { hi = mid; simple = std::move(s); }
-            else lo = mid;
-        }
-    }
-    return finishHull(simple, padding);
-}
-
-int traceVertexBudget(float detail) {
-    float t = std::min(1.0f, std::max(0.0f, detail / 100.0f));
-    return 4 + (int)std::lround(std::pow(t, 1.5f) * 96);
-}
-
-std::vector<float> traceHull(const uint8_t* rgba, int w, int h, const TraceOptions& o) {
-    std::vector<P2> loop = traceLoop(rgba, w, h, o.alphaThreshold);
-    if (loop.empty()) return {};
-    int n = (int)loop.size();
-    int budget = traceVertexBudget(o.detail);
-    double diag = std::hypot((double)w, (double)h);
-    // Concavity: points deep inside a pocket of the outline (far from its convex hull) count for more.
-    std::vector<double> mult;
-    const std::vector<double>* mp = nullptr;
-    if (o.concavity > 0 && n > 3) {
-        std::vector<P2> ch = convexHullOf(loop);
-        int m = (int)ch.size();
-        mult.assign(n, 1.0);
-        if (m >= 3) {
-            for (int i = 0; i < n; i++) {
-                double best = 1e18;
-                for (int k = 0; k < m; k++) best = std::min(best, pointSegmentDist(loop[i], ch[k], ch[(k + 1) % m]));
-                mult[i] = 1.0 + (o.concavity / 100.0) * 4.0 * std::min(1.0, best / (0.08 * diag));
-            }
-            mp = &mult;
-        }
-    }
-    // The seed (Refresh) moves where the outline is cut and nudges the tolerance, so each refresh differs a little.
-    int anchor = o.seed ? (int)(((unsigned)o.seed * 2654435761u) % (unsigned)n) : 0;
-    double jitter = o.seed ? 1.0 + 0.12 * (double)(((unsigned)o.seed * 40503u) % 1000u) / 1000.0 : 1.0;
-    std::vector<int> idx = simplifyIndices(loop, 0.5 * jitter, anchor, mp);
-    if ((int)idx.size() > budget) {
-        double lo = 0.5, hi = diag * 4;
-        idx = simplifyIndices(loop, hi, anchor, mp);
-        for (int it = 0; it < 40; it++) {
-            double mid = (lo + hi) * 0.5;
-            std::vector<int> s = simplifyIndices(loop, mid * jitter, anchor, mp);
-            if ((int)s.size() <= budget) { hi = mid; idx = std::move(s); }
-            else lo = mid;
-        }
-    }
-    // Refinement: slide each vertex along the outline to where it hugs the pixels best.
-    int passes = (int)std::lround(std::min(100.0f, std::max(0.0f, o.refinement)) / 100.0f * 6);
-    int m = (int)idx.size();
-    if (m >= 4 && passes > 0) {
-        auto cost = [&](int from, int to, int f2, int t2) { // loop points on [from,to] against the chord from..to (unwrapped indices)
-            (void)f2; (void)t2;
-            // Indices are unwrapped around the loop and can be negative, so wrap them properly.
-            auto at = [&](int i) -> const P2& { return loop[((i % n) + n) % n]; };
-            double c = 0;
-            for (int i = from + 1; i < to; i++) { double d = pointSegmentDist(at(i), at(from), at(to)); c += d * d; }
-            return c;
-        };
-        for (int pass = 0; pass < passes; pass++) {
-            for (int k = 0; k < m; k++) {
-                int prev = idx[(k + m - 1) % m], next = idx[(k + 1) % m], cur = idx[k];
-                // Unwrap around k so prev < cur < next.
-                int u = cur;
-                if (prev > u) prev -= n;
-                if (next < u) next += n;
-                int bestJ = cur;
-                double bestC = cost(prev, cur, 0, 0) + cost(cur, next, 0, 0);
-                for (int j = prev + 1; j < next; j++) {
-                    if (j == cur) continue;
-                    double c = cost(prev, j, 0, 0) + cost(j, next, 0, 0);
-                    if (c < bestC - 1e-9) { bestC = c; bestJ = j; }
-                }
-                idx[k] = ((bestJ % n) + n) % n;
-            }
-            std::vector<int> sorted = idx;
-            std::sort(sorted.begin(), sorted.end());
-            sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
-            idx = sorted;
-            m = (int)idx.size();
-            if (m < 4) break;
-        }
-    }
-    std::vector<P2> pts = pick(loop, idx);
-    // Uniform: subdivide edges longer than a limit that shrinks as the slider rises (0 leaves the hull alone).
-    if (o.uniform > 0 && pts.size() >= 3) {
-        double minX = 1e30, maxX = -1e30, minY = 1e30, maxY = -1e30;
-        for (const P2& q : pts) { minX = std::min(minX, q.x); maxX = std::max(maxX, q.x); minY = std::min(minY, q.y); maxY = std::max(maxY, q.y); }
-        double shape = std::hypot(maxX - minX, maxY - minY);
-        double limit = std::max(shape * 0.04, shape * 0.5 * (1.0 - std::min(1.0f, o.uniform)));
-        std::vector<P2> out;
-        for (size_t i = 0; i < pts.size(); i++) {
-            P2 a = pts[i], b = pts[(i + 1) % pts.size()];
-            out.push_back(a);
-            int parts = (int)std::ceil(std::hypot(b.x - a.x, b.y - a.y) / limit);
-            for (int k = 1; k < parts; k++) out.push_back({a.x + (b.x - a.x) * k / parts, a.y + (b.y - a.y) * k / parts});
-        }
-        pts = std::move(out);
-    }
-    return finishHull(pts, o.padding);
 }
 
 bool interpolateUv(const std::vector<float>& vertices, const std::vector<float>& uvs, const std::vector<int>& triangles, float x, float y, float* uv) {

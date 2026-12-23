@@ -1552,15 +1552,14 @@ void Editor::dopesheetView() {
 
     // Zoom (Ctrl+wheel) and scroll (wheel).
     bool overRuler = ImGui::IsWindowHovered() && io.MousePos.x >= canvasX && io.MousePos.x < canvasX + canvasW && io.MousePos.y >= origin.y && io.MousePos.y < origin.y + rulerH;
-    if ((canvasHovered || overRuler) && io.MouseWheel != 0) {
-        if (io.KeyCtrl || overRuler) { // the wheel over the numbers zooms the frames about the pointer
-            float f = xToFrame(io.MousePos.x);
-            tlZoom = clampf(tlZoom * std::pow(1.2f, io.MouseWheel), 1, 80);
-            tlScroll = f - (io.MousePos.x - canvasX) / tlZoom;
-        } else if (io.KeyShift) tlScroll = std::max(0.0f, tlScroll - io.MouseWheel * 5);   // Shift+wheel: frames
-        else tlRowScroll = std::max(0.0f, tlRowScroll - io.MouseWheel * rowH * 2);        // wheel: rows
+    if ((canvasHovered || overRuler) && io.MouseWheel != 0) // over the numbers it zooms the frames too; Shift+wheel: frames, wheel: rows
+        timelineWheel(false, io.KeyCtrl || overRuler, !io.KeyShift, rowH * 2);
+    if ((canvasHovered || overRuler) && io.MouseWheelH != 0) tlScroll -= io.MouseWheelH * 40 * uiScale / tlZoom; // a touchpad or a tilting wheel
+    stepTimeline(false, canvasX);
+    if (canvasHovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+        tlScroll -= io.MouseDelta.x / tlZoom;
+        tlRowScroll = std::max(0.0f, tlRowScroll - io.MouseDelta.y);
     }
-    if (canvasHovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) tlScroll = std::max(0.0f, tlScroll - io.MouseDelta.x / tlZoom);
     tlScroll = std::max(0.0f, tlScroll);
     (void)labelHovered;
     // Keep selected keys valid after edits elsewhere.
@@ -1629,6 +1628,7 @@ void Editor::dopesheetView() {
     float contentH = layout.size() * rowH;
     float visH = avail.y - rulerH - hBarH;
     float maxRow = std::max(0.0f, contentH - visH);
+    if (tlRowScroll >= maxRow && glideRows.left > 0) glideRows.left = 0; // at the end
     tlRowScroll = clampf(tlRowScroll, 0, maxRow);
     float thumbH = visH * clampf(visH / std::max(contentH, 1.0f), 0.05f, 1.0f);
     float vy = origin.y + rulerH;
@@ -1860,10 +1860,12 @@ void Editor::graphView() {
             dragTl = -1;
         }
     }
-    if (hovered && io.MouseWheel != 0 && io.KeyCtrl) tlZoom = clampf(tlZoom * std::pow(1.2f, io.MouseWheel), 1, 80);
+    if (hovered && io.MouseWheel != 0 && io.KeyCtrl) timelineWheel(true, true, false, 0); // about the pointer
     if (hovered && io.MouseWheel != 0 && io.KeyAlt) graphZoomY = clampf(graphZoomY * std::pow(1.2f, io.MouseWheel), 0.2f, 40);
     // Pan the frames: Shift+wheel, or drag with the middle button.
-    if (hovered && io.MouseWheel != 0 && io.KeyShift && !io.KeyCtrl) tlScroll = std::max(0.0f, tlScroll - io.MouseWheel * 5);
+    if (hovered && io.MouseWheel != 0 && io.KeyShift && !io.KeyCtrl) timelineWheel(true, false, false, 0);
+    if (hovered && io.MouseWheelH != 0) tlScroll = std::max(0.0f, tlScroll - io.MouseWheelH * 40 * uiScale / tlZoom);
+    stepTimeline(true, origin.x + 10);
     if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
         tlScroll = std::max(0.0f, tlScroll - io.MouseDelta.x / tlZoom);
         graphPanY += io.MouseDelta.y * (vmax - vmin) / std::max(1.0f, size.y - 20); // and the values

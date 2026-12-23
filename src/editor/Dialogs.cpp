@@ -125,7 +125,7 @@ void Editor::hotkeysDialog() {
     if (!ImGui::Begin(trWindow("Hotkeys"), &showHotkeys, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
     static const char* rows[][2] = {
         {"Undo / Redo", "Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y"}, {"Setup / Animate mode", "Ctrl+Tab"}, {"Rulers", "Ctrl+Shift+R"},
-        {"Zoom to fit / 100%", "Ctrl+Shift+F / Ctrl+F"}, {"Pan / Zoom", "Right or middle drag, J+drag / wheel"},
+        {"Zoom to fit / 100%", "Ctrl+Shift+F / Ctrl+F"}, {"Zoom To Selection", "Alt+F"}, {"Pan / Zoom", "Right or middle drag, Space+drag / wheel"},
         {"Rotate / Translate / Scale / Shear", "C / V / X / Z"}, {"Pose / Create / Weights", "B / N / G"},
         {"Nudge (10px / 1px)", "Arrows / Shift+Arrows"}, {"Show / hide bones, images", "Ctrl+B / Ctrl+I"},
         {"Deselect", "Space, Esc"}, {"Rename / Duplicate / Delete", "F2 / Ctrl+D / Del"}, {"Visibility / Show all", "H / Ctrl+H"},

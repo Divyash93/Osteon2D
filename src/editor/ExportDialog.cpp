@@ -416,11 +416,18 @@ void Editor::exportDialog() {
         const bool singleFile = video || isAnimFile(kind);
         if (singleFile) {
             label(tr("Output file:"));
-            if (st.file.empty()) st.file = joinPath(st.folder, base + kindExt(kind));
-            else if (extension(st.file) != kindExt(kind)) st.file = stripExtension(st.file) + kindExt(kind);
+            // The JSON export writes <project>.json: a Lottie file gets a name of its own, so it never replaces it.
+            const std::string lottie = "-lottie", standard = base + (kind == kLottie ? lottie : "") + kindExt(kind);
+            if (st.file.empty()) st.file = joinPath(st.folder, standard);
+            else if (extension(st.file) != kindExt(kind)) {
+                std::string stem = stripExtension(st.file);
+                if (stem.ends_with(base + lottie)) stem.resize(stem.size() - lottie.size());
+                st.file = stem + kindExt(kind);
+            }
+            if (kind == kLottie && fileName(st.file) == base + kindExt(kind)) st.file = stripExtension(st.file) + lottie + kindExt(kind);
             inputPath("##expfile", st.file);
             ImGui::SameLine();
-            if (ImGui::Button(tr("*##expdefault"))) st.file = joinPath(st.folder, base + kindExt(kind));
+            if (ImGui::Button(tr("*##expdefault"))) st.file = joinPath(st.folder, standard);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Default file: next to the project"));
             ImGui::SameLine();
             if (ImGui::Button(tr("...##expfile"))) {

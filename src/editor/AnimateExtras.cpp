@@ -204,7 +204,7 @@ bool Editor::referenceBoxInput() {
             doc.dirty = true;
         }
     } else {
-        if (!vpHovered || ImGui::IsKeyDown(ImGuiKey_J)) return false;
+        if (!vpHovered || panKeyHeld()) return false;
         part = refHandleAt(*r, w, h, io.MousePos);
         if (part.kind == K::None) return false;
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) refDrag = {part, *r, doc.extras(), toWorld(io.MousePos), refSelected};

@@ -287,6 +287,7 @@ struct Document {
     mutable std::map<std::string, std::string> imageFileCache;
     mutable std::string imageFileCacheDir;
     mutable long long imageFileCacheStamp = 0;
+    bool imagesPartial = false; // the images folder is so large that only the part nearest to it is listed
     std::vector<std::string> imageNames; // relative names (no extension) found in imagesDir
     void scanImages();
     void newProject();

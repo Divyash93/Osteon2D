@@ -20,11 +20,11 @@ This guide takes you from a picture to an animated character playing in your gam
 
 | Part | What it is for |
 |---|---|
-| **Viewport** (middle) | Your character. Drag with the right or middle mouse button to pan, use the wheel to zoom. Ctrl+Shift+F zooms to fit, Ctrl+F shows 100%. |
+| **Viewport** (middle) | Your character. Drag with the right or middle mouse button to pan, use the wheel to zoom. Ctrl+Shift+F zooms to fit, Ctrl+F shows 100%. After version 0.3.2 you can also hold Space and drag to pan, and press Alt+F to zoom to what is selected. |
 | **Tool bar** (left of the viewport) | Pose (B), Create (N), Weights (G); Rotate (C), Translate (V), Scale (X), Shear (Z). |
 | **Tree** (Alt+T) | Every bone, slot, attachment, constraint, skin, event and animation. Right-click an item for its menu. |
 | **Properties** | Values of the selected item, as sliders you can drag or double-click to type. |
-| **Dopesheet** (Alt+D) and **Graph** (Alt+G) | Keys over time, and their easing curves. |
+| **Dopesheet** (Alt+D) and **Graph** (Alt+G) | Keys over time, and their easing curves. The wheel scrolls the rows, Shift+wheel the frames, and Ctrl+wheel zooms. Drag with the middle mouse button to move the view. |
 | **Animations** (Alt+A), **Skins** (Alt+S), **Events** | Lists you can add to, rename and delete. |
 | **Mesh Tools** (Alt+E), **Weights** (Alt+W) | Mesh editing and weight painting. |
 | **Preview** (Alt+R) | Plays any animation, or two mixed together, without touching your keys. |
@@ -39,6 +39,7 @@ Draw each body part on its own layer (head, torso, upper arm, lower arm, ...), s
 - **File > Import PSD / Aseprite / Krita...**: each layer becomes a slot with its image, in the same place and order. This is the quickest start. It reads Photoshop (`.psd`, `.psb`), Aseprite (`.ase`, `.aseprite`, the first frame), Krita (`.kra`, paint layers) and OpenRaster (`.ora`, from Krita, GIMP or MyPaint). You can also drop the file on the window.
 - **Live reload**: keep painting after the import. When you save the PSD, Aseprite or Krita file again, Osteon updates the images by itself: changed layers get their new pixels, size and place (even on rigged bones), and new layers become new slots. Layers you deleted stay in the project. **File > Reload Linked Images** does it by hand; turn the automatic reload off in **Settings > Files**.
 - **File > Import Image...** or **Import Multiple Images...**: loose PNG files. You can also drop one or several on the window.
+  The first image's folder becomes the images folder. Give a project its own folder of images rather than the desktop or Downloads: Osteon also looks through the subfolders.
 - **File > Set Images Folder...**: point the project at a folder of PNGs, then **Create Slots For Unused Images** adds the ones not used yet.
 - **File > Import Data (Spine JSON)...**: opens a skeleton exported from Osteon or from another tool that writes the Spine JSON format.
 
@@ -82,6 +83,7 @@ Build one side, select its top bone (for example `upper_arm_l`) and choose **Edi
 3. Move bones with Rotate (C), Translate (V), Scale (X) and Shear (Z); drag in the viewport or on the gizmo. With any of these tools, **Alt+drag** moves the bone, so you can rotate and move without switching. The arrow keys nudge by 10 px, Shift+arrows by 1 px.
 4. F2 renames, Ctrl+D duplicates, Del deletes. **+** and **-** move a slot up or down in the draw order.
 5. H hides the selection, Ctrl+H shows everything. Ctrl+B and Ctrl+I show or hide all bones or all images.
+6. Hover an image and a white outline shows what a click would select. A selected image has a blue outline and a box with marked corners. The outline follows the picture itself: a thin line round a sharp edge, and a soft one round a glow. A click takes the picture you see there: where one picture is empty, you pick the one behind it. (Version after 0.3.2.)
 
 Always set up the skeleton in **Setup** mode: changes there are the rest pose that every animation starts from.
 
@@ -90,7 +92,9 @@ Always set up the skeleton in **Setup** mode: changes there are the rest pose th
 A plain image only moves stiffly with its bone. A **mesh** can bend, which suits arms, cloth and faces.
 
 1. Select an image attachment and open **Mesh Tools** (Alt+E).
-2. Use **Trace** to make the outline from the image (adjust Detail, Concavity and Refinement), or **New** to click the outline yourself, then **Generate** to fill it with triangles. **Modify**, **Create** and **Delete** edit single vertices. **Apply** keeps the result.
+2. Use **Trace** to make the outline from the image, or **New** to click the outline yourself, then **Generate** to fill it with triangles. **Modify**, **Create** and **Delete** edit single vertices. **Apply** keeps the result.
+   - **Trace** follows every curve and notch of the picture. **Detail** sets how closely: 60 is the start value, higher adds vertices, and around 20 to 40 gives a light mesh that is quicker to weight. **Concavity** and **Refinement** tune how deep pockets and long curves are followed, **Padding** leaves a small gap around the art. Move a slider right after tracing and the outline updates at once. (The closer tracing comes with the version after 0.3.2.)
+   - **Undo while you click a New outline** takes back the last point you placed, moved or deleted. When no points are left, it closes New and your mesh is as it was. If you undo right after closing the outline, it opens again with all its points. (Version after 0.3.2.)
    - **Grid** makes an even mesh in one click: **2 x 2** up to **16 x 16** cells, or any size with **Columns** and **Rows**. Tick **Keep outline** to fill a traced outline with the grid instead of using the whole image rectangle.
    - **Subdivide** splits every triangle into four when you need more detail. Weights and deform keys are kept.
    - **Soft move** makes the vertices near the one you drag follow it smoothly, so you can pull a mesh into round shapes. Hold **Shift** while dragging to use it for a single move, in Setup or Animate mode. The mouse wheel changes the radius during the drag, and a ring shows how far it reaches.
@@ -208,7 +212,7 @@ A **hitbox** deals damage and a **hurtbox** takes it. Both are bounding boxes wi
 | **Sprite sheet** | All frames on one image, or several pages, with a PixiJS / Phaser JSON | Engines without skeletal animation |
 | **MP4** | H.264 video with the animation's sound track | Social media, stores, trailers |
 | **AVI**, **MOV** | Video, with a transparent background if you want | Editing, putting the character over other video |
-| **Lottie** | A Lottie JSON animation | Apps and websites that use Lottie |
+| **Lottie** | A Lottie JSON animation (`name-lottie.json` after version 0.3.2) | Apps and websites that use Lottie |
 
 The image and video types export the **Current pose**, the **Animation**, or **All animations**, with size, frame range, smoothing and anti-aliasing. **Defaults** restores the settings.
 

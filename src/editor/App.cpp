@@ -19,9 +19,17 @@ static void trackEdit(Document& doc, const char* label) {
 }
 
 // Numeric fields are typed: click, enter a value. The speed argument is kept so call sites stay the same.
+// A tiny negative number would be written "-0.00": shown as plain 0.
+static float withoutMinusZero(float v, const char* fmt) {
+    const char* dot = std::strchr(fmt, '.');
+    return v <= 0 && v > -0.5f * std::pow(10.0f, dot ? -(float)std::atoi(dot + 1) : -6.0f) ? 0.0f : v;
+}
+
 bool dragFloatEdit(Document& doc, const char* label, float* v, float speed, const char* fmt, const char* undoLabel) {
     (void)speed;
-    bool changed = ImGui::InputFloat(label, v, 0, 0, fmt);
+    float shown = withoutMinusZero(*v, fmt);
+    bool changed = ImGui::InputFloat(label, &shown, 0, 0, fmt);
+    if (changed) *v = shown;
     trackEdit(doc, undoLabel);
     if (changed) doc.dirty = true;
     return changed;
@@ -37,7 +45,9 @@ bool sliderFloatEdit(Document& doc, const char* label, float* v, float lo, float
 
 bool dragFloat2Edit(Document& doc, const char* label, float* v, float speed, const char* fmt, const char* undoLabel) {
     (void)speed;
-    bool changed = ImGui::InputFloat2(label, v, fmt);
+    float shown[2] = {withoutMinusZero(v[0], fmt), withoutMinusZero(v[1], fmt)};
+    bool changed = ImGui::InputFloat2(label, shown, fmt);
+    if (changed) for (int k = 0; k < 2; k++) if (shown[k] != withoutMinusZero(v[k], fmt)) v[k] = shown[k];
     trackEdit(doc, undoLabel);
     if (changed) doc.dirty = true;
     return changed;
@@ -130,7 +140,18 @@ static bool iniDocksPanel(const std::string& ini, const std::string& name) {
     return at != std::string::npos && ini.substr(at, ini.find("\n[", at) - at).find("DockId=") != std::string::npos;
 }
 
+// A group of panels that has just been split (a layout was loaded, a panel docked at its side) can keep the tab bar
+// it had before; ImGui expects tab bars on whole groups only.
+static void dropStaleTabBars() {
+    for (const auto& e : ImGui::GetCurrentContext()->DockContext.Nodes.Data)
+        if (auto* n = (ImGuiDockNode*)e.val_p; n && n->IsSplitNode() && n->TabBar) {
+            IM_DELETE(n->TabBar);
+            n->TabBar = nullptr;
+        }
+}
+
 void Editor::beforeNewFrame() {
+    struct Last { ~Last() { dropStaleTabBars(); } } last; // on every way out
     if (doc.mode == layoutMode) return;
     endPanelSlide(); // the saved layout gets the full width
     int o = (int)layoutMode, n = (int)doc.mode;
@@ -316,21 +337,12 @@ void Editor::openPath(const std::string& path) {
         return;
     }
     if (isLayeredImageFile(path)) { importLayeredFile(path); return; } // a dropped PSD, Aseprite, Krita or OpenRaster file
-    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") {
-        // A single dropped image: use its folder, then create a slot for it.
-        doc.imagesDir = parentDir(path);
-        doc.scanImages();
-        doc.checkpoint("Import image");
-        doc.updatePose();
-        int si = doc.createSlot(0, stripExtension(fileName(path)));
-        doc.addRegionAttachment(si, stripExtension(fileName(path)), {camX, camY});
-        doc.selection = {{SelType::Slot, si, ""}};
-        return;
-    }
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp") { cmdImportImageFiles({path}); return; } // one dropped image: the same as Import Image
     if (!confirmDiscard()) return;
     std::string err;
     if (doc.openFile(path, err)) {
         gfx.reloadImages();
+        preloadImages();
         previewState = AnimationState(&doc.data);
         doc.autoKey = autoKeyDefault;
         fitRequested = true;
@@ -347,6 +359,7 @@ void Editor::cmdNew() {
     doc.newProject();
     doc.autoKey = autoKeyDefault;
     gfx.reloadImages();
+    stopGlides();
     camX = camY = 0;
     zoom = 1;
     setStatus("New project");
@@ -402,7 +415,7 @@ void Editor::cmdImportData() {
 }
 
 void Editor::cmdImportImages(bool multiple) {
-    const wchar_t* filter = L"Images *.png;*.jpg;*.jpeg;*.bmp All files *.* ";
+    const wchar_t* filter = L"Images\0*.png;*.jpg;*.jpeg;*.bmp\0All files\0*.*\0";
     std::vector<std::string> files;
     if (multiple) files = openFilesDialog(hwnd, filter, L"Import Images");
     else { std::string p = openFileDialog(hwnd, filter, L"Import Image"); if (!p.empty()) files.push_back(p); }
@@ -412,12 +425,15 @@ void Editor::cmdImportImages(bool multiple) {
 void Editor::cmdImportImageFiles(const std::vector<std::string>& files) {
     if (files.empty()) return;
     std::string err;
+    const bool first = doc.data.slots.empty();
     int n = doc.importImageFiles(files, {camX, camY}, err);
     if (n < 0) {
         MessageBoxW(hwnd, widen("Could not import:\n" + err).c_str(), L"Osteon", MB_ICONERROR);
         return;
     }
     gfx.reloadImages();
+    preloadImages();
+    if (first) fitRequested = true; // the first picture of a project is shown whole
     previewState = AnimationState(&doc.data);
     setStatus(n == 1 ? "Imported " + fileName(files[0]) : "Imported " + std::to_string(n) + " images");
 }
@@ -504,7 +520,17 @@ void Editor::layeredWatchTick() {
     if (ready && !doc.openEdit) reloadLayeredSources(false);
 }
 
-void Editor::zoomToFit() {
+void Editor::preloadImages() {
+    doc.updatePose();
+    std::vector<std::string> paths;
+    for (const Slot& s : doc.sk.slots) {
+        const Attachment* a = doc.sk.attachmentFor(s);
+        if (a && (a->type == AttachmentType::Region || a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh)) paths.push_back(doc.imagePathFor(*a, s.sequenceIndex));
+    }
+    gfx.preload(paths);
+}
+
+void Editor::zoomToFit(bool glide) {
     doc.updatePose();
     float x0, y0, x1, y1;
     if (!doc.sk.bounds(x0, y0, x1, y1)) {
@@ -514,14 +540,115 @@ void Editor::zoomToFit() {
             y0 = std::min(y0, b.worldY); y1 = std::max(y1, b.worldY);
         }
     }
-    camX = (x0 + x1) / 2;
-    camY = (y0 + y1) / 2;
-    float w = std::max(1.0f, x1 - x0), h = std::max(1.0f, y1 - y0);
-    if (vpSize.x > 10 && vpSize.y > 10) zoom = std::min(vpSize.x / w, vpSize.y / h) * 0.85f;
-    zoom = clampf(zoom, 0.01f, 50);
+    showInView(x0, y0, x1, y1, glide);
 }
 
-void Editor::zoom100() { zoom = 1; }
+void Editor::showInView(float x0, float y0, float x1, float y1, bool glide) {
+    stopGlides();
+    const float room = roomAboveTools(vpSize.y);
+    const float w = std::max(1.0f, x1 - x0), h = std::max(1.0f, y1 - y0);
+    viewTo.zoom = zoom;
+    if (vpSize.x > 10 && vpSize.y > 10) viewTo.zoom = std::min(vpSize.x / w * 0.85f, room / h * (room < vpSize.y ? 0.92f : 0.85f));
+    viewTo.zoom = clampf(viewTo.zoom, kMinZoom, kMaxZoom);
+    viewTo.x = (x0 + x1) / 2;
+    viewTo.y = (y0 + y1) / 2 - (vpSize.y - room) / 2 / viewTo.zoom;
+    viewTo.active = glide;
+    if (!glide) { camX = viewTo.x; camY = viewTo.y; zoom = viewTo.zoom; }
+}
+
+// Above the tool panels when they are along the bottom and leave enough room.
+float Editor::roomAboveTools(float height) const {
+    return !tbCustom && toolbarTop - vpOrigin.y > height * 0.5f ? std::min(height, toolbarTop - vpOrigin.y) : height;
+}
+
+bool Editor::wholeInView(ImVec2 size) const {
+    float x0, y0, x1, y1;
+    if (!doc.sk.bounds(x0, y0, x1, y1)) return false;
+    const float left = size.x / 2 + (x0 - camX) * zoom, right = size.x / 2 + (x1 - camX) * zoom;
+    const float top = size.y / 2 - (y1 - camY) * zoom, bottom = size.y / 2 - (y0 - camY) * zoom;
+    return left >= 0 && right <= size.x && top >= 0 && bottom <= roomAboveTools(size.y);
+}
+
+void Editor::zoomToSelection() {
+    doc.updatePose();
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    auto add = [&](float x, float y) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); };
+    for (int b : doc.selectedBones()) {
+        const Bone& bone = doc.sk.bones[b];
+        const float len = doc.data.bones[b].length;
+        add(bone.worldX, bone.worldY);
+        add(bone.worldX + bone.a * len, bone.worldY + bone.c * len);
+    }
+    std::vector<float> v;
+    for (int s = 0; s < (int)doc.sk.slots.size(); s++) {
+        if (!slotSelected(s) || !doc.sk.worldVertices(doc.sk.slots[s], *doc.sk.attachmentFor(doc.sk.slots[s]), v)) continue;
+        for (size_t k = 0; k + 1 < v.size(); k += 2) add(v[k], v[k + 1]);
+    }
+    if (x1 < x0) { zoomToFit(); return; }
+    const float least = 60 - std::max(x1 - x0, y1 - y0); // one point: not zoomed in without end
+    if (least > 0) { x0 -= least / 2; x1 += least / 2; y0 -= least / 2; y1 += least / 2; }
+    showInView(x0, y0, x1, y1, true);
+}
+
+void Editor::zoom100() {
+    stopGlides();
+    viewTo.x = camX; viewTo.y = camY; viewTo.zoom = 1;
+    viewTo.active = true;
+}
+
+void Editor::wheelZoom(float steps, ImVec2 at) {
+    viewTo.active = false;
+    const float to = clampf(zoom * std::exp(glideZoom.left + steps * std::log(1.15f)), kMinZoom, kMaxZoom);
+    glideZoom.left = std::log(to / zoom);
+    glideAt = at;
+    glideEnd = ImGui::GetTime() + 0.6;
+}
+
+void Editor::stepView() {
+    const float dt = ImGui::GetIO().DeltaTime;
+    if (viewTo.active) {
+        const float part = 1 - std::exp(-16 * std::min(dt, 1 / 30.0f));
+        camX += (viewTo.x - camX) * part;
+        camY += (viewTo.y - camY) * part;
+        zoom *= std::pow(viewTo.zoom / zoom, part);
+        if (std::fabs(std::log(viewTo.zoom / zoom)) < 0.002f && (std::fabs(viewTo.x - camX) + std::fabs(viewTo.y - camY)) * zoom < 0.5f) {
+            camX = viewTo.x; camY = viewTo.y; zoom = viewTo.zoom;
+            viewTo.active = false;
+        }
+    }
+    if (glideZoom.left != 0) {
+        const Vec2 fixed = toWorld(glideAt); // stays under the pointer
+        zoom = clampf(zoom * std::exp(glideZoom.take(dt, 0.002f)), kMinZoom, kMaxZoom);
+        camX = fixed.x - (glideAt.x - vpOrigin.x - vpSize.x / 2) / zoom;
+        camY = fixed.y + (glideAt.y - vpOrigin.y - vpSize.y / 2) / zoom;
+    }
+}
+
+// The wheel over the frames: zoom about the pointer, or scroll the rows or the frames.
+void Editor::timelineWheel(bool graph, bool zoomFrames, bool rows, float rowStep) {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (glideInGraph != graph) glideFrames = glideFrameZoom = glideRows = Glide();
+    glideInGraph = graph;
+    glideEnd = ImGui::GetTime() + 0.6;
+    if (zoomFrames) {
+        const float to = clampf(tlZoom * std::exp(glideFrameZoom.left + io.MouseWheel * std::log(1.2f)), 1, 80);
+        glideFrameZoom.left = std::log(to / tlZoom);
+        glideFrameAt = io.MousePos.x;
+    } else if (rows) glideRows.left = std::max(-tlRowScroll, glideRows.left - io.MouseWheel * rowStep);
+    else glideFrames.left = std::max(-tlScroll, glideFrames.left - io.MouseWheel * 5);
+}
+
+void Editor::stepTimeline(bool graph, float frameZeroX) { // frameZeroX: where the first visible frame is drawn
+    if (glideInGraph != graph) return;
+    const float dt = ImGui::GetIO().DeltaTime;
+    if (glideFrameZoom.left != 0) {
+        const float f = (glideFrameAt - frameZeroX) / tlZoom + tlScroll;
+        tlZoom = clampf(tlZoom * std::exp(glideFrameZoom.take(dt, 0.002f)), 1, 80);
+        tlScroll = std::max(0.0f, f - (glideFrameAt - frameZeroX) / tlZoom);
+    }
+    if (glideFrames.left != 0) tlScroll = std::max(0.0f, tlScroll + glideFrames.take(dt, 0.4f / tlZoom));
+    if (glideRows.left != 0) tlRowScroll = std::max(0.0f, tlRowScroll + glideRows.take(dt, 0.5f));
+}
 
 RenderOptions Editor::renderOptions() {
     RenderOptions o;
@@ -717,6 +844,7 @@ void keepDockNode(ImGuiDockNode* n, ImVec2 size, ImVec2 leaf) {
 } // namespace
 
 void Editor::keepDockSizes() {
+    dropStaleTabBars();
     const ImVec2 leaf(kPanelMinW * uiScale, kPanelMinH * uiScale);
     ImGuiStorage& nodes = ImGui::GetCurrentContext()->DockContext.Nodes;
     for (int i = 0; i < nodes.Data.Size; i++) {
@@ -759,6 +887,7 @@ void Editor::orderToolbarWindows() {
 void Editor::frame(float dt) {
     if (!doc.playing && wasPlaying) stopAllAudio();
     wasPlaying = doc.playing;
+    if (gliding() && !viewTo.active && ImGui::GetTime() > glideEnd) stopGlides();
     exportJob.step(40);
     const bool exporting = exportWindow; // files dropped on the window wait until the export is closed
     if (!exporting && !pendingImages.empty()) {
@@ -806,7 +935,9 @@ void Editor::frame(float dt) {
     } else audioTrackTick(doc.time);
     doc.updatePose(doc.playing ? dt * doc.speed : 0);
 
+    // Any menu or panel can add or remove bones and slots; the ones drawn after it in this frame must find them posed.
     menuBar();
+    settlePose();
     // Panels never get squeezed to a sliver: the splitters stop at a readable size, and a saved layout that is too narrow is widened.
     splitterStop.on = false;
     tickPanelSlide(dt);
@@ -835,20 +966,33 @@ void Editor::frame(float dt) {
     if (redocked) focusDefaults = std::max(focusDefaults, 2);
     dockOpenedPanels();
     if (!exporting) shortcuts();
+    settlePose();
     dopesheetFocused = false; // the dopesheet sets it again below while it has focus (read by shortcuts() next frame)
 
     viewport();
+    settlePose();
     if (showTree) treeView();
+    settlePose();
     if (showProps) propertiesView();
+    settlePose();
     if (showDopesheet) dopesheetView();
+    settlePose();
     if (showGraph) graphView();
+    settlePose();
     if (showAnimations) animationsView();
+    settlePose();
     if (showSkins) skinsView();
+    settlePose();
     if (showEvents) eventsView();
+    settlePose();
     if (showPreview) previewView(dt);
+    settlePose();
     if (showMetrics) metricsView();
+    settlePose();
     if (showOutline) outlineView();
+    settlePose();
     if (showProblems) problemsView();
+    settlePose();
     // Mesh editing and the Weights view exclude each other. Choosing Edit Mesh while Weights is active asks the user to
     // leave it first (Apply, or a double click on empty space); choosing Weights while editing a mesh just leaves Edit Mesh.
     if (doc.tool == Tool::Weights && meshMode != MeshMode::Off) {
@@ -862,23 +1006,39 @@ void Editor::frame(float dt) {
     if (showMeshTools) meshToolsView();
     else if (meshMode != MeshMode::Off) { meshMode = MeshMode::Off; newHull.clear(); meshSelection.clear(); } // closing Mesh Tools leaves Edit Mesh
     if (showWeights) weightsView();
+    settlePose();
     if (showExport) exportDialog();
+    settlePose();
     if (showPacker) packerDialog();
+    settlePose();
     if (showAutoRig) autoRigDialog();
+    settlePose();
     if (showMotionLibrary) motionLibraryDialog();
+    settlePose();
     drawPanel(showReferences, &Editor::referencesWindow);
+    settlePose();
     if (showRigTemplate) rigTemplateDialog();
+    settlePose();
     if (showStateMachine) stateMachineWindow();
     else smGraphFocused = false;
     if (showGameExport) gameExportDialog();
+    settlePose();
     if (showMirrorBones) mirrorBonesDialog();
+    settlePose();
     if (showShareLink) shareLinkDialog();
+    settlePose();
     drawPanel(showAnimLayers, &Editor::layersWindow);
+    settlePose();
     drawPanel(showPoses, &Editor::poseLibraryWindow);
+    settlePose();
     drawPanel(showRootMotion, &Editor::rootMotionWindow);
+    settlePose();
     if (showUnpacker) unpackerDialog();
+    settlePose();
     if (showLayouts) layoutsDialog();
+    settlePose();
     deleteDialog();
+    settlePose();
     recoveryDialog();
     crashReportDialog();
     autosaveTick();
@@ -1002,9 +1162,9 @@ void Editor::menuBar() {
         headerMenuEnd();
     }
     if (headerMenu(tr("Edit"))) {
-        std::string u = "Undo " + doc.undoLabel(), r = "Redo " + doc.redoLabel();
-        if (iconMenuItem(Icon::Undo, u.c_str(), "Ctrl+Z", false, doc.canUndo())) doc.undo();
-        if (iconMenuItem(Icon::Redo, r.c_str(), "Ctrl+Shift+Z", false, doc.canRedo())) doc.redo();
+        std::string u = "Undo " + (meshMode == MeshMode::New ? std::string("hull vertex") : doc.undoLabel()), r = "Redo " + doc.redoLabel();
+        if (iconMenuItem(Icon::Undo, u.c_str(), "Ctrl+Z", false, canUndo())) undo();
+        if (iconMenuItem(Icon::Redo, r.c_str(), "Ctrl+Shift+Z", false, canRedo())) redo();
         ImGui::Separator();
         if (iconMenuItem(Icon::Pencil, tr("Rename"), "F2", false, !doc.selection.empty())) beginRename();
         if (iconMenuItem(Icon::Copy, tr("Duplicate"), "Ctrl+D", false, !doc.selection.empty())) doc.duplicateSelection();
@@ -1045,6 +1205,7 @@ void Editor::menuBar() {
         ImGui::MenuItem(tr("Ghosting"), "I", &ghosting);
         ImGui::MenuItem(tr("Rulers"), "Ctrl+Shift+R", &showRulers);
         if (ImGui::MenuItem(tr("Zoom To Fit"), "Ctrl+Shift+F")) zoomToFit();
+        if (ImGui::MenuItem(tr("Zoom To Selection"), "Alt+F")) zoomToSelection();
         if (ImGui::MenuItem("Zoom To 100%", "Ctrl+F")) zoom100();
         ImGui::Separator();
         if (ImGui::MenuItem(tr("Show Hidden Tab Bars"), nullptr, false, anyHiddenTabBar())) showHiddenTabBars();
@@ -1078,11 +1239,11 @@ void Editor::menuBar() {
     if (headerIcon("##hopen", Icon::Folder, tr("Open project (Ctrl+O)"))) cmdOpen();
     if (headerIcon("##hsave", Icon::Save, tr("Save project (Ctrl+S)"))) cmdSave();
     headerSeparator();
-    ImGui::BeginDisabled(!doc.canUndo());
-    if (headerIcon("##hundo", Icon::Undo, tr("Undo (Ctrl+Z)"))) doc.undo();
+    ImGui::BeginDisabled(!canUndo());
+    if (headerIcon("##hundo", Icon::Undo, tr("Undo (Ctrl+Z)"))) undo();
     ImGui::EndDisabled();
-    ImGui::BeginDisabled(!doc.canRedo());
-    if (headerIcon("##hredo", Icon::Redo, tr("Redo (Ctrl+Shift+Z)"))) doc.redo();
+    ImGui::BeginDisabled(!canRedo());
+    if (headerIcon("##hredo", Icon::Redo, tr("Redo (Ctrl+Shift+Z)"))) redo();
     ImGui::EndDisabled();
     headerSeparator();
     if (headerIcon("##himport", Icon::Import, tr("Import data (Spine JSON)..."))) cmdImportData();
@@ -1122,12 +1283,12 @@ void Editor::menuBar() {
 
 void Editor::shortcuts() {
     ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput) return;
+    if (io.WantTextInput) { spaceTap = false; return; }
     bool ctrl = io.KeyCtrl, shift = io.KeyShift, alt = io.KeyAlt;
     auto pressed = [this](ImGuiKey k, bool repeat = false) { return keyPressedMapped(k, repeat); };
 
-    if (ctrl && pressed(ImGuiKey_Z)) { shift ? doc.redo() : doc.undo(); return; }
-    if (ctrl && pressed(ImGuiKey_Y)) { doc.redo(); return; }
+    if (ctrl && pressed(ImGuiKey_Z, true)) { shift ? redo() : undo(); return; }
+    if (ctrl && pressed(ImGuiKey_Y, true)) { redo(); return; }
     if (ctrl && shift && pressed(ImGuiKey_N)) { cmdNew(); return; }
     if (ctrl && pressed(ImGuiKey_O)) { cmdOpen(); return; }
     if (ctrl && shift && pressed(ImGuiKey_S)) { cmdSaveAs(); return; }
@@ -1141,6 +1302,7 @@ void Editor::shortcuts() {
     if (ctrl && !shift && pressed(ImGuiKey_F)) { zoom100(); return; }
     if (ctrl && shift && pressed(ImGuiKey_R)) { showRulers = !showRulers; return; }
     if (alt) {
+        if (pressed(ImGuiKey_F)) zoomToSelection();
         if (pressed(ImGuiKey_T)) showTree = !showTree;
         if (pressed(ImGuiKey_D)) showDopesheet = !showDopesheet;
         if (pressed(ImGuiKey_G)) showGraph = !showGraph;
@@ -1223,13 +1385,18 @@ void Editor::shortcuts() {
     }
     if (pressed(ImGuiKey_F2)) { beginRename(); return; }
     if (refDrag.part.kind != RefHandle::Kind::None && pressed(ImGuiKey_Escape)) { cancelReferenceDrag(); return; }
-    if (pressed(ImGuiKey_Escape) || pressed(ImGuiKey_Space)) {
-        if (meshMode == MeshMode::New) { meshFinishNew(false); return; }                // New: cancel
-        if (meshMode != MeshMode::Off) { meshMode = MeshMode::Off; meshSelection.clear(); return; } // leave Edit Mesh
-        if (bindMode) { finishBind(); return; }                                   // Bind: finish and apply
-        if (doc.tool == Tool::Weights && !meshSelection.empty()) { meshSelection.clear(); return; } // Weights: deselect vertices first
-        doc.clearSelection(); meshSelection.clear(); pickParent = false; pickConstraint = 0;
-        return;
+    // Space acts when it is let go, unless it moved the view meanwhile (Space + drag).
+    if (pressed(ImGuiKey_Space)) spaceTap = true;
+    const bool tapped = spaceTap && !ImGui::IsKeyDown(ImGuiKey_Space);
+    if (tapped) spaceTap = false;
+    const bool escape = pressed(ImGuiKey_Escape);
+    if (escape || tapped) {
+        if (meshMode == MeshMode::New) meshFinishNew(false);                                     // New: cancel
+        else if (meshMode != MeshMode::Off) { meshMode = MeshMode::Off; meshSelection.clear(); } // leave Edit Mesh
+        else if (bindMode) finishBind();                                                         // Bind: finish and apply
+        else if (doc.tool == Tool::Weights && !meshSelection.empty()) meshSelection.clear();     // Weights: deselect vertices first
+        else { doc.clearSelection(); meshSelection.clear(); pickParent = false; pickConstraint = 0; }
+        if (escape) return; // (a key pressed as Space is let go still counts)
     }
     if (pressed(ImGuiKey_C)) doc.tool = Tool::Rotate;
     if (pressed(ImGuiKey_V)) doc.tool = Tool::Translate;

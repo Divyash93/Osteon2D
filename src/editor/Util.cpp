@@ -61,16 +61,49 @@ bool fileExists(const std::string& p) { std::error_code ec; return fs::is_regula
 bool dirExists(const std::string& p) { std::error_code ec; return fs::is_directory(fs::path(widen(p)), ec); }
 bool makeDirs(const std::string& p) { std::error_code ec; fs::create_directories(fs::path(widen(p)), ec); return dirExists(p); }
 
-std::vector<std::string> listFiles(const std::string& dir, const std::vector<std::string>& exts) {
+std::vector<std::string> listFiles(const std::string& dir, const std::vector<std::string>& exts, size_t maxEntries, size_t maxFolders, bool* partial) {
     std::vector<std::string> out;
-    std::error_code ec;
-    fs::path base(widen(dir));
-    for (auto it = fs::recursive_directory_iterator(base, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file()) continue;
-        std::string e = narrow(it->path().extension().wstring());
-        std::transform(e.begin(), e.end(), e.begin(), ::tolower);
-        if (std::find(exts.begin(), exts.end(), e) == exts.end()) continue;
-        out.push_back(normalizePath(narrow(fs::relative(it->path(), base, ec).wstring())));
+    if (partial) *partial = false;
+    // One folder level after the other, so when the limit is reached the files nearest to `dir` are the ones found.
+    // Folders that cannot be read are passed over; hidden ones (.git) and links to other places are not entered.
+    std::vector<std::wstring> level{L""}, next;
+    const std::wstring base = widen(normalizePath(dir)) + L"/";
+    size_t seen = 0, folders = 0;
+    while (!level.empty()) {
+        for (const std::wstring& rel : level) {
+            if (++folders > maxFolders) {
+                if (partial) *partial = true;
+                std::sort(out.begin(), out.end());
+                return out;
+            }
+            WIN32_FIND_DATAW f;
+            HANDLE h = FindFirstFileExW((base + rel + L"*").c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            do {
+                const std::wstring name = f.cFileName;
+                if (name == L"." || name == L"..") continue;
+                if (++seen > maxEntries) {
+                    FindClose(h);
+                    if (partial) *partial = true;
+                    std::sort(out.begin(), out.end());
+                    return out;
+                }
+                if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                    const bool link = (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                                      (f.dwReserved0 == IO_REPARSE_TAG_SYMLINK || f.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT); // OneDrive folders are fine
+                    if (!link && !(f.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) next.push_back(rel + name + L"/");
+                    continue;
+                }
+                const size_t dot = name.find_last_of(L'.');
+                if (dot == std::wstring::npos) continue;
+                std::string e = narrow(name.substr(dot));
+                std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+                if (std::find(exts.begin(), exts.end(), e) != exts.end()) out.push_back(narrow(rel + name));
+            } while (FindNextFileW(h, &f));
+            FindClose(h);
+        }
+        level = std::move(next);
+        next.clear();
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -121,7 +154,8 @@ std::string appDataDir() {
     if (const wchar_t* over = _wgetenv(L"OSTEON_DATA_DIR")) out = narrow(over); // testing: a build kept apart from the real settings
     else if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) out = joinPath(narrow(p), "Osteon");
     CoTaskMemFree(p);
-    makeDirs(out);
+    static std::string made; // asked for many times a second: made only once
+    if (made != out && makeDirs(out)) made = out;
     return out;
 }
 

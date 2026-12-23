@@ -805,7 +805,9 @@ static bool sliderCore(const char* label, float* v, float lo, float hi, const ch
     if (!text.empty() && !trimmed(suffix).empty()) text += " " + trimmed(suffix);
     if (spec.empty()) spec = isInt ? "%d" : "%.2f";
 
-    const float total = ImGui::CalcItemWidth();
+    float total = ImGui::CalcItemWidth();
+    if (!text.empty()) // the words after it fit in the panel too
+        total = std::min(total, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(text.c_str()).x - ImGui::GetStyle().ItemInnerSpacing.x);
     const float boxW = 58 * u, gap = 8 * u;
     const float trackW = std::max(30 * u, total - boxW - gap);
     ImGui::PushID(label);

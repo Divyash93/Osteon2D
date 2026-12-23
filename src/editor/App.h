@@ -47,6 +47,8 @@ inline void sameLineIfFits(float w) {
 /** Pan and zoom of a preview, on top of its automatic framing (zoom 1, no offset). */
 struct PreviewCam { float x = 0, y = 0, zoom = 1; };
 
+inline constexpr float kMinZoom = 0.01f, kMaxZoom = 64; // the viewport
+
 struct Editor {
     HWND hwnd = nullptr;
     Gfx gfx;
@@ -166,7 +168,18 @@ struct Editor {
     int gridColumns = 4, gridRows = 4;         // Grid: cells across and down
     bool gridKeepOutline = false;
     std::vector<float> gridVerts;              // the last grid made: while the mesh still is that grid, the sliders update it
-    bool traceLive = false;                    // after Trace, the sliders re-trace as they move
+    std::vector<std::vector<float>> traceVerts; // the last traces: while the mesh still is one of them (also after undo), the sliders re-trace it
+    bool meshGesture = false;                  // a Trace or Grid slider is being moved: its changes are one undo step
+    struct { unsigned image = 0; int alpha = -1; std::vector<float> outline; } traceSource; // the pixels' edge, kept while tracing
+    std::string newHullOn;                     // the mesh the hull is being placed on ("slot/attachment")
+    std::vector<std::vector<Vec2>> hullUndo, hullRedo; // New: the hull before / after each point placed, moved or deleted
+    struct { std::vector<std::vector<Vec2>> steps; std::vector<Vec2> hull; size_t depth = 0; } closedHull; // the hull New closed last, so undo opens it again
+    void settlePose() { if (doc.sk.needsRebuild(doc.data)) { doc.validateSelection(); doc.updatePose(); } } // after a menu or panel added or removed something
+    void hullStep();                           // call before newHull changes
+    void undo();                               // Ctrl+Z: the last hull point while New is on, otherwise the project's last step
+    void redo();
+    bool canUndo() const { return meshMode == MeshMode::New || doc.canUndo(); }
+    bool canRedo() const { return (meshMode == MeshMode::New && !hullRedo.empty()) || doc.canRedo(); }
     std::vector<Vec2> newHull;                 // New: hull vertices placed so far (local to the slot's bone)
     void meshBeginNew();
     void meshFinishNew(bool apply);
@@ -213,6 +226,7 @@ struct Editor {
         std::vector<float> adjustBase;                      // and the weights they had when the drag began
         bool deformCaptured = false;
         int newPoint = -1; // New mode: the hull vertex being dragged
+        bool hullMoved = false; // ... and it has its undo step
         int pathVertex = -1;       // Path editing: the vertex (handle in, point, handle out) being dragged
         bool pathMirror = false;   // its opposite handle follows, mirrored
         bool editMeshMove = false;                        // the drag started inside Edit Mesh: Modify keeps the image fixed
@@ -248,14 +262,14 @@ struct Editor {
     bool tbCustom = false;           // the panels were moved by hand: otherwise they follow the default row along the bottom
     bool resetToolbarPanels = false; // Reset Layout also puts the toolbar panels back
     ImVec2 tbPos[4] = {ImVec2(-1, -1), ImVec2(-1, -1), ImVec2(-1, -1), ImVec2(-1, -1)}; // the four toolbar panels, from the viewport's corner (-1: default place)
-    std::map<std::string, std::vector<float>> outlineCache; // image file -> traced silhouette (pixels)
     struct GizmoTarget { bool valid = false; Vec2 origin; Vec2 x{1, 0}, y{0, 1}; };
     GizmoTarget gizmoTarget();
     int gizmoHit(ImVec2 mouse);
     void drawGizmo(ImDrawList* dl);
     void drawHover(ImDrawList* dl);
+    void drawImageOutlines(); // white round the hovered image, blue round the selected ones
+    bool slotSelected(int slot);
     void drawHoverChip(ImDrawList* dl);
-    const std::vector<float>& imageOutline(const std::string& file);
 
     // Timeline view state.
     float tlZoom = 12;     // pixels per frame
@@ -325,6 +339,11 @@ struct Editor {
     Mode layoutMode = Mode::Setup;
     int settleFrames = 0; // frames still needed until a layout that was just loaded is complete
     /** The panels are between two layouts: this frame is not shown, the previous picture stays on screen. */
+    /** Something moves on its own, so every frame is drawn. Otherwise the window rests until the mouse or a key wakes it. */
+    bool animating() const {
+        return gliding() || doc.playing || exportJob.running() || layoutSettling() || slideNode || splash.active() || drag.active || showPreview || showStateMachine ||
+               !pendingOpen.empty() || !pendingImages.empty() || ImGui::IsAnyMouseDown();
+    }
     bool layoutSettling() const { return settleFrames > 0 || doc.mode != layoutMode; }
     std::string layoutIni[2];
     struct PanelVis { bool dopesheet, graph, animations, preview; } panelVis[2] = {{false, false, false, false}, {true, true, true, false}};
@@ -430,8 +449,38 @@ struct Editor {
     double lastLayeredCheck = 0;
     std::vector<int64_t> layeredSeen;                // the stamp each linked file had at the previous check
     void cmdImportImages(bool multiple); // File > Import Image / Import Images
-    void zoomToFit();
+    void zoomToFit(bool glide = true);
+    void preloadImages();   // those the skeleton shows now
+    bool wholeInView(ImVec2 size) const; // the figure is, in a view of this size and above the tool panels
+    float roomAboveTools(float height) const;
+    void zoomToSelection(); // the selected bones and images; everything when nothing is selected
+    void showInView(float x0, float y0, float x1, float y1, bool glide);
+    static bool panKeyHeld() { return ImGui::IsKeyDown(ImGuiKey_Space) || ImGui::IsKeyDown(ImGuiKey_J); } // + left drag moves the view
+    bool spaceTap = false; // Space is down and has not moved the view: letting go deselects
     void zoom100();
+    // Zooming and scrolling glide to where the wheel sent them instead of jumping there.
+    struct Glide {
+        float left = 0;
+        void add(float d) { left += d; }
+        float take(float dt, float snap) { // the part to move this frame
+            const float d = std::fabs(left) <= snap ? left : left * (1 - std::exp(-20 * std::min(dt, 1 / 30.0f)));
+            left -= d;
+            return d;
+        }
+    };
+    Glide glideZoom, glideFrames, glideFrameZoom, glideRows; // (the zooms in log units)
+    ImVec2 glideAt;           // glideZoom: the point on the screen that stays put
+    float glideFrameAt = 0;   // glideFrameZoom: the same, across the timeline
+    bool glideInGraph = false; // the timeline glides belong to the graph, not to the dopesheet
+    double glideEnd = 0;      // whatever is left then is dropped (its panel was closed)
+    struct { bool active = false; float x = 0, y = 0, zoom = 1; } viewTo; // Zoom to fit, 100%
+    bool gliding() const { return viewTo.active || glideZoom.left != 0 || glideFrames.left != 0 || glideFrameZoom.left != 0 || glideRows.left != 0; }
+    void stopGlides() { glideZoom = glideFrames = glideFrameZoom = glideRows = Glide(); viewTo.active = false; }
+    void wheelZoom(float steps, ImVec2 at);
+    void stepView();
+    void timelineWheel(bool graph, bool zoomFrames, bool rows, float rowStep);
+    void stepTimeline(bool graph, float frameZeroX);
+    bool pixelNear(int slot, const Attachment& a, const std::vector<float>& world, Vec2 at);
 
     // Views (implemented across Viewport.cpp, Panels.cpp, Timeline.cpp, Dialogs.cpp).
     void dockLayout(unsigned dockId);

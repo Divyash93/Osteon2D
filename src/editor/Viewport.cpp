@@ -37,10 +37,48 @@ int Editor::pickBone(ImVec2 s) {
     return best;
 }
 
+// Whether a slot's image shows something at `at` or within a few pixels of it on the screen.
+bool Editor::pixelNear(int si, const Attachment& a, const std::vector<float>& v, Vec2 at) {
+    const Image* im = gfx.image(doc.imagePathFor(a, doc.sk.slots[si].sequenceIndex));
+    if (!im || im->w <= 0 || im->h <= 0) return true; // no picture: its shape is all there is
+    auto opaque = [&](float u, float w) {
+        const int x = (int)std::floor(u * im->w), y = (int)std::floor(w * im->h);
+        return x >= 0 && y >= 0 && x < im->w && y < im->h && im->rgba[((size_t)y * im->w + x) * 4 + 3] >= 16;
+    };
+    // The triangle p0 p1 p2 with these UVs: the UV at a point, by its share of each corner.
+    auto lookup = [&](Vec2 p, const float* p0, const float* p1, const float* p2, const float* t0, const float* t1, const float* t2, bool inside) {
+        const float d = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+        if (std::fabs(d) < 1e-9f) return false;
+        const float b = ((p.x - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p.y - p0[1])) / d;
+        const float c = ((p1[0] - p0[0]) * (p.y - p0[1]) - (p.x - p0[0]) * (p1[1] - p0[1])) / d;
+        if (inside && (b < 0 || c < 0 || b + c > 1)) return false;
+        return opaque(t0[0] + b * (t1[0] - t0[0]) + c * (t2[0] - t0[0]), t0[1] + b * (t1[1] - t0[1]) + c * (t2[1] - t0[1]));
+    };
+    const Attachment* g = &a;
+    if (a.type == AttachmentType::LinkedMesh) g = doc.data.findAttachment(doc.data.findSkin(a.parentSkin), si, a.parentMesh);
+    const float r = 3 * uiScale / zoom; // thin art is easier to hit
+    static const float around[9][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7f, 0.7f}, {-0.7f, 0.7f}, {0.7f, -0.7f}, {-0.7f, -0.7f}};
+    for (const float* o : around) {
+        const Vec2 p{at.x + o[0] * r, at.y + o[1] * r};
+        if (a.type == AttachmentType::Region) {
+            static const float bl[2] = {0, 1}, tl[2] = {0, 0}, tr[2] = {1, 0};
+            if (v.size() >= 8 && lookup(p, &v[2], &v[4], &v[0], tl, tr, bl, false)) return true;
+        } else if (g) {
+            for (size_t t = 0; t + 2 < g->triangles.size(); t += 3) {
+                const size_t i = (size_t)g->triangles[t] * 2, j = (size_t)g->triangles[t + 1] * 2, k = (size_t)g->triangles[t + 2] * 2;
+                if (std::max({i, j, k}) + 1 >= std::min(v.size(), g->uvs.size())) continue;
+                if (lookup(p, &v[i], &v[j], &v[k], &g->uvs[i], &g->uvs[j], &g->uvs[k], true)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 int Editor::pickSlot(ImVec2 s) {
     if (!showImages || !selectImages || doc.tool == Tool::Pose) return -1; // Pose only picks bones
     Vec2 w = toWorld(s);
     std::vector<float> v;
+    int behind = -1; // the first image whose box is here, but see-through at this spot: taken only when nothing shows here
     for (int k = (int)doc.sk.drawOrder.size() - 1; k >= 0; k--) {
         int si = doc.sk.drawOrder[k];
         if (!slotVisible(si) || doc.data.slots[si].locked) continue;
@@ -48,22 +86,27 @@ int Editor::pickSlot(ImVec2 s) {
         const Attachment* a = doc.sk.attachmentFor(slot);
         if (!a || !a->selectable) continue; // Select unchecked: this attachment cannot be picked
         if (!doc.sk.worldVertices(slot, *a, v)) continue;
-        if (a->type == AttachmentType::Region) {
-            if (pointInPolygon(w.x, w.y, v)) return si;
-        } else if (a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh) {
+        bool hit = false;
+        if (a->type == AttachmentType::Region) hit = pointInPolygon(w.x, w.y, v);
+        else if (a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh) {
             const Attachment* g = a;
             if (a->type == AttachmentType::LinkedMesh) g = doc.data.findAttachment(doc.data.findSkin(a->parentSkin), si, a->parentMesh);
-            if (!g) continue;
-            for (size_t t = 0; t + 2 < g->triangles.size(); t += 3) {
-                std::vector<float> tri = {v[g->triangles[t] * 2], v[g->triangles[t] * 2 + 1], v[g->triangles[t + 1] * 2],
-                                          v[g->triangles[t + 1] * 2 + 1], v[g->triangles[t + 2] * 2], v[g->triangles[t + 2] * 2 + 1]};
-                if (pointInPolygon(w.x, w.y, tri)) return si;
+            for (size_t t = 0; g && !hit && t + 2 < g->triangles.size(); t += 3) {
+                auto side = [&](int from, int to) {
+                    const float *p = &v[(size_t)g->triangles[t + from] * 2], *q = &v[(size_t)g->triangles[t + to] * 2];
+                    return (q[0] - p[0]) * (w.y - p[1]) - (q[1] - p[1]) * (w.x - p[0]);
+                };
+                const float x = side(0, 1), y = side(1, 2), z = side(2, 0);
+                hit = (x >= 0 && y >= 0 && z >= 0) || (x <= 0 && y <= 0 && z <= 0);
             }
         } else if (showOthers && selectOthers && (a->type == AttachmentType::BoundingBox || a->type == AttachmentType::Clipping)) {
             if (pointInPolygon(w.x, w.y, v)) return si;
         }
+        if (!hit) continue;
+        if (pixelNear(si, *a, v, w)) return si;
+        if (behind < 0) behind = si;
     }
-    return -1;
+    return behind;
 }
 
 void Editor::viewport() {
@@ -81,9 +124,17 @@ void Editor::viewport() {
     if (vpSize.x < 4 || vpSize.y < 4) { ImGui::End(); return; }
     // Wait until docking has settled the viewport size before fitting.
     static ImVec2 lastSize;
+    // Setup and Animate give the canvas different room: a character that was in view whole stays so.
+    static Mode seenMode = doc.mode;
+    static int still = 0; // frames the size has not changed, after a switch
+    static bool keepWhole = false;
+    if (seenMode != doc.mode) { seenMode = doc.mode; keepWhole = wholeInView(lastSize); still = 0; }
     bool sizeStable = std::fabs(lastSize.x - vpSize.x) < 1 && std::fabs(lastSize.y - vpSize.y) < 1;
     lastSize = vpSize;
-    if (fitRequested && sizeStable && ImGui::GetFrameCount() > 3) { zoomToFit(); fitRequested = false; }
+    if (fitRequested && sizeStable && ImGui::GetFrameCount() > 3) { zoomToFit(false); fitRequested = keepWhole = false; }
+    still = sizeStable ? still + 1 : 0;
+    if (keepWhole && still >= 4) { if (!wholeInView(vpSize)) zoomToFit(); keepWhole = false; }
+    stepView();
 
     gfx.ensureTarget(viewRT, (int)vpSize.x, (int)vpSize.y);
     RenderOptions opt = renderOptions();
@@ -112,6 +163,7 @@ void Editor::viewport() {
     }
     if (showImages) gfx.drawSkeleton(doc.sk, imagePath, opt);
     drawReferences(true);
+    drawImageOutlines();
     gfx.end();
     ImGui::Image((ImTextureID)viewRT.srv, vpSize);
     vpHovered = ImGui::IsItemHovered();
@@ -136,7 +188,9 @@ void Editor::viewport() {
     drawOverlay(dl);
     drawReferenceBox(dl);
     viewportInput();
+    settlePose();
     objectContextMenu();
+    settlePose();
     // Mode label, top-left, as in Spine: a figure icon (standing for Setup, running for Animate) and the
     // mode name; a click toggles the mode (Ctrl+Tab too).
     {
@@ -281,7 +335,17 @@ void Editor::drawOverlay(ImDrawList* dl) {
         };
         switch (a->type) {
         case AttachmentType::Region:
-            if (slotSel) poly(kSelect, 1.5f);
+            if (slotSel && v.size() >= 8) { // its box, with stronger corners
+                poly(IM_COL32(90, 210, 255, 200), 1.2f);
+                for (size_t i = 0; i < 4; i++) {
+                    const ImVec2 c = toScreen({v[i * 2], v[i * 2 + 1]});
+                    for (size_t j : {(i + 1) % 4, (i + 3) % 4}) {
+                        const ImVec2 o = toScreen({v[j * 2], v[j * 2 + 1]});
+                        const float len = dist(c, o), t = len > 0 ? std::min(14 * uiScale / len, 0.25f) : 0;
+                        dl->AddLine(c, ImVec2(c.x + (o.x - c.x) * t, c.y + (o.y - c.y) * t), kSelect, 2.6f);
+                    }
+                }
+            }
             break;
         case AttachmentType::Mesh:
         case AttachmentType::LinkedMesh: {
@@ -420,10 +484,18 @@ void Editor::drawOverlay(ImDrawList* dl) {
                     const ImVec4 &d0 = meshDotColor, &d1 = meshSelColor;
                     return ImGui::ColorConvertFloat4ToU32(ImVec4(d0.x + (d1.x - d0.x) * f, d0.y + (d1.y - d0.y) * f, d0.z + (d1.z - d0.z) * f, d0.w + (d1.w - d0.w) * f));
                 };
+                std::vector<char> chosen(g->vertexCount(), 0);
+                for (int k : meshSelection) if (k >= 0 && k < (int)chosen.size()) chosen[k] = 1;
+                const int hull = std::min(g->type == AttachmentType::Mesh ? g->hullLength : 0, g->vertexCount());
                 for (int k = 0; k < g->vertexCount(); k++) {
                     ImVec2 p = toScreen({v[k * 2], v[k * 2 + 1]});
-                    bool vs = std::find(meshSelection.begin(), meshSelection.end(), k) != meshSelection.end();
-                    const float f = vs ? 1.0f : k < (int)follow.size() ? follow[k] : 0.0f, r = 3.5f + f;
+                    float size = 3.5f;
+                    if (k < hull) { // a finely traced outline seen from far away: smaller dots, so they do not hide it
+                        const int before = (k + hull - 1) % hull, after = (k + 1) % hull;
+                        const float gap = std::min(dist(p, toScreen({v[before * 2], v[before * 2 + 1]})), dist(p, toScreen({v[after * 2], v[after * 2 + 1]})));
+                        size = std::clamp(gap * 0.4f, 1.5f, 3.5f);
+                    }
+                    const float f = chosen[k] ? 1.0f : k < (int)follow.size() ? follow[k] : 0.0f, r = size + f * (4.5f - size);
                     dl->AddCircleFilled(p, r, blend(f));
                     dl->AddCircle(p, r, IM_COL32(0, 0, 0, 200));
                 }
@@ -740,9 +812,9 @@ void Editor::viewportInput() {
     ImVec2 mouse = io.MousePos;
     Vec2 mw = toWorld(mouse);
 
-    // Pan (right / middle drag, or J + left drag) and zoom (wheel, or U + drag).
+    // Pan (right / middle drag, or Space or J + left drag) and zoom (wheel, or U + drag).
     if (vpHovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
-                      (ImGui::IsKeyDown(ImGuiKey_J) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
+                      (panKeyHeld() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
         drag = Drag();
         drag.active = true;
         drag.kind = 2;
@@ -750,6 +822,9 @@ void Editor::viewportInput() {
         drag.handle = ImGui::IsMouseClicked(ImGuiMouseButton_Right) ? 1 : 0; // a right press that does not move cycles the Edit Mesh tools
     }
     if (drag.active && drag.kind == 2) {
+        stopGlides(); // the hand has it
+        spaceTap = false;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         camX -= io.MouseDelta.x / zoom;
         camY += io.MouseDelta.y / zoom;
         if (std::fabs(mouse.x - drag.startScreen.x) + std::fabs(mouse.y - drag.startScreen.y) > 4) drag.moved = true;
@@ -770,15 +845,7 @@ void Editor::viewportInput() {
     }
     if (io.MouseWheel != 0 && drag.active && drag.kind == 5 && (meshSoft || io.KeyShift)) { // during a soft move the wheel sets the radius
         meshSoftRadius = clampf(meshSoftRadius * std::pow(1.15f, io.MouseWheel), 2, 150);
-    } else if (vpHovered && io.MouseWheel != 0) {
-        float f = std::pow(1.15f, io.MouseWheel);
-        float nz = clampf(zoom * f, 0.01f, 64);
-        // Keep the point under the cursor fixed.
-        camX = mw.x - (mouse.x - vpOrigin.x - vpSize.x / 2) / nz;
-        camY = mw.y + (mouse.y - vpOrigin.y - vpSize.y / 2) / nz;
-        zoom = nz;
-        mw = toWorld(mouse);
-    }
+    } else if (vpHovered && io.MouseWheel != 0) wheelZoom(io.MouseWheel, mouse); // the point under the pointer stays put
 
     if (referenceBoxInput()) return; // the box around a reference picture comes first while its Transform is on
 
@@ -791,7 +858,7 @@ void Editor::viewportInput() {
                              doc.mode == Mode::Setup && !selAtt->isWeighted();
 
     // ---- mouse down ----
-    if (vpHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsKeyDown(ImGuiKey_J)) {
+    if (vpHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !panKeyHeld()) {
         bool add = io.KeyCtrl || io.KeyShift;
         drag = Drag();
         drag.startScreen = mouse;
@@ -1063,9 +1130,10 @@ void Editor::viewportInput() {
             int ph = -1;
             for (size_t k = 0; k < newHull.size(); k++)
                 if (dist(toScreen(sb.localToWorld(newHull[k])), mouse) < 8 * uiScale) ph = (int)k;
-            if (ph >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { newHull.erase(newHull.begin() + ph); return; }
+            if (ph >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { hullStep(); newHull.erase(newHull.begin() + ph); return; }
             if (ph == 0 && newHull.size() >= 3) { meshFinishNew(true); return; }
             if (ph >= 0) { drag.active = true; drag.kind = 8; drag.newPoint = ph; return; }
+            hullStep();
             newHull.push_back(sb.worldToLocal(mw));
             return;
         }
@@ -1566,8 +1634,10 @@ void Editor::viewportInput() {
     }
 
     if (drag.kind == 8) { // New: move a hull vertex being placed
-        if (down && selSlot >= 0 && drag.newPoint >= 0 && drag.newPoint < (int)newHull.size())
+        if (down && drag.moved && selSlot >= 0 && drag.newPoint >= 0 && drag.newPoint < (int)newHull.size()) {
+            if (!drag.hullMoved) { hullStep(); drag.hullMoved = true; }
             newHull[drag.newPoint] = doc.sk.bones[doc.data.slots[selSlot].bone].worldToLocal(mw);
+        }
         if (!down) drag.active = false;
         return;
     }
@@ -1974,32 +2044,57 @@ void Editor::drawGizmo(ImDrawList* dl) {
 
 // ---- hover feedback ----
 
-const std::vector<float>& Editor::imageOutline(const std::string& file) {
-    auto it = outlineCache.find(file);
-    if (it != outlineCache.end()) return it->second;
-    std::vector<float> hull;
-    if (Image* im = gfx.image(file)) hull = traceHull(im->rgba.data(), im->w, im->h, 20, 48, 0);
-    return outlineCache[file] = hull;
+bool Editor::slotSelected(int si) {
+    int selSlot = -1;
+    const Attachment* sel = selectedAttachment(&selSlot);
+    const Attachment* a = doc.sk.attachmentFor(doc.sk.slots[si]);
+    return a && (doc.isSelected({SelType::Slot, si, ""}) || (selSlot == si && sel && sel->name == a->name) || doc.isSelected({SelType::Attachment, si, a->name}));
+}
+
+void Editor::drawImageOutlines() {
+    if (!showImages) return;
+    auto imagePath = [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); };
+    const float width = 1.6f * std::max(1.0f, uiScale);
+    std::vector<int> selected;
+    const bool editingMesh = meshMode != MeshMode::Off || doc.tool == Tool::Weights; // the mesh itself is what matters then
+    for (int si : doc.sk.drawOrder) {
+        const Attachment* a = doc.sk.attachmentFor(doc.sk.slots[si]);
+        if (!a || !slotVisible(si) || !slotSelected(si)) continue;
+        if (a->type == AttachmentType::Region || !editingMesh) selected.push_back(si);
+    }
+    const Color blue{90 / 255.0f, 210 / 255.0f, 1, 1}; // kSelect
+    if (selected.size() > 24) gfx.drawOutline(doc.sk, selected, imagePath, blue, width); // very many: one outline round them all
+    else for (int si : selected) gfx.drawOutline(doc.sk, {si}, imagePath, blue, width);
+    if (hoverSlot >= 0 && hoverSlot < (int)doc.sk.slots.size() && slotVisible(hoverSlot) && !slotSelected(hoverSlot))
+        gfx.drawOutline(doc.sk, {hoverSlot}, imagePath, Color(1, 1, 1, 1), width);
 }
 
 static void dottedPolygon(ImDrawList* dl, const std::vector<ImVec2>& p, ImU32 col, float dash, float gap, float th) {
     if (p.size() < 2) return;
-    float acc = 0;
-    bool on = true;
+    const ImVec2 lo = dl->GetClipRectMin(), hi = dl->GetClipRectMax();
+    const double period = dash + gap;
+    double along = 0; // how far round the outline the segment starts, so the dashes run on from one to the next
     for (size_t i = 0; i < p.size(); i++) {
-        ImVec2 a = p[i], b = p[(i + 1) % p.size()];
-        float len = dist(a, b);
+        const ImVec2 a = p[i], b = p[(i + 1) % p.size()];
+        const float len = dist(a, b);
         if (len < 0.001f) continue;
-        ImVec2 d((b.x - a.x) / len, (b.y - a.y) / len);
-        float t = 0;
-        while (t < len) {
-            float lim = on ? dash : gap;
-            float step = std::min(lim - acc, len - t);
-            if (on) dl->AddLine(ImVec2(a.x + d.x * t, a.y + d.y * t), ImVec2(a.x + d.x * (t + step), a.y + d.y * (t + step)), col, th);
-            t += step;
-            acc += step;
-            if (acc >= lim - 1e-4f) { acc = 0; on = !on; }
-        }
+        const ImVec2 d((b.x - a.x) / len, (b.y - a.y) / len);
+        // Only the part inside the view gets dashes: zoomed in, the rest would be thousands of them off the screen.
+        float t0 = 0, t1 = len;
+        auto clip = [&](float from, float dir, float min, float max) {
+            if (std::fabs(dir) < 1e-6f) { if (from < min || from > max) t1 = -1; return; }
+            const float u = (min - from) / dir, v = (max - from) / dir;
+            t0 = std::max(t0, std::min(u, v));
+            t1 = std::min(t1, std::max(u, v));
+        };
+        clip(a.x, d.x, lo.x - th, hi.x + th);
+        clip(a.y, d.y, lo.y - th, hi.y + th);
+        if (t1 > t0)
+            for (double k = std::floor((along + t0) / period); k * period < along + t1; k++) {
+                const float s = std::max(t0, (float)(k * period - along)), e = std::min(t1, (float)(k * period + dash - along));
+                if (e > s) dl->AddLine(ImVec2(a.x + d.x * s, a.y + d.y * s), ImVec2(a.x + d.x * e, a.y + d.y * e), col, th);
+            }
+        along += len;
     }
 }
 
@@ -2010,41 +2105,27 @@ void Editor::drawHover(ImDrawList* dl) {
     if (!a) return;
     std::vector<float> v;
     if (!doc.sk.worldVertices(slot, *a, v) || v.size() < 4) return;
-    std::vector<ImVec2> pts;
-    if (a->type == AttachmentType::Region) {
-        std::string file = doc.imagePathFor(*a, slot.sequenceIndex);
-        if (!file.empty()) {
-            const std::vector<float>& hull = imageOutline(file);
-            Image* im = hull.empty() ? nullptr : gfx.image(file);
-            if (im && im->w > 0 && im->h > 0) {
-                float c[8];
-                a->regionCorners(c); // local BL, TL, TR, BR
-                const Bone& b = doc.sk.bones[slot.bone];
-                for (size_t i = 0; i + 1 < hull.size(); i += 2) {
-                    float uu = hull[i] / im->w, vv = hull[i + 1] / im->h;
-                    float lx = c[2] + uu * (c[4] - c[2]) + vv * (c[0] - c[2]);
-                    float ly = c[3] + uu * (c[5] - c[3]) + vv * (c[1] - c[3]);
-                    pts.push_back(toScreen(b.localToWorld({lx, ly})));
-                }
-            }
-        }
-    } else if (a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh) {
+    const bool isImage = a->type == AttachmentType::Region || a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh;
+    if (slotSelected(hoverSlot)) return; // it has its blue outline already
+    if (!isImage || !gfx.image(doc.imagePathFor(*a, slot.sequenceIndex))) { // no picture to follow (drawImageOutlines): its shape
         const Attachment* gm = a;
         if (a->type == AttachmentType::LinkedMesh) gm = doc.data.findAttachment(doc.data.findSkin(a->parentSkin), hoverSlot, a->parentMesh);
-        int n = gm ? gm->hullLength : 0;
-        for (int i = 0; i < n && i * 2 + 1 < (int)v.size(); i++) pts.push_back(toScreen({v[i * 2], v[i * 2 + 1]}));
+        const bool mesh = a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh;
+        const size_t n = mesh && gm && gm->hullLength > 0 ? std::min(v.size() / 2, (size_t)gm->hullLength) : v.size() / 2;
+        std::vector<ImVec2> pts;
+        for (size_t i = 0; i < n; i++) pts.push_back(toScreen({v[i * 2], v[i * 2 + 1]}));
+        // White dashes over a dark under-stroke so they read on any art.
+        dl->AddPolyline(pts.data(), (int)pts.size(), IM_COL32(0, 0, 0, 70), ImDrawFlags_Closed, 3.0f);
+        dottedPolygon(dl, pts, IM_COL32(255, 255, 255, 240), 4 * uiScale, 3 * uiScale, 1.6f);
     }
-    if (pts.empty())
-        for (size_t i = 0; i + 1 < v.size(); i += 2) pts.push_back(toScreen({v[i], v[i + 1]}));
-    // White dashes over a dark under-stroke so they read on any art.
-    dl->AddPolyline(pts.data(), (int)pts.size(), IM_COL32(0, 0, 0, 70), ImDrawFlags_Closed, 3.0f);
-    dottedPolygon(dl, pts, IM_COL32(255, 255, 255, 240), 4 * uiScale, 3 * uiScale, 1.6f);
     // Vertex dots, as in Spine's hover: every mesh vertex is a small handle on the traced shape.
     bool isMesh = a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh;
     for (size_t i = 0; isMesh && i + 1 < v.size(); i += 2) {
-        ImVec2 p = toScreen({v[i], v[i + 1]});
-        dl->AddCircleFilled(p, 4.0f * uiScale, IM_COL32(0, 0, 0, 150));
-        dl->AddCircleFilled(p, 2.6f * uiScale, IM_COL32(255, 255, 255, 255));
+        const ImVec2 p = toScreen({v[i], v[i + 1]});
+        const size_t j = i + 3 < v.size() ? i + 2 : 0;
+        const float r = std::clamp(dist(p, toScreen({v[j], v[j + 1]})) * 0.3f, 1.0f, 2.6f * uiScale); // close together: small, or they hide the outline
+        dl->AddCircleFilled(p, r * 1.5f, IM_COL32(0, 0, 0, 150));
+        dl->AddCircleFilled(p, r, IM_COL32(255, 255, 255, 255));
     }
 }
 
@@ -2493,8 +2574,8 @@ void Editor::viewportToolbarImpl() {
         const float rw = showRulers ? 18 * u : 0;
         const float x0 = vpOrigin.x + rw + 8 * u, bottom = vpOrigin.y + vpSize.y - 8 * u;
         ImDrawList* zl = ImGui::GetWindowDrawList();
-        const float minZ = 0.02f, maxZ = 32.0f;
-        auto zoomAbout = [&](float z) { zoom = clampf(z, minZ, maxZ); }; // the view centre stays put
+        const float minZ = kMinZoom, maxZ = kMaxZoom;
+        const ImVec2 centre(vpOrigin.x + vpSize.x / 2, vpOrigin.y + vpSize.y / 2); // stays put
         // Fit and 100% at the bottom.
         ImGui::SetCursorScreenPos(ImVec2(x0, bottom - 24 * u));
         if (iconOnlyButton("##fit", Icon::Fit, false, 24 * u, "Zoom to fit (Ctrl+Shift+F)")) zoomToFit();
@@ -2515,13 +2596,14 @@ void Editor::viewportToolbarImpl() {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(plus ? "Zoom in" : "Zoom out");
             return hit;
         };
-        if (signButton("##zplus", yPlus, true)) zoomAbout(zoom * 1.25f);
-        if (signButton("##zminus", yMinus, false)) zoomAbout(zoom / 1.25f);
+        if (signButton("##zplus", yPlus, true)) wheelZoom(1.6f, centre);
+        if (signButton("##zminus", yMinus, false)) wheelZoom(-1.6f, centre);
         ImGui::SetCursorScreenPos(ImVec2(x0, yTrackTop - 4 * u));
         ImGui::InvisibleButton("##zslider", ImVec2(24 * u, trackH + 8 * u));
         if (ImGui::IsItemActive()) {
             float t = clampf((yTrackBottom - ImGui::GetIO().MousePos.y) / trackH, 0, 1);
-            zoomAbout(std::exp(std::log(minZ) + t * (std::log(maxZ) - std::log(minZ))));
+            stopGlides();
+            zoom = clampf(std::exp(std::log(minZ) + t * (std::log(maxZ) - std::log(minZ))), minZ, maxZ);
         }
         {
             float t = clampf((std::log(zoom) - std::log(minZ)) / (std::log(maxZ) - std::log(minZ)), 0, 1);

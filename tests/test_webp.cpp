@@ -2,6 +2,7 @@
 #include "Test.h"
 #include "WebP.h"
 #include <cstring>
+#include <utility>
 
 using namespace osteon;
 
@@ -48,4 +49,17 @@ TEST(webp_rejects_bad_input) {
     CHECK(encodeWebpLossless(20000, 1, px.data()).empty());
     CHECK(encodeWebpAnimation(4, 4, {}, 50, 0).empty());
     CHECK(encodeWebpAnimation(4, 4, {px}, 50, 0).empty());               // frame buffer too small for 4x4
+}
+
+TEST(webp_is_small_for_empty_areas_and_smooth_colours) {
+    const int w = 300, h = 200;
+    std::vector<uint8_t> px((size_t)w * h * 4, 0); // mostly empty, with a smooth block in the middle
+    for (int y = 60; y < 140; y++)
+        for (int x = 100; x < 200; x++) {
+            uint8_t* p = &px[((size_t)y * w + x) * 4];
+            p[0] = (uint8_t)(x + y); p[1] = (uint8_t)(x * 2); p[2] = (uint8_t)(y * 2); p[3] = 255;
+        }
+    CHECK(encodeWebpLossless(w, h, px.data()).size() < 4000); // 240000 bytes of pixels
+    // The smallest pictures and one-pixel rows are written too.
+    for (auto [sw, sh] : {std::pair{1, 1}, {2, 1}, {1, 2}, {1, 40}, {40, 1}, {17, 1}, {16, 16}}) CHECK(!encodeWebpLossless(sw, sh, px.data()).empty());
 }

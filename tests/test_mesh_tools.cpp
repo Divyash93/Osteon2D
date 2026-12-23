@@ -1,7 +1,9 @@
 // Mesh Tools: Trace settings (Detail, Concavity, Refinement, Refresh) and Generate.
 #include "Test.h"
 #include "Geometry.h"
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace osteon;
 
@@ -29,6 +31,92 @@ TEST(trace_detail_controls_vertex_count) {
     CHECK(b.size() / 2 <= (size_t)traceVertexBudget(90));
     CHECK(b.size() > a.size());
     CHECK(polygonArea(a) > 0 && polygonArea(b) > 0);
+}
+
+// No two edges of the hull cross or touch (neighbours aside).
+static bool simplePolygon(const std::vector<float>& h) {
+    const int n = (int)h.size() / 2;
+    auto side = [&](int a, int b, int c) {
+        const double v = ((double)h[b * 2] - h[a * 2]) * ((double)h[c * 2 + 1] - h[a * 2 + 1]) - ((double)h[b * 2 + 1] - h[a * 2 + 1]) * ((double)h[c * 2] - h[a * 2]);
+        return v > 0 ? 1 : v < 0 ? -1 : 0;
+    };
+    for (int i = 0; i < n; i++)
+        for (int j = i + 2; j < n; j++) {
+            if (i == 0 && j == n - 1) continue;
+            const int i2 = i + 1, j2 = (j + 1) % n;
+            if (side(i, i2, j) * side(i, i2, j2) < 0 && side(j, j2, i) * side(j, j2, i2) < 0) return false;
+        }
+    return true;
+}
+
+static double distanceTo(const std::vector<float>& h, double x, double y) {
+    double best = 1e18;
+    for (size_t i = 0, n = h.size() / 2; i < n; i++) {
+        const size_t j = (i + 1) % n;
+        const double ax = h[i * 2], ay = h[i * 2 + 1], dx = h[j * 2] - ax, dy = h[j * 2 + 1] - ay, l = dx * dx + dy * dy;
+        const double t = l > 0 ? std::min(1.0, std::max(0.0, ((x - ax) * dx + (y - ay) * dy) / l)) : 0;
+        best = std::min(best, std::hypot(ax + dx * t - x, ay + dy * t - y));
+    }
+    return best;
+}
+
+// A leafy shape: a disc with many round lobes and narrow notches, as in painted foliage.
+static std::vector<uint8_t> leafImage(int n) {
+    std::vector<uint8_t> px((size_t)n * n * 4, 0);
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            const double dx = x - n / 2.0, dy = y - n / 2.0, a = std::atan2(dy, dx);
+            if (std::hypot(dx, dy) < n * (0.32 + 0.09 * std::sin(a * 17) + 0.04 * std::sin(a * 5 + 1))) px[((size_t)y * n + x) * 4 + 3] = 255;
+        }
+    return px;
+}
+
+TEST(trace_follows_every_curve_of_the_image) {
+    const int n = 600;
+    const auto img = leafImage(n);
+    const auto edge = joinedOutline(img.data(), n, n, 8);
+    TraceOptions o; // as Trace starts out
+    const auto hull = hullFromOutline(edge, o);
+    CHECK(simplePolygon(hull));
+    CHECK((int)hull.size() / 2 <= traceVertexBudget(o.detail) + 20);
+    const float limit = traceTolerance(o.detail, (float)n * 1.42f) * 1.2f + o.padding * 3;
+    double worst = 0;
+    for (size_t i = 0; i + 1 < edge.size(); i += 2) worst = std::max(worst, distanceTo(hull, edge[i], edge[i + 1]));
+    CHECK(worst <= limit);
+    // The outline shown under the mouse is within a pixel of the art.
+    const auto shown = simplifyOutline(imageOutlines(img.data(), n, n, 20)[0], 1, 3000);
+    worst = 0;
+    for (size_t i = 0; i + 1 < edge.size(); i += 2) worst = std::max(worst, distanceTo(shown, edge[i], edge[i + 1]));
+    CHECK(worst <= 1.01);
+    // At every Detail the hull is one the triangles fill exactly.
+    for (float d : {0.0f, 25.0f, 50.0f, 75.0f, 100.0f})
+        for (float pad : {0.0f, 1.0f, 12.0f}) {
+            o.detail = d; o.padding = pad;
+            const auto h = hullFromOutline(edge, o);
+            CHECK(simplePolygon(h));
+            const auto t = triangulateMesh(h, (int)h.size() / 2);
+            double area = 0;
+            for (size_t i = 0; i + 2 < t.size(); i += 3)
+                area += std::fabs(polygonArea({h[t[i] * 2], h[t[i] * 2 + 1], h[t[i + 1] * 2], h[t[i + 1] * 2 + 1], h[t[i + 2] * 2], h[t[i + 2] * 2 + 1]}));
+            CHECK_NEAR(area / polygonArea(h), 1, 0.001);
+        }
+}
+
+TEST(trace_goes_round_every_separate_shape) {
+    const int n = 200;
+    std::vector<uint8_t> px((size_t)n * n * 4, 0);
+    auto box = [&](int x0, int y0, int x1, int y1) { for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) px[((size_t)y * n + x) * 4 + 3] = 255; };
+    box(20, 20, 90, 180);
+    box(120, 30, 180, 80);   // two loose pieces
+    box(130, 120, 170, 170);
+    box(5, 5, 7, 7);         // a speck: left out
+    CHECK(imageOutlines(px.data(), n, n, 8).size() == 3);
+    TraceOptions o;
+    const auto h = traceHull(px.data(), n, n, o);
+    CHECK(simplePolygon(h));
+    for (auto [x, y] : {std::pair{50.f, 100.f}, {150.f, 55.f}, {150.f, 145.f}}) CHECK(pointInPolygon(h, x, y));
+    CHECK(!pointInPolygon(h, 6, 6));
+    CHECK(!pointInPolygon(h, 105, 175)); // and not simply a box round everything
 }
 
 TEST(trace_uniform_subdivides_long_edges) {

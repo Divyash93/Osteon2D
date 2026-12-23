@@ -107,6 +107,20 @@ static void writePng(const std::string& path, int w, int h) {
     CHECK(savePngFile(path, w, h, px.data()));
 }
 
+TEST(listing_files_stops_at_its_limit_nearest_first) {
+    const std::string dir = freshDir("list");
+    fs::create_directories(dir + "/a/deep");
+    for (const char* f : {"/z.png", "/note.txt", "/a/b.PNG", "/a/deep/c.png"}) CHECK(writeTextFile(dir + f, "x"));
+    bool partial = true;
+    CHECK((listFiles(dir, {".png"}, 100, 100, &partial) == std::vector<std::string>{"a/b.PNG", "a/deep/c.png", "z.png"}));
+    CHECK(!partial);
+    CHECK((listFiles(dir, {".png"}, 3, 100, &partial) == std::vector<std::string>{"z.png"}));
+    CHECK(partial);
+    CHECK((listFiles(dir, {".png"}, 100, 2, &partial) == std::vector<std::string>{"a/b.PNG", "z.png"}));
+    CHECK(partial);
+    CHECK(listFiles(dir + "/missing", {".png"}).empty());
+}
+
 TEST(import_images_adds_one_slot_per_file_and_copies_outsiders) {
     (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     std::string dir = freshDir("img");
@@ -118,6 +132,9 @@ TEST(import_images_adds_one_slot_per_file_and_copies_outsiders) {
     std::string err;
     // No images folder yet: the first image's folder is adopted, nothing is copied.
     CHECK(doc.importImageFiles({dir + "/src/a.png", dir + "/src/b.png"}, {10, 20}, err) == 2);
+    // The new, selected slot is in the pose at once: the panels read it in the same frame (this crashed Import Image).
+    CHECK(!doc.sk.needsRebuild(doc.data));
+    CHECK(doc.primary().index < (int)doc.sk.slots.size());
     CHECK(doc.imagesDir == dir + "/src");
     CHECK(doc.data.slots.size() == 2);
     CHECK(doc.data.slots[0].name == "a" && doc.data.slots[1].name == "b");

@@ -15,8 +15,9 @@ bool writeTextFile(const std::string& path, const std::string& text);
 bool fileExists(const std::string& path);
 bool dirExists(const std::string& path);
 bool makeDirs(const std::string& path);
-/** Lists files under dir (recursive) with any of the extensions (lowercase, with dot); returns paths relative to dir with '/' separators. */
-std::vector<std::string> listFiles(const std::string& dir, const std::vector<std::string>& exts);
+/** The files in `dir` and its subfolders with one of the extensions (lowercase, with dot), sorted, relative to it. Stops after looking at
+ *  maxEntries files and folders, or into maxFolders folders (then *partial is true), so a folder like the desktop or a whole drive stays quick. */
+std::vector<std::string> listFiles(const std::string& dir, const std::vector<std::string>& exts, size_t maxEntries = SIZE_MAX, size_t maxFolders = SIZE_MAX, bool* partial = nullptr);
 
 std::string normalizePath(std::string p);          // '/' separators, no trailing '/'
 std::string joinPath(const std::string& a, const std::string& b);
