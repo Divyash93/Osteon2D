@@ -42,8 +42,8 @@ void Editor::deleteDialog() {
     if (delState == 0) return;
     if (delState == 1) { ImGui::OpenPopup("Delete?"); delState = 2; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * uiScale, 18 * uiScale));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10 * uiScale, 10 * uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * uiScale, 20 * uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * uiScale, 12 * uiScale));
     bool open = ImGui::BeginPopupModal("Delete?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::PopStyleVar(2);
     if (!open) { if (delState == 2 && !ImGui::IsPopupOpen("Delete?")) delState = 0; return; }
@@ -116,8 +116,8 @@ void Editor::openObjectMenu(ImVec2 mouse) {
 }
 
 void Editor::objectContextMenu() {
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * uiScale, 8 * uiScale));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * uiScale, 5 * uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * uiScale, 8 * uiScale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(16 * uiScale, 6 * uiScale));
     bool open = ImGui::BeginPopup("##objmenu");
     ImGui::PopStyleVar(2);
     if (!open) return;

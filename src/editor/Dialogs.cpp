@@ -15,21 +15,31 @@ static bool inputPath(const char* label, std::string& s) {
     return r;
 }
 
+// A path with its "..." button right beside it, then the name. True when the button was pressed.
+static bool pathRow(const char* label, std::string& s) {
+    const float bw = 32 * gUiScale, inner = ImGui::GetStyle().ItemInnerSpacing.x;
+    ImGui::PushID(label);
+    ImGui::SetNextItemWidth(ImGui::CalcItemWidth() - bw - inner);
+    inputPath("##path", s);
+    ImGui::SameLine(0, inner);
+    const bool pick = ImGui::Button("...", ImVec2(bw, 0));
+    ImGui::SameLine(0, inner);
+    ImGui::TextUnformatted(label);
+    ImGui::PopID();
+    return pick;
+}
+
 void Editor::packerDialog() {
-    ImGui::SetNextWindowSize(ImVec2(520 * uiScale, 330 * uiScale), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(trWindow("Texture Packer"), &showPacker, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
+    ImGui::SetNextWindowSize(ImVec2(520 * uiScale, 0), ImGuiCond_Always);
+    if (!beginDialog(trWindow("Texture Packer"), &showPacker, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
     static std::string input, output, name = "skeleton";
     static int maxSize = 2048, padding = 2;
     static bool rotate = false, pow2 = true, trimNone = true;
     if (input.empty()) input = doc.imagesDir;
     if (output.empty() && !input.empty()) output = joinPath(parentDir(input), "export");
     ImGui::PushItemWidth(-140 * uiScale);
-    inputPath("Input folder", input);
-    ImGui::SameLine();
-    if (ImGui::Button(tr("...##in"))) { std::string f = pickFolderDialog(hwnd, L"Images folder"); if (!f.empty()) input = f; }
-    inputPath("Output folder", output);
-    ImGui::SameLine();
-    if (ImGui::Button(tr("...##out"))) { std::string f = pickFolderDialog(hwnd, L"Output folder"); if (!f.empty()) output = f; }
+    if (pathRow(tr("Input folder"), input)) { std::string f = pickFolderDialog(hwnd, L"Images folder"); if (!f.empty()) input = f; }
+    if (pathRow(tr("Output folder"), output)) { std::string f = pickFolderDialog(hwnd, L"Output folder"); if (!f.empty()) output = f; }
     char nb[128];
     strncpy_s(nb, name.c_str(), _TRUNCATE);
     if (ImGui::InputText("Atlas name", nb, sizeof nb)) name = nb;
@@ -39,7 +49,9 @@ void Editor::packerDialog() {
     ImGui::SameLine();
     ImGui::Checkbox(tr("Power of two"), &pow2);
     ImGui::PopItemWidth();
+    ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("Packs every image in the input folder into %s.atlas + PNG pages (libGDX/Spine atlas format).", name.c_str());
+    ImGui::PopTextWrapPos();
     if (ImGui::Button(tr("Pack"), ImVec2(120 * uiScale, 0))) {
         std::vector<std::string> files = listFiles(input, {".png"});
         std::vector<std::string> names;
@@ -71,21 +83,19 @@ void Editor::packerDialog() {
 }
 
 void Editor::unpackerDialog() {
-    ImGui::SetNextWindowSize(ImVec2(520 * uiScale, 250 * uiScale), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(trWindow("Texture Unpacker"), &showUnpacker, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
+    ImGui::SetNextWindowSize(ImVec2(520 * uiScale, 0), ImGuiCond_Always);
+    if (!beginDialog(trWindow("Texture Unpacker"), &showUnpacker, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
     static std::string atlasPath, output;
     ImGui::PushItemWidth(-140 * uiScale);
-    inputPath("Atlas file", atlasPath);
-    ImGui::SameLine();
-    if (ImGui::Button(tr("...##atlas"))) {
+    if (pathRow(tr("Atlas file"), atlasPath)) {
         std::string f = openFileDialog(hwnd, L"Atlas (*.atlas)\0*.atlas\0All files\0*.*\0", L"Open atlas");
         if (!f.empty()) { atlasPath = f; output = joinPath(parentDir(f), stripExtension(fileName(f)) + "_images"); }
     }
-    inputPath("Output folder", output);
-    ImGui::SameLine();
-    if (ImGui::Button(tr("...##unout"))) { std::string f = pickFolderDialog(hwnd, L"Output folder"); if (!f.empty()) output = f; }
+    if (pathRow(tr("Output folder"), output)) { std::string f = pickFolderDialog(hwnd, L"Output folder"); if (!f.empty()) output = f; }
     ImGui::PopItemWidth();
+    ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled(tr("Cuts every region of a .atlas (libGDX / Spine) back out of its page PNGs into one PNG per region, named after the region."));
+    ImGui::PopTextWrapPos();
     if (ImGui::Button(tr("Unpack"), ImVec2(120 * uiScale, 0))) {
         std::string text;
         std::vector<AtlasPage> pages;
@@ -122,7 +132,7 @@ void Editor::unpackerDialog() {
 
 void Editor::hotkeysDialog() {
     ImGui::SetNextWindowSize(ImVec2(520 * uiScale, 520 * uiScale), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(trWindow("Hotkeys"), &showHotkeys, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Hotkeys"), &showHotkeys, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
     static const char* rows[][2] = {
         {"Undo / Redo", "Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y"}, {"Setup / Animate mode", "Ctrl+Tab"}, {"Rulers", "Ctrl+Shift+R"},
         {"Zoom to fit / 100%", "Ctrl+Shift+F / Ctrl+F"}, {"Zoom To Selection", "Alt+F"}, {"Pan / Zoom", "Right or middle drag, Space+drag / wheel"},
@@ -181,7 +191,7 @@ void Editor::hotkeysDialog() {
 }
 
 void Editor::aboutDialog() {
-    if (!ImGui::Begin(trWindow("About Osteon"), &showAbout, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("About Osteon"), &showAbout, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
     ImGui::Text("Osteon %s", kOsteonVersion);
     ImGui::TextUnformatted(tr("Native 2D skeletal animation editor (C++20, Direct3D 11, Dear ImGui)."));
     ImGui::TextUnformatted(tr("Reads and writes Spine-format JSON (reads 3.8 / 4.x, writes 4.2)."));
@@ -199,7 +209,7 @@ void Editor::aboutDialog() {
 
 void Editor::autoRigDialog() {
     ImGui::SetNextWindowSize(ImVec2(460 * uiScale, 0), ImGuiCond_Always);
-    if (!ImGui::Begin(trWindow("Auto Rig"), &showAutoRig, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Auto Rig"), &showAutoRig, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     std::vector<AutoRigPart> parts = doc.autoRigParts();
     if (parts.empty()) {
         ImGui::TextWrapped("%s", tr("Nothing to rig. Auto rig makes bones for images that sit on the root bone: import a PSD or images first."));
@@ -235,7 +245,7 @@ void Editor::autoRigDialog() {
 
 void Editor::motionLibraryDialog() {
     ImGui::SetNextWindowSize(ImVec2(520 * uiScale, 0), ImGuiCond_Always);
-    if (!ImGui::Begin(trWindow("Motion Library"), &showMotionLibrary, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Motion Library"), &showMotionLibrary, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     const RigRoles roles = detectRigRoles(doc.data);
     ImGui::TextWrapped("%s", tr("Ready-made motions, made for this rig: each one becomes a new animation you can edit like any other."));
     ImGui::Spacing();
@@ -264,9 +274,9 @@ void Editor::motionLibraryDialog() {
     }
     ImGui::Separator();
     ImGui::SetNextItemWidth(200 * uiScale);
-    ImGui::SliderFloat(tr("Speed"), &motionOptions.speed, 0.25f, 3, "%.2fx");
+    sliderFloat(tr("Speed"), &motionOptions.speed, 0.25f, 3);
     ImGui::SetNextItemWidth(200 * uiScale);
-    ImGui::SliderFloat(tr("Strength"), &motionOptions.strength, 0.25f, 2, "%.2fx");
+    sliderFloat(tr("Strength"), &motionOptions.strength, 0.25f, 2);
     static const char* facings[] = {"Auto", "Right", "Left", "Front"};
     int f = (int)motionOptions.facing;
     ImGui::SetNextItemWidth(200 * uiScale);

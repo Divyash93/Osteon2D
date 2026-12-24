@@ -1,5 +1,6 @@
 // Rig templates (Edit > Rig Template) and bone mirroring (Edit > Mirror Bones).
 #include "App.h"
+#include "Icons.h"
 #include <algorithm>
 #include <cmath>
 
@@ -8,7 +9,7 @@ namespace osteon {
 void Editor::rigTemplateDialog() {
     const float u = uiScale;
     ImGui::SetNextWindowSize(ImVec2(520 * u, 0), ImGuiCond_Always);
-    if (!ImGui::Begin(trWindow("Rig Template"), &showRigTemplate, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Rig Template"), &showRigTemplate, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     const auto& list = rigTemplates();
     rigTemplateIx = std::clamp(rigTemplateIx, 0, (int)list.size() - 1);
     ImGui::TextWrapped("%s", tr("A ready-made skeleton to start from. Put it over your art, then move the joints to fit and bind the images."));
@@ -41,7 +42,7 @@ void Editor::rigTemplateDialog() {
     const ImVec2 size(240 * u, 200 * u), p = ImGui::GetCursorScreenPos();
     ImGui::Dummy(size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), IM_COL32(32, 32, 36, 255), 6 * u);
+    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), theme::hex(theme::kField), theme::kRoundM * u);
     float minX = 0, maxX = 0;
     for (auto& b : t.bones) { minX = std::min({minX, b.start.x, b.end.x}); maxX = std::max({maxX, b.start.x, b.end.x}); }
     const float scale = std::min((size.y - 24 * u), (size.x - 24 * u) / std::max(0.1f, maxX - minX));
@@ -73,12 +74,12 @@ void Editor::rigTemplateDialog() {
 void Editor::mirrorBonesDialog() {
     const float u = uiScale;
     ImGui::SetNextWindowSize(ImVec2(440 * u, 0), ImGuiCond_Always);
-    if (!ImGui::Begin(trWindow("Mirror Bones"), &showMirrorBones, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Mirror Bones"), &showMirrorBones, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     std::vector<int> bones = doc.selectedBones();
     bones.erase(std::remove(bones.begin(), bones.end(), 0), bones.end()); // never the root
     ImGui::TextWrapped("%s", tr("Copies the selected bones and their children to the other side, mirrored: arm_l becomes arm_r, left becomes right, front becomes back."));
     ImGui::Spacing();
-    if (doc.mode != Mode::Setup) ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "%s", tr("Bones are mirrored in Setup mode."));
+    if (doc.mode != Mode::Setup) ImGui::TextColored(uiNote(ImVec4(1, 0.7f, 0.3f, 1)), "%s", tr("Bones are mirrored in Setup mode."));
     if (bones.empty()) ImGui::TextDisabled("%s", tr("Select the bones of one side first (for example the upper arm)."));
     else {
         std::string names;

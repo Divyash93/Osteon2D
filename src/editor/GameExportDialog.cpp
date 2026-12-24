@@ -1,5 +1,6 @@
 // File > Export to Game Engine: pick the Unity or Godot project once, then one click writes the character into it.
 #include "App.h"
+#include "Icons.h"
 #include "GameExport.h"
 #include "RigChecks.h"
 #include "json.hpp"
@@ -75,26 +76,27 @@ void Editor::gameExportDialog() {
         if (!doc.gameExport.empty()) readForm(doc.gameExport, f, true);
     }
     ImGui::SetNextWindowSize(ImVec2(620 * u, 0), ImGuiCond_Always);
-    if (!ImGui::Begin(trWindow("Export to Game Engine"), &showGameExport, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Export to Game Engine"), &showGameExport, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     ImGui::TextWrapped("%s", tr("Writes the character into your Unity or Godot project, ready to put in a scene: the skeleton, a packed atlas and, when the project does not have it yet, the Osteon2D runtime."));
     ImGui::Spacing();
 
     const GameEngine engine = (GameEngine)f.engine;
+    const float column = ImGui::GetCursorPosX() + 136 * u; // where every field starts
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Engine"));
-    ImGui::SameLine(150 * u);
+    ImGui::SameLine(column);
     ImGui::RadioButton("Unity", &f.engine, (int)GameEngine::Unity);
     ImGui::SameLine();
     ImGui::RadioButton("Godot", &f.engine, (int)GameEngine::Godot);
 
-    const float fieldWidth = ImGui::GetContentRegionAvail().x - 150 * u - 40 * u;
+    const float fieldWidth = ImGui::GetContentRegionMax().x - column - ImGui::GetStyle().ItemSpacing.x - 32 * u;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Game project"));
-    ImGui::SameLine(150 * u);
+    ImGui::SameLine(column);
     ImGui::SetNextItemWidth(fieldWidth);
     textField("##gameproject", f.projectDir);
     ImGui::SameLine();
-    if (ImGui::Button("...##gamebrowse")) {
+    if (ImGui::Button("...##gamebrowse", ImVec2(32 * u, 0))) {
         std::string dir = pickFolderDialog(hwnd, L"Game project folder");
         if (!dir.empty()) {
             f.projectDir = dir;
@@ -105,22 +107,22 @@ void Editor::gameExportDialog() {
     }
     const std::string problem = checkGameProject((GameEngine)f.engine, f.projectDir);
     if (!problem.empty() && !f.projectDir.empty()) {
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 150 * u);
+        ImGui::SetCursorPosX(column);
         ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
-        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "%s", problem.c_str());
+        ImGui::TextColored(uiNote(ImVec4(1.0f, 0.55f, 0.45f, 1)), "%s", problem.c_str());
         ImGui::PopTextWrapPos();
     }
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Name"));
-    ImGui::SameLine(150 * u);
+    ImGui::SameLine(column);
     ImGui::SetNextItemWidth(200 * u);
     textField("##gamename", f.name);
 
     const std::string defaultSub = defaultGameSubfolder((GameEngine)f.engine, gameFileName(f.name).empty() ? std::string("skeleton") : gameFileName(f.name));
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Target folder"));
-    ImGui::SameLine(150 * u);
+    ImGui::SameLine(column);
     ImGui::SetNextItemWidth(fieldWidth);
     {
         char buf[1024];
@@ -131,7 +133,7 @@ void Editor::gameExportDialog() {
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Start animation"));
-    ImGui::SameLine(150 * u);
+    ImGui::SameLine(column);
     ImGui::SetNextItemWidth(200 * u);
     {
         const auto& anims = doc.data.animations;
@@ -146,14 +148,14 @@ void Editor::gameExportDialog() {
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Scale"));
-    ImGui::SameLine(150 * u);
+    ImGui::SameLine(column);
     ImGui::SetNextItemWidth(120 * u);
     ImGui::DragFloat("##gamescale", &f.scale, 0.01f, 0.01f, 100, "%.2f");
     f.scale = std::clamp(f.scale, 0.01f, 100.0f);
 
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 150 * u);
+    ImGui::SetCursorPosX(column);
     ImGui::Checkbox(tr("Install the runtime if missing"), &f.install);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 150 * u);
+    ImGui::SetCursorPosX(column);
     ImGui::TextDisabled("%s", engine == GameEngine::Unity ? tr("Unity: copied into Packages/com.osteon2d.runtime.")
                                                            : tr("Godot: copied into res://addons/osteon2d and enabled."));
     ImGui::Spacing();
@@ -163,7 +165,7 @@ void Editor::gameExportDialog() {
     const std::vector<std::string> missing = missingInGameRuntimes(doc.data);
     if (!missing.empty()) {
         ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
-        for (const std::string& m : missing) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1), "%s", m.c_str());
+        for (const std::string& m : missing) ImGui::TextColored(uiNote(ImVec4(1.0f, 0.8f, 0.35f, 1)), "%s", m.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
     }
@@ -212,7 +214,7 @@ void Editor::gameExportDialog() {
     if (!f.status.empty()) {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x);
-        if (f.statusError) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "%s", f.status.c_str());
+        if (f.statusError) ImGui::TextColored(uiNote(ImVec4(1.0f, 0.55f, 0.45f, 1)), "%s", f.status.c_str());
         else ImGui::TextWrapped("%s", f.status.c_str());
         ImGui::PopTextWrapPos();
     }

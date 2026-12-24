@@ -32,7 +32,7 @@ void Editor::applyLayout(const SavedLayout& l) {
 void Editor::layoutsDialog() {
     ImGui::SetNextWindowSize(ImVec2(560 * uiScale, 460 * uiScale), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(480 * uiScale, 340 * uiScale), ImVec2(1e9f, 1e9f));
-    if (!ImGui::Begin(trWindow("Layouts"), &showLayouts, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Layouts"), &showLayouts, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
     const float u = uiScale;
     static std::string nameBuf, renaming, renameBuf, armedDelete;
     static double armedUntil = 0;
@@ -42,17 +42,17 @@ void Editor::layoutsDialog() {
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Layouts"));
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 30 * u);
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 24 * u);
     if (iconOnlyButton("##layclose", Icon::Delete, false, 24 * u, "Close")) showLayouts = false;
     ImGui::Separator();
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * u, 14 * u));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * u, 9 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * u, 12 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * u, 8 * u));
     ImGui::BeginChild("##laybody", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleVar(2);
 
     // ---- save the current layout ----
-    ImGui::TextColored(ImVec4(0.53f, 0.82f, 0.86f, 1), "Save the current layout");
+    ImGui::TextColored(uiHeading(), "Save the current layout");
     ImGui::TextWrapped("Remembers which panels are open and where they are docked, for the %s.", doc.mode == Mode::Setup ? "Setup layout" : "Animate layout");
     char buf[128];
     strncpy_s(buf, nameBuf.c_str(), _TRUNCATE);
@@ -70,11 +70,11 @@ void Editor::layoutsDialog() {
         if (saveLayout(dir, cleaned, captureLayout())) { setStatus(std::string(replaced ? "Layout replaced: " : "Layout saved: ") + cleaned); nameBuf.clear(); }
         else setStatus("Cannot save the layout");
     }
-    if (!nameBuf.empty() && cleaned.empty()) ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.40f, 1), "Names cannot be empty, longer than 48 characters, or contain  < > : \" / \\ | ? *");
+    if (!nameBuf.empty() && cleaned.empty()) ImGui::TextColored(uiNote(ImVec4(0.95f, 0.55f, 0.40f, 1)), "Names cannot be empty, longer than 48 characters, or contain  < > : \" / \\ | ? *");
 
     // ---- the saved layouts ----
     ImGui::Dummy(ImVec2(0, 6 * u));
-    ImGui::TextColored(ImVec4(0.53f, 0.82f, 0.86f, 1), "Saved layouts");
+    ImGui::TextColored(uiHeading(), "Saved layouts");
     ImGui::BeginChild("##laylist", ImVec2(0, 0), ImGuiChildFlags_Borders);
     if (names.empty()) ImGui::TextDisabled(tr("No saved layouts yet."));
     for (const std::string& n : names) {

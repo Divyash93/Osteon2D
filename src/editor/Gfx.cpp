@@ -269,15 +269,17 @@ float4 ps_main(PSIn i) : SV_TARGET {
   o.rgb *= i.light.a;
   return o;
 }
+float2 tri(float2 p) { return abs(frac(p * 0.5) - 0.5); }
 float4 ps_checker(PSIn i) : SV_TARGET {
   float2 c;
   if (size.w > 1.5) return lerp(bgA, bgB, saturate(i.pos.y / size.y));
   if (size.w > 0.5) {
-    // World-space cells: they grow and shrink with the zoom. Zoomed far out, cells double until they stay readable.
-    float t = size.z;
-    for (int k = 0; k < 14; k++) if (t * cam.z < 10.0) t *= 2.0;
-    float2 w = float2((i.pos.x - size.x * 0.5) / cam.z + cam.x, cam.y - (i.pos.y - size.y * 0.5) / cam.z);
-    c = floor(w / t);
+    // World-space cells: always the same ones, growing and shrinking with the zoom. Each pixel gets the average of the cells
+    // it covers, so edges do not flicker while zooming, and cells far smaller than a pixel become one even colour.
+    float2 p = float2((i.pos.x - size.x * 0.5) / cam.z + cam.x, cam.y - (i.pos.y - size.y * 0.5) / cam.z) / size.z;
+    float w = 1.0 / (cam.z * size.z); // a pixel, in cells
+    c = 2.0 * (tri(p - 0.5 * w) - tri(p + 0.5 * w)) / w;
+    return lerp(bgA, bgB, 0.5 - 0.5 * c.x * c.y);
   } else {
     c = floor(i.pos.xy / size.z);
   }

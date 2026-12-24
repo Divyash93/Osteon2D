@@ -12,12 +12,12 @@ namespace osteon {
 // Tree text colours; the Light theme darkens them so they read on light panels.
 static ImVec4 themed(ImVec4 c) { return gLightUi ? ImVec4(c.x * 0.42f, c.y * 0.42f, c.z * 0.42f, c.w) : c; }
 static const ImVec4 kBoneColD(0.85f, 0.85f, 0.85f, 1), kSlotColD(0.55f, 0.80f, 1, 1), kAttColD(0.95f, 0.80f, 0.45f, 1);
-static const ImVec4 kConColD(1, 0.55f, 0.35f, 1), kDimColD(0.710f, 0.710f, 0.710f, 1); // #b5b5b5, the secondary text
+static const ImVec4 kConColD(1, 0.55f, 0.35f, 1);
 #define kBoneCol themed(kBoneColD)
 #define kSlotCol themed(kSlotColD)
 #define kAttCol themed(kAttColD)
 #define kConCol themed(kConColD)
-#define kDimCol (gLightUi ? ImVec4(0.45f, 0.45f, 0.45f, 1) : kDimColD)
+#define kDimCol uiVec(theme::kTextSecondary)
 
 static const char* attIcon(AttachmentType t) {
     switch (t) {
@@ -47,13 +47,15 @@ static float g_treeRowY = 0; // top of the tree row being drawn, used to place i
 static bool treeRow(const void* id, ImGuiTreeNodeFlags fl, Icon ic, const std::string& name, const std::string& boneIcon = {}) {
     g_treeRowY = ImGui::GetCursorScreenPos().y;
     float isz = ImGui::GetTextLineHeight() * 0.85f;
-    int pad = (int)std::ceil((isz + 6) / ImGui::CalcTextSize(" ").x);
+    int pad = (int)std::ceil((isz + 6 * gUiScale) / ImGui::CalcTextSize(" ").x);
     std::string label(pad, ' ');
     label += name;
     const bool selected = fl & ImGuiTreeNodeFlags_Selected; // it stays blue under the pointer: else a row looks unselected right after the click
+    const ImU32 textCol = selected ? uiTextColor() : ImGui::GetColorU32(ImGuiCol_Text); // readable on the highlight, whatever colour the bone has
+    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
     if (selected) ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGui::GetStyleColorVec4(ImGuiCol_Header));
     bool open = ImGui::TreeNodeEx(id, fl, "%s", label.c_str());
-    if (selected) ImGui::PopStyleColor();
+    ImGui::PopStyleColor(selected ? 2 : 1);
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     float x = mn.x + ImGui::GetTreeNodeToLabelSpacing();
     ImVec2 c(x + isz / 2, (mn.y + mx.y) / 2);
@@ -66,7 +68,7 @@ static bool treeRow(const void* id, ImGuiTreeNodeFlags fl, Icon ic, const std::s
 // One row of the New... menu: icon, label, a rounded accent highlight on hover. The popup it sits in must make the
 // ImGui selectable colours transparent (see the "newbone" popup) so only this highlight shows.
 static bool newMenuItem(Icon ic, const char* label, bool enabled = true, const char* tip = nullptr) {
-    const float h = ImGui::GetTextLineHeight() + 12;
+    const float u = gUiScale, h = ImGui::GetTextLineHeight() + 12 * u;
     ImGui::BeginDisabled(!enabled);
     bool clicked = ImGui::Selectable((std::string("##nm") + label).c_str(), false, 0, ImVec2(0, h));
     ImGui::EndDisabled();
@@ -75,11 +77,11 @@ static bool newMenuItem(Icon ic, const char* label, bool enabled = true, const c
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // The theme accent (main.cpp); the style colours are overridden to transparent inside the menu, so not read from there.
     if (enabled && (hovered || ImGui::IsItemActive()))
-        dl->AddRectFilled(mn, mx, ImGui::IsItemActive() ? IM_COL32(96, 156, 255, 255) : IM_COL32(18, 77, 173, 255), 6);
+        dl->AddRectFilled(mn, mx, ImGui::IsItemActive() ? theme::hex(theme::kSelectedHi) : theme::hex(theme::kSelectedBg), ImGui::GetStyle().FrameRounding);
     ImU32 text = ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled);
     float isz = h * 0.6f;
-    drawIcon(dl, ic, ImVec2(mn.x + 10 + isz / 2, (mn.y + mx.y) / 2), isz, text);
-    dl->AddText(ImVec2(mn.x + 10 + isz + 10, mn.y + (h - ImGui::GetTextLineHeight()) / 2), text, label);
+    drawIcon(dl, ic, ImVec2(mn.x + 8 * u + isz / 2, (mn.y + mx.y) / 2), isz, text);
+    dl->AddText(ImVec2(mn.x + 16 * u + isz, mn.y + (h - ImGui::GetTextLineHeight()) / 2), text, label);
     if (tip && hovered) ImGui::SetTooltip("%s", tip);
     return clicked && enabled;
 }
@@ -166,7 +168,7 @@ void Editor::treeView() {
         ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
         ImU32 col = ImGui::GetColorU32(ImGuiCol_ButtonActive);
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        if (zone == 0) dl->AddRect(mn, mx, col, 2, 0, 1.5f);
+        if (zone == 0) dl->AddRect(mn, mx, col, theme::kRoundS * uiScale, 0, 1.5f);
         else { float y = zone < 0 ? mn.y : mx.y; dl->AddLine(ImVec2(mn.x, y), ImVec2(mx.x, y), col, 2.5f); }
     };
 
@@ -253,7 +255,7 @@ void Editor::treeView() {
             }
             ImGui::EndDragDropTarget();
         }
-        if (ImGui::BeginPopupContextItem()) {
+        if (MenuStyle roomy; ImGui::BeginPopupContextItem()) {
             if (ImGui::MenuItem(tr("Rename"), "F2")) beginRename();
             if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D")) deferredTreeAction = [this] { doc.duplicateSelection(); };
             if (ImGui::MenuItem(tr("Delete"), "Del")) requestDelete();
@@ -296,7 +298,7 @@ void Editor::treeView() {
             if (doc.mode == Mode::Animate) keyMarkState(doc.deformKeyState(si, n)); // mesh vertices animated by deform keys
             clickSelect(as);
             // The dot toggles which attachment the slot shows (keyed in animate mode).
-            ImGui::SameLine(ImGui::GetContentRegionMax().x - 22);
+            ImGui::SameLine(ImGui::GetContentRegionMax().x - 22 * uiScale);
             ImGui::PushID(("a" + n + std::to_string(si)).c_str());
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
             if (ImGui::SmallButton(active ? "*" : ".")) {
@@ -305,7 +307,7 @@ void Editor::treeView() {
             }
             ImGui::PopStyleColor();
             ImGui::PopID();
-            if (ImGui::BeginPopupContextItem(("ctx" + n + std::to_string(si)).c_str())) {
+            if (MenuStyle roomy; ImGui::BeginPopupContextItem(("ctx" + n + std::to_string(si)).c_str())) {
                 if (ImGui::MenuItem(tr("Set Parent"))) {
                     doc.select({SelType::Attachment, si, n});
                     pickParent = true;
@@ -326,7 +328,7 @@ void Editor::treeView() {
             treeRow((void*)(intptr_t)(std::hash<std::string>()("ph" + n) ^ (si * 7919)), af, Icon::Skins, n);
             ImGui::PopStyleColor();
             clickSelect(as);
-            if (ImGui::BeginPopupContextItem(("phctx" + n + std::to_string(si)).c_str())) {
+            if (MenuStyle roomy; ImGui::BeginPopupContextItem(("phctx" + n + std::to_string(si)).c_str())) {
                 if (ImGui::MenuItem(tr("Rename"), "F2")) beginRename();
                 if (ImGui::MenuItem(tr("Delete"), "Del")) requestDelete();
                 ImGui::EndPopup();
@@ -384,7 +386,7 @@ void Editor::treeView() {
                 }
                 ImGui::EndDragDropTarget();
             }
-            if (ImGui::BeginPopupContextItem()) {
+            if (MenuStyle roomy; ImGui::BeginPopupContextItem()) {
                 if (ImGui::MenuItem(tr("New Bone"))) {
                     const Vec2 at{doc.sk.bones[bi].worldX, doc.sk.bones[bi].worldY};
                     deferredTreeAction = [this, bi, at] { doc.createBone(bi, at, {at.x + 50, at.y}); };
@@ -426,7 +428,7 @@ void Editor::treeView() {
                 if (searching && !matches(d.slots[i].name, filter)) continue;
                 Sel s{SelType::Slot, i, ""};
                 ImGui::PushStyleColor(ImGuiCol_Text, kSlotCol);
-                ImGui::Selectable((d.slots[i].name + "##do" + std::to_string(i)).c_str(), doc.isSelected(s));
+                treeRow((void*)(intptr_t)(0x100000 + i), ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth | (doc.isSelected(s) ? ImGuiTreeNodeFlags_Selected : 0), Icon::Slot, d.slots[i].name);
                 ImGui::PopStyleColor();
                 clickSelect(s);
                 if (ImGui::BeginDragDropSource()) {
@@ -527,7 +529,7 @@ void Editor::treeView() {
     ImGui::PopStyleVar(); // IndentSpacing
     ImGui::Unindent(36 * uiScale);
     if (deferredTreeAction) { deferredTreeAction(); selectionFromTree = true; } // drag-and-drop edits, after drawing
-    if (ImGui::BeginPopupContextWindow("##treebg", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+    if (MenuStyle roomy; ImGui::BeginPopupContextWindow("##treebg", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
         if (ImGui::MenuItem(tr("New Animation"))) newAnimation();
         if (ImGui::MenuItem(tr("New Skin"))) doc.createSkin("skin");
         if (ImGui::MenuItem(tr("New Event"))) doc.createEvent("event");
@@ -590,10 +592,10 @@ static void sequenceEditor(Editor& ed, int si, Attachment* a) {
         static int mode = 2;
         static float fps = 12;
         const char* modes[] = {"hold", "once", "loop", "pingpong", "onceReverse", "loopReverse", "pingpongReverse"};
-        ImGui::SetNextItemWidth(120);
+        ImGui::SetNextItemWidth(120 * gUiScale);
         ImGui::Combo("Mode", &mode, modes, 7);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(70);
+        ImGui::SetNextItemWidth(70 * gUiScale);
         ImGui::DragFloat("FPS", &fps, 0.5f, 1, 120, "%.0f");
         if (ImGui::Button(tr("Key sequence"))) {
             doc.checkpoint("Key sequence");
@@ -662,11 +664,8 @@ static bool boneCombo(Document& doc, const char* label, int* bone, bool allowNon
 
 // ---- Spine-style properties table: a label cell with an icon on the left, value cells on the right ----
 
-static const ImU32 kLabelBg = theme::hex(theme::kBorder);
-static const ImVec4 kHeaderText(0.53f, 0.82f, 0.86f, 1);
-
 static bool propBegin(const char* id, float labelW) {
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6, 4));
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8 * gUiScale, 4 * gUiScale));
     if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_Borders | ImGuiTableFlags_NoSavedSettings)) {
         ImGui::PopStyleVar();
         return false;
@@ -684,13 +683,15 @@ static void propEnd() {
 static void propLabel(Icon ic, const char* text) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
-    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, gLightUi ? IM_COL32(190, 192, 196, 255) : kLabelBg);
+    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, uiCol(theme::kBorder));
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = ImGui::GetTextLineHeight();
+    p.y += ImGui::GetStyle().FramePadding.y; // in line with the field beside it
     drawIcon(ImGui::GetWindowDrawList(), ic, ImVec2(p.x + h * 0.55f, p.y + h * 0.5f), h * 0.95f, uiG(theme::hex(theme::kText)));
-    ImGui::SetCursorScreenPos(ImVec2(p.x + h * 1.2f + 4, p.y));
+    ImGui::SetCursorScreenPos(ImVec2(p.x + h * 1.1f + 6 * gUiScale, p.y));
     ImGui::TextUnformatted(text);
     ImGui::TableSetColumnIndex(1);
+    ImGui::AlignTextToFramePadding(); // plain values too
     ImGui::SetNextItemWidth(-FLT_MIN);
 }
 
@@ -870,7 +871,7 @@ static void transformLinkGraph(Document& doc, TransformConstraintData& c, float 
     for (int k = 0; k < (int)L.size(); k++) {
         ImVec2 p0, p1, p2, p3; linkPts(L[k], p0, p1, p2, p3);
         bool on = k == sel || k == hoverLink;
-        dl->AddBezierCubic(p0, p1, p2, p3, on ? IM_COL32(70, 220, 90, 255) : IM_COL32(50, 140, 220, 255), (on ? 3 : 2) * u);
+        dl->AddBezierCubic(p0, p1, p2, p3, on ? IM_COL32(70, 220, 90, 255) : uiCol(theme::kAccentSoft), (on ? 3 : 2) * u);
     }
     for (int k = 0; k < (int)L.size(); k++) { // the percentage of the link under the pointer or selected
         if (k != sel && k != hoverLink) continue;
@@ -899,10 +900,10 @@ static void transformLinkGraph(Document& doc, TransformConstraintData& c, float 
 
 // One collapsible section of the constraint panel (Offset, Mix, Properties): a header with an optional right-hand button.
 static bool tcSection(const char* title) {
-    ImGui::PushStyleColor(ImGuiCol_Text, kHeaderText);
-    ImGui::PushStyleColor(ImGuiCol_Header, gLightUi ? IM_COL32(205, 207, 212, 255) : theme::hex(theme::kPanel));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, gLightUi ? IM_COL32(195, 197, 202, 255) : theme::hex(theme::kHover));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, gLightUi ? IM_COL32(185, 187, 192, 255) : theme::hex(theme::kHover));
+    ImGui::PushStyleColor(ImGuiCol_Text, uiHeading());
+    ImGui::PushStyleColor(ImGuiCol_Header, uiCol(gLightUi ? theme::kRaised : theme::kPanel));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, uiCol(theme::kHover));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, uiCol(gLightUi ? theme::kPressed : theme::kHover));
     bool open = ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen);
     ImGui::PopStyleColor(4);
     return open;
@@ -1048,7 +1049,7 @@ void Editor::propertiesView() {
             const ImVec2 at = ImGui::GetCursorScreenPos();
             const float right = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x - 3 * bs - 3 * ImGui::GetStyle().ItemSpacing.x;
             const float tw = ImGui::CalcTextSize(full.c_str()).x, w = std::max(1.0f, std::min(tw, right - at.x));
-            ImGui::PushStyleColor(ImGuiCol_Text, themed(kHeaderText));
+            ImGui::PushStyleColor(ImGuiCol_Text, uiHeading());
             ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), at, ImVec2(at.x + w, at.y + h), at.x + w, full.c_str(), nullptr, nullptr);
             ImGui::PopStyleColor();
             ImGui::Dummy(ImVec2(w, h));
@@ -1092,7 +1093,8 @@ void Editor::propertiesView() {
         if (actionButton("##skimg", Icon::Folder, tr("Images folder..."))) cmdImportImagesFolder();
         if (actionButton("##skopen", Icon::Folder, tr("Open folder"), !doc.imagesDir.empty()) && !doc.imagesDir.empty()) openInExplorer(doc.imagesDir);
         ImGui::NewLine();
-        ImGui::TextDisabled("%zu bones, %zu slots, %zu skins, %zu animations", d.bones.size(), d.slots.size(), d.skins.size(), d.animations.size());
+        auto many = [](size_t n, const char* one) { return std::to_string(n) + " " + one + (n == 1 ? "" : "s"); };
+        ImGui::TextDisabled("%s, %s, %s, %s", many(d.bones.size(), "bone").c_str(), many(d.slots.size(), "slot").c_str(), many(d.skins.size(), "skin").c_str(), many(d.animations.size(), "animation").c_str());
         if (actionButton("##sanim", Icon::Animations, tr("Animation"))) newAnimation();
         if (actionButton("##sskin", Icon::Skins, tr("Skin"))) doc.createSkin("skin");
         if (actionButton("##sevent", Icon::Events, tr("Event"))) doc.createEvent("event");
@@ -1146,7 +1148,7 @@ void Editor::propertiesView() {
                 ImGui::SetNextItemWidth(78 * u);
                 dragFloatEdit(doc, "##len", &b.length, 0.5f, "%.5g", "Length");
                 ImGui::SameLine(0, 8 * u);
-                ImGui::PushStyleColor(ImGuiCol_Button, b.line ? ImVec4(0.071f, 0.302f, 0.678f, 1) : ImGui::GetStyle().Colors[ImGuiCol_Button]);
+                ImGui::PushStyleColor(ImGuiCol_Button, b.line ? theme::vec(theme::hex(theme::kSelectedBg)) : ImGui::GetStyle().Colors[ImGuiCol_Button]);
                 bool toggleLine = ImGui::Button("##linebone", ImVec2(34 * u, 24 * u));
                 ImGui::PopStyleColor();
                 ImVec2 lmn = ImGui::GetItemRectMin(), lmx = ImGui::GetItemRectMax();
@@ -1209,7 +1211,7 @@ void Editor::propertiesView() {
             ImGui::NewLine();
             // The New... menu, as in Spine: bone, slot, attachments, then constraints. Rounded, roomy, accent hover.
             ImGui::SetNextWindowSizeConstraints(ImVec2(236 * u, 0), ImVec2(1e9f, 1e9f));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6 * u, 6 * u));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * u, 8 * u));
             ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10 * u);
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 2 * u));
             ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
@@ -1259,7 +1261,7 @@ void Editor::propertiesView() {
                     pickConstraint = 2;
                     setStatus("Click the transform target bone (Esc cancels)");
                 }
-                if (ImGui::BeginPopup("pathtarget")) { // more than one path: choose which slot's path
+                if (MenuStyle roomy; ImGui::BeginPopup("pathtarget")) { // more than one path: choose which slot's path
                     for (auto& [slot, atts] : d.skins[doc.skin].attachments) {
                         bool hasPath = false;
                         for (auto& [n, a] : atts) hasPath |= a.type == AttachmentType::Path;
@@ -1318,7 +1320,7 @@ void Editor::propertiesView() {
             if (actionButton("##skeya", Icon::Key, tr("Key attachment"))) { doc.checkpoint("Key"); doc.keySlotAttachment(p.index); }
         }
         ImGui::NewLine();
-        if (ImGui::BeginPopup("newatt")) {
+        if (MenuStyle roomy; ImGui::BeginPopup("newatt")) {
             if (ImGui::BeginMenu(tr("Image"), !doc.imageNames.empty())) {
                 for (auto& img : doc.imageNames)
                     if (ImGui::MenuItem(img.c_str())) {
@@ -1346,7 +1348,7 @@ void Editor::propertiesView() {
             if (actionButton("##phimg", Icon::Image, tr("Add Image"), true, "Add an image to the active skin under this placeholder's name")) ImGui::OpenPopup("##phimgs");
             ImGui::EndDisabled();
             if (doc.skin <= 0) ImGui::TextDisabled(tr("Select a skin other than default in the Skins list first."));
-            if (ImGui::BeginPopup("##phimgs")) {
+            if (MenuStyle roomy; ImGui::BeginPopup("##phimgs")) {
                 for (auto& img : doc.imageNames)
                     if (ImGui::MenuItem(img.c_str())) {
                         doc.checkpoint("Fill placeholder");
@@ -1423,7 +1425,7 @@ void Editor::propertiesView() {
                 propEnd();
             }
             ImGui::EndDisabled();
-            if (a->type == AttachmentType::Region && doc.imagePathFor(*a).empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "Image not found in the images folder");
+            if (a->type == AttachmentType::Region && doc.imagePathFor(*a).empty()) ImGui::TextColored(uiNote(ImVec4(1, 0.4f, 0.4f, 1)), "Image not found in the images folder");
             sequenceEditor(*this, si, a);
             // New... and Set Parent on a row of their own above the mesh buttons; every row wraps when the panel is narrow.
             if (actionButton("##anew", Icon::New, tr("New..."), setup, "Convert to mesh, or create a linked mesh")) ImGui::OpenPopup("newmesh");
@@ -1462,7 +1464,7 @@ void Editor::propertiesView() {
                 if (actionButton("##aweights", Icon::Weights, tr("Weights"))) { showWeights = true; doc.tool = Tool::Weights; ImGui::SetWindowFocus(trWindow("Weights")); }
             }
             ImGui::NewLine();
-            if (ImGui::BeginPopup("newmesh")) {
+            if (MenuStyle roomy; ImGui::BeginPopup("newmesh")) {
                 if (a->type == AttachmentType::Region && ImGui::MenuItem(tr("Convert to mesh"))) doc.convertToMesh(si, a->name);
                 if (a->type == AttachmentType::Mesh && ImGui::MenuItem(tr("Linked mesh"))) {
                     doc.createLinkedMesh(si, a->name);
@@ -1668,9 +1670,9 @@ void Editor::propertiesView() {
         {
             float len = c.bone >= 0 && c.bone < (int)d.bones.size() ? d.bones[c.bone].length : 0;
             if (len <= 0 && (c.rotate > 0 || c.scaleX > 0 || c.shearX > 0))
-                ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "Invalid bone length: Rotate, Scale X or Shear X needs a bone with length.");
+                ImGui::TextColored(uiNote(ImVec4(0.95f, 0.45f, 0.35f, 1)), "Invalid bone length: Rotate, Scale X or Shear X needs a bone with length.");
             if (c.x <= 0 && c.y <= 0 && c.rotate <= 0 && c.scaleX <= 0 && c.shearX <= 0)
-                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1), "Nothing active: Translate X, Y, Rotate, Scale X and Shear X are all 0.");
+                ImGui::TextColored(uiNote(ImVec4(0.95f, 0.75f, 0.30f, 1)), "Nothing active: Translate X, Y, Rotate, Scale X and Shear X are all 0.");
         }
         if (propBegin("##phys", 100 * u)) {
             propLabel(Icon::Bone, tr("Bone"));
@@ -1751,7 +1753,7 @@ void Editor::propertiesView() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Animate mode: always re-run the physics from frame 0 up to the current frame (more CPU, a consistent pose). Editor only"));
         ImGui::SameLine(0, 10 * u);
         if (iconButton("##physnew", Icon::New, tr("New..."), false, ImVec2(80 * u, bh), "Create another physics constraint")) ImGui::OpenPopup("##physnewmenu");
-        if (ImGui::BeginPopup("##physnewmenu")) {
+        if (MenuStyle roomy; ImGui::BeginPopup("##physnewmenu")) {
             if (ImGui::MenuItem(tr("Physics Constraint (same bone)"))) doc.createPhysics("physics", c.bone);
             ImGui::EndPopup();
         }
@@ -1772,9 +1774,9 @@ void Editor::propertiesView() {
         Animation* an = doc.currentAnimation();
         const SliderConstraint* rc = p.index < (int)doc.sk.sliders.size() ? &doc.sk.sliders[p.index] : nullptr;
         if (d.findAnimation(c.animation) < 0)
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1), "No animation: choose one to constrain.");
+            ImGui::TextColored(uiNote(ImVec4(0.95f, 0.75f, 0.30f, 1)), "No animation: choose one to constrain.");
         else if (animate && an && an->name == c.animation)
-            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1), "This slider constrains the animation being edited.");
+            ImGui::TextColored(uiNote(ImVec4(0.95f, 0.45f, 0.35f, 1)), "This slider constrains the animation being edited.");
         if (propBegin("##slider", 100 * u)) {
             propLabel(Icon::Animations, tr("Animation"));
             if (ImGui::BeginCombo("##slanim", c.animation.empty() ? "(none)" : c.animation.c_str())) {
@@ -1852,7 +1854,7 @@ void Editor::propertiesView() {
         if (propBegin("##skin", 100 * u)) {
             propLabel(Icon::Skins, tr("Active"));
             if ((int)p.index != doc.skin) { if (ImGui::Button(tr("Set active skin"))) doc.skin = p.index; }
-            else ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1), "Active skin");
+            else ImGui::TextColored(uiNote(ImVec4(0.55f, 0.9f, 0.55f, 1)), "Active skin");
             propLabel(Icon::Image, tr("Attachments"));
             ImGui::Text("%zu", n);
             if (p.index > 0) {
@@ -1939,7 +1941,7 @@ void Editor::propertiesView() {
         break;
     }
     case SelType::Image: {
-        ImGui::TextColored(ImVec4(0.4f, 0.75f, 1, 1), "Image:");
+        ImGui::TextColored(uiNote(ImVec4(0.4f, 0.75f, 1, 1)), "Image:");
         ImGui::SameLine();
         ImGui::TextUnformatted(p.name.c_str());
         if (Image* im = gfx.image(doc.imageFileFor(p.name))) {
@@ -1964,12 +1966,12 @@ void Editor::animationsView() {
     ImGui::Begin(trWindow("Animations"), &showAnimations);
     {
         const float u = uiScale, bh = 26 * u;
-        if (iconButton("##animnew", Icon::New, tr("New"), false, ImVec2(70 * u, bh), "New animation")) newAnimation();
+        if (iconButton("##animnew", Icon::New, tr("New"), false, ImVec2(iconButtonWidth(tr("New"), bh), bh), "New animation")) newAnimation();
         ImGui::SameLine(0, 4 * u);
         ImGui::BeginDisabled(doc.animation < 0);
-        if (iconButton("##animdup", Icon::Copy, tr("Duplicate"), false, ImVec2(92 * u, bh), "Duplicate the selected animation")) { doc.selection = {{SelType::Animation, doc.animation, ""}}; doc.duplicateSelection(); }
+        if (iconButton("##animdup", Icon::Copy, tr("Duplicate"), false, ImVec2(iconButtonWidth(tr("Duplicate"), bh), bh), "Duplicate the selected animation")) { doc.selection = {{SelType::Animation, doc.animation, ""}}; doc.duplicateSelection(); }
         ImGui::SameLine(0, 4 * u);
-        if (iconButton("##animdel", Icon::Delete, tr("Delete"), false, ImVec2(74 * u, bh), "Delete the selected animation", IM_COL32(236, 100, 100, 255))) { doc.selection = {{SelType::Animation, doc.animation, ""}}; requestDelete(); }
+        if (iconButton("##animdel", Icon::Delete, tr("Delete"), false, ImVec2(iconButtonWidth(tr("Delete"), bh), bh), "Delete the selected animation", uiCol(theme::kDanger))) { doc.selection = {{SelType::Animation, doc.animation, ""}}; requestDelete(); }
         ImGui::EndDisabled();
         if (iconButton("##animlib", Icon::Animations, tr("Motion Library"), false, ImVec2(-1, bh), "Ready-made idle, walk, run, jump... made for this rig")) showMotionLibrary = true;
     }
@@ -1981,7 +1983,7 @@ void Editor::animationsView() {
     for (size_t i = 0; i < doc.data.animations.size(); i++) {
         const Animation& a = doc.data.animations[i];
         if ((int)i == renamingAnim) {
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 100);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 100 * uiScale);
             if (animFocusNext) { ImGui::SetKeyboardFocusHere(); animFocusNext = false; }
             bool enter = ImGui::InputText("##animrename", animName, sizeof animName, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
             if (ImGui::IsItemActive()) animWasActive = true;
@@ -1996,7 +1998,7 @@ void Editor::animationsView() {
         }
         char label[256];
         std::snprintf(label, sizeof label, "%s##an%zu", a.name.c_str(), i);
-        if (ImGui::Selectable(label, (int)i == doc.animation)) {
+        if (listRow(label, (int)i == doc.animation)) {
             doc.animation = (int)i;
             doc.setTime(0);
             doc.setMode(Mode::Animate);
@@ -2008,8 +2010,10 @@ void Editor::animationsView() {
             animWasActive = false;
             std::snprintf(animName, sizeof animName, "%s", a.name.c_str());
         }
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - 90);
-        ImGui::TextDisabled("%5.2fs", a.duration());
+        char dur[32];
+        std::snprintf(dur, sizeof dur, "%.2fs", a.duration());
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(dur).x - 8 * uiScale); // lined up on the right
+        if ((int)i == doc.animation) ImGui::TextUnformatted(dur); else ImGui::TextDisabled("%s", dur);
     }
     ImGui::End();
 }
@@ -2074,17 +2078,25 @@ void Editor::outlineView() {
     minPanelSize(uiScale);
     ImGui::Begin(trWindow("Outline"), &showOutline);
     ImGui::TextDisabled(tr("Selection"));
+    if (doc.selection.empty()) ImGui::BulletText("%s", tr("none"));
     for (auto& s : doc.selection) {
         switch (s.type) {
         case SelType::Bone: ImGui::BulletText("Bone %s", doc.data.bones[s.index].name.c_str()); break;
         case SelType::Slot: ImGui::BulletText("Slot %s", doc.data.slots[s.index].name.c_str()); break;
         case SelType::Attachment: ImGui::BulletText("Attachment %s (slot %s)", s.name.c_str(), doc.data.slots[s.index].name.c_str()); break;
-        default: ImGui::BulletText("%s", s.name.c_str()); break;
+        default: { const std::string n = selectionName(s); ImGui::BulletText("%s", (n.empty() ? s.name : n).c_str()); break; }
         }
     }
     ImGui::Separator();
     ImGui::TextDisabled(tr("Setup draw order (back to front)"));
-    for (size_t i = 0; i < doc.data.slots.size(); i++) ImGui::Text("%3zu  %s", i, doc.data.slots[i].name.c_str());
+    const float left = ImGui::GetCursorPosX(), numbers = ImGui::CalcTextSize(std::to_string(doc.data.slots.size()).c_str()).x + 6 * uiScale;
+    for (size_t i = 0; i < doc.data.slots.size(); i++) { // the numbers end, and the names start, on one line down the list
+        const std::string number = std::to_string(i);
+        ImGui::SetCursorPosX(left + numbers - ImGui::CalcTextSize(number.c_str()).x);
+        ImGui::TextDisabled("%s", number.c_str());
+        ImGui::SameLine(left + numbers + 8 * uiScale);
+        ImGui::TextUnformatted(doc.data.slots[i].name.c_str());
+    }
     ImGui::End();
 }
 
@@ -2095,9 +2107,9 @@ void Editor::problemsView() {
     static double lastCheck = -1;
     static std::vector<Document::Problem> found;
     if (ImGui::GetTime() - lastCheck > 0.5) { found = doc.findProblems(); lastCheck = ImGui::GetTime(); }
-    if (found.empty() && doc.warnings.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.5f, 1), "%s", tr("No problems found."));
+    if (found.empty() && doc.warnings.empty()) ImGui::TextColored(uiNote(ImVec4(0.5f, 0.85f, 0.5f, 1)), "%s", tr("No problems found."));
     for (const auto& p : found) {
-        ImGui::TextColored(p.error ? ImVec4(1.0f, 0.45f, 0.4f, 1) : ImVec4(1.0f, 0.8f, 0.35f, 1), "%s", p.error ? tr("Error") : tr("Warning"));
+        ImGui::TextColored(uiNote(p.error ? ImVec4(1.0f, 0.45f, 0.4f, 1) : ImVec4(1.0f, 0.8f, 0.35f, 1)), "%s", p.error ? tr("Error") : tr("Warning"));
         ImGui::SameLine();
         ImGui::TextWrapped("%s", p.text.c_str());
     }
@@ -2284,7 +2296,7 @@ void Editor::meshToolsView() {
     modeButton("##mModify", "Modify", Icon::Adjust, MeshMode::Modify, true, isPath ? "Drag points and their handles. Alt moves one handle on its own" : "Move vertices to adjust UVs", false);
     modeButton("##mCreate", "Create", Icon::Create, MeshMode::Create, (isMesh || isPath) && setup, isPath ? "Click to add a point (drag to pull its Bezier handles), click the curve to insert one, click the first point to close the path" : "Create vertices and edges", false);
     modeButton("##mDelete", "Delete", Icon::Delete, MeshMode::Delete, (isMesh || isPath) && setup, isPath ? "Click a point to delete it, or a handle to reset it" : "Delete vertices and edges", true);
-    if (meshMode == MeshMode::New) ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.25f, 1), "New hull: %d vertices placed", (int)newHull.size());
+    if (meshMode == MeshMode::New) ImGui::TextColored(uiNote(ImVec4(0.95f, 0.78f, 0.25f, 1)), "New hull: %d vertices placed", (int)newHull.size());
     if (isMesh) {
         ImGui::Checkbox(tr("Soft move"), &meshSoft);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Vertices near the one you drag follow it, less and less with distance.\nHold Shift while dragging to use it for one move; the mouse wheel changes the radius."));
@@ -2564,7 +2576,7 @@ void Editor::weightsView() {
         return;
     }
     const float u = uiScale;
-    if (doc.mode != Mode::Setup) ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "Weights are edited in Setup mode.");
+    if (doc.mode != Mode::Setup) ImGui::TextColored(uiNote(ImVec4(1, 0.7f, 0.3f, 1)), "Weights are edited in Setup mode.");
     ImGui::BeginDisabled(doc.mode != Mode::Setup);
     const int slotBone = doc.data.slots[si].bone;
     std::vector<int> bound = boundBones(*a);
@@ -2809,7 +2821,7 @@ void Editor::weightsView() {
             weightBones.clear();
         }
     }
-    if (bindMode) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "Click bones to bind (%d so far)", (int)bindPending.size());
+    if (bindMode) ImGui::TextColored(uiNote(ImVec4(1, 0.8f, 0.3f, 1)), "Click bones to bind (%d so far)", (int)bindPending.size());
     ImGui::EndDisabled();
     // Apply: the weights are already live on the mesh; this finishes (a pending Bind too) and leaves the Weights view.
     if (iconButton("##wapply", Icon::Save, tr("Apply"), false, ImVec2(96 * u, 0), "Done with the weights: leave the Weights view and go back to the transform tools (or double-click empty space)")) applyWeights();

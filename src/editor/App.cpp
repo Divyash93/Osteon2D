@@ -97,7 +97,7 @@ void Editor::init() {
     }
     checkRecovery();
     checkCrashReport();
-    if (gLightUi) { bgA = Color(0.74f, 0.74f, 0.74f, 1); bgB = Color(0.79f, 0.79f, 0.79f, 1); } // the canvas checkerboard follows the theme
+    bgA = themeCanvas(gLightUi, 0); bgB = themeCanvas(gLightUi, 1); // the canvas checkerboard follows the theme
     loadSettingsFile();
     if (gPrefs.fontSize != 1) applyUiTheme(uiScale, gLightUi); // the text size was just read
     doc.autoKey = autoKeyDefault;
@@ -1153,12 +1153,12 @@ void Editor::frame(float dt) {
             ImGui::SetKeyboardFocusHere();
         }
         bool enter = ImGui::InputText("##name", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-        if (enter || ImGui::Button(tr("OK"), ImVec2(100, 0))) {
+        if (enter || ImGui::Button(tr("OK"), ImVec2(100 * uiScale, 0))) {
             if (!doc.renameSelection(buf)) setStatus("Name is empty or already used");
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button(tr("Cancel"), ImVec2(100, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(tr("Cancel"), ImVec2(100 * uiScale, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 

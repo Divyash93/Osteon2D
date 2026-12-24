@@ -249,7 +249,6 @@ bool inputPath(const char* label, std::string& s) {
     return r;
 }
 
-const ImVec4 kTeal(0.53f, 0.82f, 0.86f, 1);
 
 std::string resourceText(int id) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
@@ -263,11 +262,11 @@ std::string resourceText(int id) {
 void Editor::exportDialog() {
     ImGui::SetNextWindowSize(ImVec2(800 * uiScale, 650 * uiScale), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(760 * uiScale, 620 * uiScale), ImVec2(1e9f, 1e9f)); // tall enough for every format; an old saved layout cannot leave it too small
-    if (!ImGui::Begin(trWindow("Export"), &showExport, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Export"), &showExport, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
     // A plain header instead of the title bar: the name on the left, a close button on the right.
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Export"));
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 30 * uiScale);
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 24 * uiScale);
     if (iconOnlyButton("##expclose", Icon::Delete, false, 24 * uiScale, "Close")) showExport = false;
     ImGui::Separator();
     static Settings st;
@@ -282,11 +281,12 @@ void Editor::exportDialog() {
     const float u = uiScale;
 
     // ---- left: the formats ----
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * u, 16 * u)); // inner margin: nothing touches the panel edge
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * u, 7 * u));
-    ImGui::BeginChild("##exptypes", ImVec2(140 * u, -40 * u), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * u, 12 * u)); // inner margin: nothing touches the panel edge
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * u, 5 * u));
+    ImGui::BeginChild("##exptypes", ImVec2(140 * u, -44 * u), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleVar(2);
-    auto section = [&](const char* title) { ImGui::Dummy(ImVec2(0, 6 * u)); ImGui::TextColored(kTeal, "%s", tr(title)); ImGui::Dummy(ImVec2(0, 2 * u)); };
+    bool firstSection = true;
+    auto section = [&](const char* title) { if (!firstSection) ImGui::Dummy(ImVec2(0, 4 * u)); firstSection = false; ImGui::TextColored(uiHeading(), "%s", tr(title)); };
     auto choice = [&](int k) {
         std::string why = unavailable(k);
         ImGui::BeginDisabled(!why.empty());
@@ -311,9 +311,9 @@ void Editor::exportDialog() {
     ImGui::SameLine();
 
     // ---- right: the options ----
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(30 * u, 18 * u));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * u, 9 * u));
-    ImGui::BeginChild("##expopts", ImVec2(0, -40 * u), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * u, 12 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * u, 8 * u));
+    ImGui::BeginChild("##expopts", ImVec2(0, -44 * u), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar(2);
     const int kind = st.kind;
     const bool video = isVideo(kind), binary = kind == kBinary, json = kind == kJson || binary;
@@ -323,7 +323,7 @@ void Editor::exportDialog() {
         ImGui::AlignTextToFramePadding();
         float tw = ImGui::CalcTextSize(text).x;
         ImGui::SetCursorPosX(contentX + std::max(0.0f, labelW - tw - 8 * u));
-        ImGui::TextColored(theme::vec(theme::hex(theme::kTextSecondary)), "%s", text);
+        ImGui::TextColored(uiVec(theme::kTextSecondary), "%s", text);
         ImGui::SameLine(contentX + labelW + 4 * u);
     };
     const char* title = kind == kMp4 ? "Export MP4 (H.264)" : kind == kMov ? "Export QuickTime MOV" : kind == kAvi ? "Export AVI" : kind == kBinary ? "Export Binary (.skel)" : kind == kJson ? "Export JSON" : kind == kGif ? "Export GIF"
@@ -331,7 +331,7 @@ void Editor::exportDialog() {
                       : kind == kAwebp ? "Export animated WEBP" : kind == kApng ? "Export APNG" : kind == kSheet ? "Export sprite sheet" : kind == kLottie ? "Export Lottie" : kind == kHtml ? "Export web page" : "Export";
     const float rowStart = ImGui::GetCursorPosX(), rowWidth = ImGui::GetContentRegionAvail().x;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kTeal, "%s", title);
+    ImGui::TextColored(uiHeading(), "%s", title);
     // Defaults / Preview sit at the right edge of the options area.
     ImGui::SameLine(rowStart + rowWidth - (86 + 80 + 8) * u);
     if (iconButton("##expdef", Icon::Sync, tr("Defaults"), false, ImVec2(86 * u, 24 * u), "Reset these options")) { Settings keep = st; st = Settings(); st.kind = kind; st.folder = keep.folder; st.file.clear(); if (kind == kAvi || kind == kJpeg || kind == kMp4) st.transparent = false; }
@@ -661,7 +661,7 @@ void Editor::exportDialog() {
         }
         if (!errors.empty()) {
             ImGui::Separator();
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "%s", (std::to_string(errors.size()) + " " + tr("problem(s) to fix before exporting:")).c_str());
+            ImGui::TextColored(uiNote(ImVec4(1.0f, 0.45f, 0.4f, 1)), "%s", (std::to_string(errors.size()) + " " + tr("problem(s) to fix before exporting:")).c_str());
             for (size_t i = 0; i < errors.size() && i < 3; i++) ImGui::BulletText("%s", errors[i].text.c_str());
             if (errors.size() > 3) ImGui::BulletText("...");
             if (ImGui::SmallButton(tr("Show all in the Problems view"))) showProblems = true;
@@ -673,7 +673,7 @@ void Editor::exportDialog() {
         const std::vector<std::string> missing = missingInGameRuntimes(doc.data);
         if (!missing.empty()) ImGui::Separator();
         ImGui::PushTextWrapPos(0);
-        for (const std::string& m : missing) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1), "%s", m.c_str());
+        for (const std::string& m : missing) ImGui::TextColored(uiNote(ImVec4(1.0f, 0.8f, 0.35f, 1)), "%s", m.c_str());
         ImGui::PopTextWrapPos();
     }
 
@@ -683,7 +683,7 @@ void Editor::exportDialog() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Remember these export settings"));
     ImGui::SameLine();
     if (iconButton("##exploadbtn", Icon::Folder, tr("Load"), false, ImVec2(86 * u, 26 * u))) { std::string text; if (readTextFile(settingsPath(), text) && deserialize(text, st)) setStatus("Export settings loaded"); else setStatus("No saved export settings"); }
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - (150 + 2 * 98 + 16) * u);
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 2 * 98 * u - 3 * ImGui::GetStyle().ItemSpacing.x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x - ImGui::CalcTextSize(tr("Open after export")).x); // Cancel ends at the right edge
     ImGui::Checkbox(tr("Open after export"), &st.openAfter);
     ImGui::SameLine();
     const bool canExport = unavailable(kind).empty();

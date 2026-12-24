@@ -127,6 +127,7 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 4. Move the playhead by clicking the dopesheet ruler, or with **R** / **F** (next / previous frame, Shift for 10), **W** / **S** (next / previous key) and **Q** / **E** (first / last key).
 5. Press **D** to play and **A** to play backward. **[** and **]** set the loop start and end at the playhead.
 6. In the dopesheet: drag keys to move them, box-select and drag the edges to scale a group, and right-click for **Copy**, **Paste at current frame**, **Delete** and easing (**Linear**, **Stepped**, **Ease In**, **Ease Out**, **Ease In-Out**). The **Filter** button (the funnel) opens a small panel with every kind of row: Rotate, Translate with X and Y, Scale, Shear, Inherit, colour, Attachment, Deform, Sequence, Event, Draw order and each kind of constraint. Click the ones you want to see; click one again to put it out. **Current tool** follows the tool you are using. The **Filter** button in the panel (or a right-click on the funnel) switches the filter off and on, and **Reset** shows everything again. The funnel is red while a filter is on.
+   - After version 0.3.2, every small panel of the animation bar (ghosting options, ease presets, simplify, mirror, loop helper, audio, new keys and the view settings) rises right above its own button, like the filter.
 7. In the **Graph** (Alt+G), drag the Bezier handles for exact easing. **New keys** in the dopesheet toolbar sets the curve every new key gets: **Linear**, **Stepped** or **Smooth**. A curve keeps its shape when you change a key's value or add a key inside it.
    - After version 0.3.2, drag in empty space to draw a box round keys and select them. With keys selected, a drag in empty space moves them up and down with their curve handles; hold **Ctrl** or **Shift** to draw another box instead. Click empty space to let go of them. A click on a key moves the playhead to it. **Settings > Graph** changes all of this.
 8. **Onion skin** (I, or the onion button in the dopesheet) shows the poses before and after as faint tinted copies. Right-click the button to pick ghosts every few frames or **at keys**, before and/or after, how many, the opacity and the two colours.
@@ -277,6 +278,8 @@ Copy the exported `.json`, `.atlas` and `.png` files into your game, then follow
 
 The settings below come with the version after 0.3.2.
 
+That version also has a new look: soft greys, one blue for everything selected or switched on, and the same spacing in every window. Choose the dark or the light one under **User interface > Theme**. A canvas background you never changed takes the new colours; one you chose yourself stays as it is.
+
 **User interface**
 
 | Setting | What it does |
@@ -291,7 +294,7 @@ The settings below come with the version after 0.3.2.
 
 | Setting | What it does |
 |---|---|
-| **Background** and **Checker size** | Checkers, one colour (A), or a gradient from colour A at the top to colour B at the bottom. The size of the checkers is in units. |
+| **Background** and **Checker size** | Checkers, one colour (A), or a gradient from colour A at the top to colour B at the bottom. The size of the checkers is in units: they shrink and grow with the character when you zoom. |
 | **Backface culling** | Parts of an image or mesh that face away, so they show mirrored, are not drawn. |
 | **Bone scale** | How thick bones are drawn, from 25% to 300%, for very small or very large characters. |
 | **Breadcrumbs** | How many parents are named above the tool panels for the selected item. |

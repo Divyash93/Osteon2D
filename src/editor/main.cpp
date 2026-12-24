@@ -225,37 +225,29 @@ static LRESULT WINAPI wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-// Dark: Photoshop-style neutral greys. Light: light greys with dark text. Both use Osteon's dark blue accent.
+// Dark: cool dark greys. Light: cool light greys with dark text. Both use the one accent blue.
 void osteon::applyUiTheme(float scale, bool light) {
     ImGuiStyle& s = ImGui::GetStyle();
     s = ImGuiStyle();
     ImGui::StyleColorsDark(&s);
     // Modern flat look: soft rounded corners and no outlines; surfaces are told apart by tone, not by borders.
-    s.WindowRounding = 6; s.ChildRounding = 6; s.FrameRounding = 5; s.TabRounding = 6; s.ScrollbarRounding = 8; s.GrabRounding = 5; s.PopupRounding = 8;
-    s.WindowPadding = ImVec2(8, 8); s.FramePadding = ImVec2(8, 4); s.ItemSpacing = ImVec2(7, 5); s.IndentSpacing = 14;
+    s.WindowRounding = s.PopupRounding = theme::kRoundL; s.FrameRounding = s.GrabRounding = s.TabRounding = theme::kRoundM;
+    s.ChildRounding = s.ScrollbarRounding = 8; s.SelectableRounding = s.MenuItemRounding = theme::kRoundS;
+    gUiScale = scale;
+    s.WindowPadding = ImVec2(8, 8); s.FramePadding = ImVec2(8, 4); s.ItemSpacing = ImVec2(8, 6); s.ItemInnerSpacing = ImVec2(6, 4); s.CellPadding = ImVec2(8, 4); s.IndentSpacing = 14;
     s.ScrollbarSize = 11; s.GrabMinSize = 10; s.SeparatorTextBorderSize = 1;
     s.WindowBorderSize = 0; s.ChildBorderSize = 0; s.FrameBorderSize = 0; s.TabBorderSize = 0; s.PopupBorderSize = 1;
     s.TabMinWidthShrink = 60; // four tabs fit in a side column before its tab bar needs to scroll
     ImVec4* c = s.Colors;
-    ImVec4 panel, tree, strip, menu, frame, border, raised, raisedHi, text, textDim, popup, headerSel, headerHover, tabHover, grab, grabHover, frameHover, frameActive;
-    const ImVec4 accent(0.071f, 0.302f, 0.678f, 1), accentHi(0.122f, 0.400f, 0.851f, 1); // the icon's blue, darker
-    if (!light) {
-        // The palette lives in Theme.h: #262626 app, #323232 panels / buttons, #292929 fields, #48484b borders, #77777d button outlines.
-        using namespace theme;
-        panel = vec(hex(kPanel)); tree = panel; strip = vec(hex(kAppBg)); menu = panel;
-        frame = vec(hex(kField)); border = vec(hex(kBorder)); raised = panel; raisedHi = vec(hex(kHover));
-        text = vec(hex(kText)); textDim = vec(hex(kTextSecondary)); popup = panel;
-        headerSel = accent; headerHover = vec(hex(kRowHover)); tabHover = vec(hex(kTabHover));
-        grab = vec(hex(kBorder)); grabHover = vec(hex(kStroke)); frameHover = vec(hex(kFieldHover)); frameActive = vec(hex(kPressed));
-        s.WindowBorderSize = 1; s.FrameBorderSize = 1; s.DisabledAlpha = 0.40f; // disabled text lands near #77777d
-    } else {
-        // Light: white panels, grey fields, buttons and canvases (the opposite tones of the Dark theme's depth).
-        panel = {0.955f, 0.955f, 0.955f, 1}; tree = {1.000f, 1.000f, 1.000f, 1}; strip = {0.860f, 0.860f, 0.860f, 1}; menu = {0.900f, 0.900f, 0.900f, 1};
-        frame = {0.860f, 0.860f, 0.860f, 1}; border = {0, 0, 0, 0.22f}; raised = {0.870f, 0.870f, 0.870f, 1}; raisedHi = {0.790f, 0.790f, 0.790f, 1};
-        text = {0.090f, 0.090f, 0.090f, 1}; textDim = {0.440f, 0.440f, 0.440f, 1}; popup = {0.985f, 0.985f, 0.985f, 0.99f};
-        headerSel = {0.680f, 0.790f, 0.960f, 1}; headerHover = {0.860f, 0.880f, 0.920f, 1}; tabHover = {0.900f, 0.900f, 0.900f, 1};
-        grab = {0.700f, 0.700f, 0.700f, 1}; grabHover = {0.560f, 0.560f, 0.560f, 1}; frameHover = {0.820f, 0.820f, 0.820f, 1}; frameActive = {0.780f, 0.780f, 0.780f, 1};
-    }
+    // Both themes take their colours from the palette in Theme.h: uiVec() gives the Light partner when the Light theme is on.
+    using namespace theme;
+    const ImVec4 accent = vec(hex(kSelectedBg)), accentHi = vec(hex(kSelectedHi));
+    const ImVec4 panel = uiVec(kPanel), strip = uiVec(kAppBg), frame = uiVec(kField), raised = uiVec(kRaised), raisedHi = uiVec(kHover);
+    const ImVec4 text = uiVec(kText), textDim = uiVec(kTextSecondary), border = uiVec(kBorder);
+    const ImVec4 tree = light ? ImVec4(1, 1, 1, 1) : panel, popup = light ? vec(hex(0xFBFBFD)) : panel, menu = light ? vec(hex(0xE6E8ED)) : panel;
+    const ImVec4 headerSel = light ? vec(hex(0xBCD2FA)) : accent, headerHover = uiVec(kRowHover), tabHover = uiVec(kTabHover);
+    const ImVec4 grab = uiVec(kStroke), grabHover = uiVec(kTick), frameHover = uiVec(kFieldHover), frameActive = uiVec(kPressed);
+    s.WindowBorderSize = 1; s.FrameBorderSize = 1; s.DisabledAlpha = 0.40f;
     c[ImGuiCol_Text] = text;
     c[ImGuiCol_TextDisabled] = textDim;
     c[ImGuiCol_WindowBg] = panel;
@@ -263,7 +255,7 @@ void osteon::applyUiTheme(float scale, bool light) {
     c[ImGuiCol_PopupBg] = popup;
     c[ImGuiCol_MenuBarBg] = menu;
     c[ImGuiCol_Border] = border;
-    c[ImGuiCol_ButtonBorder] = light ? border : theme::vec(theme::hex(theme::kStroke));
+    c[ImGuiCol_ButtonBorder] = uiVec(kStroke);
     c[ImGuiCol_FrameBg] = frame;
     c[ImGuiCol_FrameBgHovered] = frameHover;
     c[ImGuiCol_FrameBgActive] = frameActive;
@@ -274,11 +266,15 @@ void osteon::applyUiTheme(float scale, bool light) {
     c[ImGuiCol_TitleBg] = strip; c[ImGuiCol_TitleBgActive] = strip; c[ImGuiCol_TitleBgCollapsed] = strip;
     c[ImGuiCol_Button] = raised;
     c[ImGuiCol_ButtonHovered] = raisedHi;
-    c[ImGuiCol_ButtonActive] = light ? accent : theme::vec(theme::hex(theme::kPressed));
+    c[ImGuiCol_ButtonActive] = light ? accent : uiVec(kPressed);
     c[ImGuiCol_Header] = headerSel;
     c[ImGuiCol_HeaderHovered] = headerHover;
-    c[ImGuiCol_HeaderActive] = light ? ImVec4(0.540f, 0.690f, 0.940f, 1) : accentHi;
-    c[ImGuiCol_CheckMark] = light ? ImVec4(0.071f, 0.302f, 0.678f, 1) : theme::vec(theme::hex(theme::kText));
+    c[ImGuiCol_HeaderActive] = light ? vec(hex(0x9DBDF7)) : accentHi;
+    c[ImGuiCol_CheckMark] = light ? accent : text;
+    c[ImGuiCol_CheckboxSelectedBg] = light ? frame : uiVec(kRaised);
+    c[ImGuiCol_InputTextCursor] = c[ImGuiCol_UnsavedMarker] = text;
+    c[ImGuiCol_TextLink] = uiVec(kAccentSoft);
+    c[ImGuiCol_TreeLines] = uiVec(kStroke);
     c[ImGuiCol_SliderGrab] = accent; c[ImGuiCol_SliderGrabActive] = accentHi;
     c[ImGuiCol_Tab] = strip;
     c[ImGuiCol_TabHovered] = tabHover;
@@ -288,7 +284,7 @@ void osteon::applyUiTheme(float scale, bool light) {
     c[ImGuiCol_TabDimmedSelected] = panel;
     c[ImGuiCol_DockingPreview] = ImVec4(accent.x, accent.y, accent.z, 0.5f);
     c[ImGuiCol_DockingEmptyBg] = strip;
-    c[ImGuiCol_Separator] = light ? border : theme::vec(theme::hex(theme::kDivider));
+    c[ImGuiCol_Separator] = uiVec(kDivider);
     c[ImGuiCol_SeparatorHovered] = accent; c[ImGuiCol_SeparatorActive] = accentHi;
     c[ImGuiCol_TableBorderStrong] = border; c[ImGuiCol_TableBorderLight] = border;
     if (!light) c[ImGuiCol_PopupBg] = popup; // opaque, like the panels
@@ -631,7 +627,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ in
         if (crashTest && GetTickCount64() - g_startTick > 25000) *(volatile int*)nullptr = 1;
     }
     ImGui::Render();
-    const float clear[4] = {0.12f, 0.12f, 0.12f, 1};
+    const float clear[4] = {0.11f, 0.114f, 0.125f, 1};
     g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_ctx->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

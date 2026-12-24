@@ -47,7 +47,7 @@ void Editor::openHistory() {
 void Editor::historyDialog() {
     const float u = uiScale;
     ImGui::SetNextWindowSize(ImVec2(560 * u, 420 * u), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(trWindow("Project History"), &showHistory, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Project History"), &showHistory, ImGuiWindowFlags_NoDocking)) { ImGui::End(); return; }
     if (doc.projectPath.empty()) {
         ImGui::TextUnformatted(tr("Save the project first. Every save then keeps a copy here."));
         ImGui::End();

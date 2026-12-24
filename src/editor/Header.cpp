@@ -26,13 +26,14 @@ void Editor::headerMenuEnd() {
 bool Editor::headerMenu(const char* name) {
     // Tall enough for the bar while the title is drawn; the menu's own items keep the normal compact padding.
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9 * uiScale, (headerHeight - ImGui::GetFontSize()) / 2));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * uiScale, 8 * uiScale));
     bool open = ImGui::BeginMenu(name);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
     headerMarkHot();
     if (open) { // the dropdown: 8% larger text and roomier rows than the bar's tight spacing
         ImGui::SetWindowFontScale(1.08f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10 * uiScale, 5 * uiScale));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * uiScale, 3 * uiScale));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(16 * uiScale, 5 * uiScale));
     }
     return open;
 }

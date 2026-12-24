@@ -166,8 +166,8 @@ void Editor::previewPanZoom(PreviewCam& cam, ImVec2 p0, ImVec2 size, float baseZ
         std::snprintf(pct, sizeof pct, "%.0f%%", cam.zoom * 100);
         const ImVec2 ts = ImGui::CalcTextSize(pct);
         const ImVec2 b1(p0.x + size.x - 8 * u, p0.y + size.y - 14 * u), b0(b1.x - bs - ts.x - 14 * u, b1.y - bs);
-        ImGui::GetWindowDrawList()->AddRectFilled(b0, b1, IM_COL32(20, 21, 25, 210), bs / 2);
-        ImGui::GetWindowDrawList()->AddText(ImVec2(b0.x + 9 * u, b0.y + (bs - ts.y) / 2), IM_COL32(230, 232, 238, 255), pct);
+        ImGui::GetWindowDrawList()->AddRectFilled(b0, b1, theme::hex(theme::kAppBg, 215), bs / 2);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(b0.x + 9 * u, b0.y + (bs - ts.y) / 2), theme::hex(theme::kText), pct);
         ImGui::SetCursorScreenPos(ImVec2(b1.x - bs, b0.y));
         if (iconOnlyButton("##previewfit", Icon::Fit, false, bs, tr("Show the whole character (or double-click the preview)"))) cam = PreviewCam();
     }
@@ -220,11 +220,11 @@ void Editor::stateMachinePreviewPane(float height) {
     gfx.drawSkeleton(smSk, [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); }, opt);
     gfx.end();
     dl->AddImageRounded((ImTextureID)smRT.srv, p0, add(p0, size), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), r);
-    dl->AddRect(p0, add(p0, size), IM_COL32(70, 72, 82, 255), r, 0, 1 * u);
+    dl->AddRect(p0, add(p0, size), uiCol(theme::kStroke), r, 0, 1 * u);
 
     // A chip at the top left says what is shown; a thin bar at the bottom shows crossfade progress.
     std::string chip;
-    ImU32 dot = IM_COL32(150, 152, 160, 255);
+    ImU32 dot = theme::hex(theme::kTextSecondary);
     float progress = -1;
     if (smPlaying) {
         chip = smRunner.currentState().empty() ? "-" : smRunner.currentState();
@@ -243,9 +243,9 @@ void Editor::stateMachinePreviewPane(float height) {
     }
     const ImVec2 ts = ImGui::CalcTextSize(chip.c_str());
     const ImVec2 c0(p0.x + 8 * u, p0.y + 8 * u), c1(c0.x + ts.x + 24 * u, c0.y + ts.y + 8 * u);
-    dl->AddRectFilled(c0, c1, IM_COL32(20, 21, 25, 210), (c1.y - c0.y) / 2);
+    dl->AddRectFilled(c0, c1, theme::hex(theme::kAppBg, 215), (c1.y - c0.y) / 2);
     dl->AddCircleFilled(ImVec2(c0.x + 10 * u, (c0.y + c1.y) / 2), 3.5f * u, dot);
-    dl->AddText(ImVec2(c0.x + 18 * u, c0.y + 4 * u), IM_COL32(230, 232, 238, 255), chip.c_str());
+    dl->AddText(ImVec2(c0.x + 18 * u, c0.y + 4 * u), theme::hex(theme::kText), chip.c_str());
     if (smPlaying) { // a small "live" tag at the top right
         const char* live = tr("Live");
         const ImVec2 ls = ImGui::CalcTextSize(live);
@@ -262,7 +262,22 @@ void Editor::stateMachinePreviewPane(float height) {
     previewPanZoom(smCam, p0, size, z);
 }
 
+// This window keeps spacing of its own: its layout is tuned to it.
+struct SmSpacing {
+    SmSpacing() {
+        const auto px = [](float x, float y) { return ImVec2(std::floor(x * gUiScale), std::floor(y * gUiScale)); };
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, px(7, 5));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, px(4, 4));
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, px(4, 2));
+    }
+    ~SmSpacing() { ImGui::PopStyleVar(3); }
+    SmSpacing(const SmSpacing&) = delete;
+    SmSpacing& operator=(const SmSpacing&) = delete;
+};
+
 void Editor::stateMachineWindow() {
+    const SmSpacing spacing;
+    const LeftButtons left;
     const float u = uiScale;
     // One undo step per gesture: a drag, a slider or a name being typed is one change until its control is let go.
     auto finishEdit = [&] {
@@ -313,8 +328,8 @@ void Editor::stateMachineWindow() {
     const float rightW = 150 * u;
     const float statusEnd = ImGui::GetContentRegionMax().x - rightW;
     ImGui::AlignTextToFramePadding();
-    if (smPlaying) ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.55f, 1), "%s %s", tr("State:"), smRunner.currentState().empty() ? "-" : smRunner.currentState().c_str());
-    else if (smLinking) ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), "%s", tr("Drop on the state the transition goes to (Esc cancels)."));
+    if (smPlaying) ImGui::TextColored(uiNote(ImVec4(0.45f, 0.9f, 0.55f, 1)), "%s %s", tr("State:"), smRunner.currentState().empty() ? "-" : smRunner.currentState().c_str());
+    else if (smLinking) ImGui::TextColored(uiNote(ImVec4(1, 0.75f, 0.3f, 1)), "%s", tr("Drop on the state the transition goes to (Esc cancels)."));
     else ImGui::TextDisabled("%s", tr("Right-click to add states. Drag from a state's dot to another state to connect them."));
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), statusEnd));
     ImGui::AlignTextToFramePadding();
@@ -368,7 +383,7 @@ void Editor::stateMachineWindow() {
 
         dl->PushClipRect(p0, add(p0, size), true);
         // Dot grid.
-        dl->AddRectFilled(p0, add(p0, size), IM_COL32(24, 25, 29, 255));
+        dl->AddRectFilled(p0, add(p0, size), theme::hex(theme::kAppBg));
         {
             float g = 24 * s;
             while (g < 12 * u) g *= 2;
@@ -379,7 +394,7 @@ void Editor::stateMachineWindow() {
                 for (float x = p0.x + (ox < 0 ? ox + g : ox), i = 0; x < p0.x + size.x; x += g, i++) {
                     const bool big = ((ix0 + (int)i + 1) % major == 0) && ((iy0 + (int)j + 1) % major == 0);
                     const float r = big ? 1.4f * u : 1.0f * u;
-                    dl->AddRectFilled(ImVec2(x - r, y - r), ImVec2(x + r, y + r), big ? IM_COL32(78, 81, 92, 255) : IM_COL32(52, 54, 62, 255));
+                    dl->AddRectFilled(ImVec2(x - r, y - r), ImVec2(x + r, y + r), big ? theme::hex(theme::kTick) : theme::hex(theme::kStroke));
                 }
         }
 
@@ -503,9 +518,9 @@ void Editor::stateMachineWindow() {
             if (!label.empty() && smZoom > 0.65f && !cv.self) {
                 const ImVec2 mid = bez(cv, 0.5f), ts = ImGui::CalcTextSize(label.c_str());
                 const ImVec2 lo(mid.x - ts.x / 2 - 6 * u, mid.y - ts.y / 2 - 2 * u), hi(mid.x + ts.x / 2 + 6 * u, mid.y + ts.y / 2 + 2 * u);
-                dl->AddRectFilled(lo, hi, IM_COL32(30, 31, 36, 235), 8 * u);
+                dl->AddRectFilled(lo, hi, theme::hex(theme::kField, 235), 8 * u);
                 dl->AddRect(lo, hi, col, 8 * u, 0, 1 * u);
-                dl->AddText(ImVec2(mid.x - ts.x / 2, mid.y - ts.y / 2), IM_COL32(220, 222, 228, 255), label.c_str());
+                dl->AddText(ImVec2(mid.x - ts.x / 2, mid.y - ts.y / 2), theme::hex(theme::kText), label.c_str());
             }
         }
 
@@ -528,7 +543,7 @@ void Editor::stateMachineWindow() {
             }
             if (sel || linkTarget) dl->AddRect(sub(lo, ImVec2(3 * s, 3 * s)), add(hi, ImVec2(3 * s, 3 * s)), withAlpha(hue, 110), r + 3 * s, 0, 3 * s);
             dl->AddRectFilled(add(lo, ImVec2(0, 3 * s)), add(hi, ImVec2(0, 3 * s)), IM_COL32(0, 0, 0, 90), r); // shadow
-            dl->AddRectFilled(lo, hi, mixColor(IM_COL32(38, 40, 46, 255), hue, any ? 0.30f : 0.16f), r);
+            dl->AddRectFilled(lo, hi, mixColor(theme::hex(theme::kRaised), hue, any ? 0.30f : 0.16f), r);
             if (!any) dl->AddRectFilled(lo, ImVec2(lo.x + 5 * s, hi.y), hue, r, ImDrawFlags_RoundCornersLeft); // colour strip
             dl->AddRect(lo, hi, sel ? IM_COL32(255, 255, 255, 230) : withAlpha(hue, missing ? 255 : 150), r, 0, (sel ? 2.0f : 1.2f) * s);
             // Text: the name, and the animation under it.
@@ -543,11 +558,11 @@ void Editor::stateMachineWindow() {
                 const ImVec2 as = ImGui::CalcTextSize(sub2);
                 const float x = lo.x + 14 * s;
                 if (smZoom >= 0.7f) {
-                    dl->AddText(ImVec2(x, c.y - ns.y - 1 * s), IM_COL32(236, 238, 242, 255), name);
+                    dl->AddText(ImVec2(x, c.y - ns.y - 1 * s), theme::hex(theme::kText), name);
                     dl->AddText(ImVec2(x, c.y + 1 * s), missing ? IM_COL32(255, 120, 110, 255) : withAlpha(mixColor(hue, IM_COL32(255, 255, 255, 255), 0.35f), 230), sub2);
                     (void)as;
                 } else {
-                    dl->AddText(ImVec2(x, c.y - ns.y / 2), IM_COL32(236, 238, 242, 255), name);
+                    dl->AddText(ImVec2(x, c.y - ns.y / 2), theme::hex(theme::kText), name);
                 }
             }
             dl->PopClipRect();
@@ -689,7 +704,7 @@ void Editor::stateMachineWindow() {
         if (m.states.empty()) { // an empty graph explains itself
             const char* hint = tr("Right-click here to add your first state");
             const ImVec2 hs = ImGui::CalcTextSize(hint);
-            dl->AddText(ImVec2(p0.x + (size.x - hs.x) / 2, p0.y + size.y * 0.62f), IM_COL32(150, 152, 160, 255), hint);
+            dl->AddText(ImVec2(p0.x + (size.x - hs.x) / 2, p0.y + size.y * 0.62f), theme::hex(theme::kTextSecondary), hint);
         }
     }
     ImGui::EndChild();
@@ -737,7 +752,7 @@ void Editor::stateMachineWindow() {
     auto trash = [&](const char* id, const char* tip) { // a small grey bin that turns red on hover
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool hot = ImGui::IsMouseHoveringRect(at, ImVec2(at.x + fh, at.y + fh));
-        return iconOnlyButton(id, Icon::Trash, false, fh, tip, hot ? IM_COL32(240, 95, 85, 255) : IM_COL32(150, 153, 162, 255));
+        return iconOnlyButton(id, Icon::Trash, false, fh, tip, hot ? uiCol(theme::kDanger) : uiDimTextColor());
     };
 
     // Parameters.
@@ -832,7 +847,7 @@ void Editor::stateMachineWindow() {
         const bool missing = stateMissingAnimation(d, s);
         auto animCombo = [&](const char* id, std::string& anim, bool allowNone) { // red while the animation is missing
             const bool gone = !anim.empty() && d.findAnimation(anim) < 0;
-            if (gone) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1));
+            if (gone) ImGui::PushStyleColor(ImGuiCol_Text, uiNote(ImVec4(1, 0.45f, 0.4f, 1)));
             const bool open = ImGui::BeginCombo(id, anim.empty() ? tr("(no animation)") : anim.c_str());
             if (gone) ImGui::PopStyleColor();
             if (!open) return;
@@ -911,7 +926,7 @@ void Editor::stateMachineWindow() {
             rowLabel(tr("Animation"));
             animCombo("##sanim", s.animation, true);
         }
-        if (missing) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", tr("This animation was deleted. Choose another."));
+        if (missing) ImGui::TextColored(uiNote(ImVec4(1, 0.45f, 0.4f, 1)), "%s", tr("This animation was deleted. Choose another."));
         rowLabel(tr("Speed"));
         if (sliderFloat("##sspeed", &s.speed, 0, 3, "%.2fx")) { s.speed = std::clamp(s.speed, 0.0f, 10.0f); changed(); }
         rowLabel(tr("Loop"));
@@ -927,7 +942,7 @@ void Editor::stateMachineWindow() {
             changed();
         }
         ImGui::SameLine();
-        if (iconButton("##sdel", Icon::Trash, tr("Delete State"), false, ImVec2(bw, fh), nullptr, IM_COL32(230, 110, 100, 255))) {
+        if (iconButton("##sdel", Icon::Trash, tr("Delete State"), false, ImVec2(bw, fh), nullptr, uiCol(theme::kDanger))) {
             m.removeState(smSelState);
             smSelState = -1;
             changed();
@@ -999,7 +1014,7 @@ void Editor::stateMachineWindow() {
         }
         ImGui::EndDisabled();
         if (m.params.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Add a parameter first"));
-        if (t.conditions.empty() && !t.hasExitTime) ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), "%s", tr("No conditions: taken at once."));
+        if (t.conditions.empty() && !t.hasExitTime) ImGui::TextColored(uiNote(ImVec4(1, 0.75f, 0.3f, 1)), "%s", tr("No conditions: taken at once."));
         ImGui::Spacing();
 
         // Timing.
@@ -1037,7 +1052,7 @@ void Editor::stateMachineWindow() {
         ImGui::EndDisabled();
         if (smPlaying) ImGui::TextDisabled("%s", tr("Stop the machine to preview the blend."));
         ImGui::Spacing();
-        if (iconButton("##deltr", Icon::Trash, tr("Delete Transition"), false, ImVec2(ImGui::GetContentRegionAvail().x, fh), nullptr, IM_COL32(230, 110, 100, 255))) {
+        if (iconButton("##deltr", Icon::Trash, tr("Delete Transition"), false, ImVec2(ImGui::GetContentRegionAvail().x, fh), nullptr, uiCol(theme::kDanger))) {
             m.transitions.erase(m.transitions.begin() + smSelTrans);
             smSelTrans = -1;
             changed();

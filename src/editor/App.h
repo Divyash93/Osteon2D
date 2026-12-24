@@ -21,11 +21,18 @@
 #include "History.h"
 #include "ExportJob.h"
 #include "OpenList.h"
+#include "Theme.h"
 #include "imgui.h"
 
 namespace osteon {
 
 enum class Icon; // Icons.h
+
+/** The default colours of the viewport's checkerboard (0 or 1) in the Dark or Light theme. */
+inline Color themeCanvas(bool light, int i) {
+    const unsigned c = light ? (i ? theme::kCanvasLightB : theme::kCanvasLightA) : (i ? theme::kCanvasB : theme::kCanvasA);
+    return Color(((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, (c & 0xFF) / 255.0f, 1);
+}
 
 /** The colour of the i-th bone bound to a mesh in the Weights view; the viewport uses the same one for that bone. */
 inline ImU32 weightPaletteColor(size_t i) {
@@ -331,7 +338,7 @@ struct Editor {
     float displayScale = 1;    // what Windows uses for this monitor
     int uiPercent = 100;       // Settings > User interface > UI scale
     void syncUiScale();        // applies a change of either, between frames
-    Color bgA{0.318f, 0.318f, 0.318f, 1}, bgB{0.337f, 0.337f, 0.337f, 1}; // Spine's #515151 / #565656
+    Color bgA = themeCanvas(false, 0), bgB = themeCanvas(false, 1); // the viewport's checkerboard
 
     std::string status;
     double statusUntil = 0;
@@ -596,10 +603,11 @@ struct Editor {
     bool anyHiddenTabBar() const;
     void showHiddenTabBars();
     void panelHeaderMenu();
-    bool placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVec2& pos) const;
-    bool timelinePopup(const char* id, bool atButton = false); // atButton: rises right above its button, over the tool panels
+    bool timelinePopup(const char* id); // rises right above its button, over the tool panels
+    void endTimelinePopup();
     float viewsPop = 0; // how far the Views list has popped open, 0 to 1
     float popupRise = 0; // how far such a popup has come up, 0 to 1
+    ImGuiID popupRiseId = 0; // the one that is open
     void orderToolbarWindows(); // the viewport's tool panels stay above the viewport and below every floating window
     void redockLeftovers(); // panels the other mode's layout does not know stay docked
     enum class Redock { BesideViewport, WithProperties, Right, Forget };

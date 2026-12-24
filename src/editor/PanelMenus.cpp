@@ -75,6 +75,7 @@ void Editor::panelHeaderMenu() {
                 if (ImGui::FindWindowByName(trWindow(name)) == g.HoveredWindow) { open = true; menuNode = 0; menuWindow = g.HoveredWindow->ID; }
         if (open) ImGui::OpenPopup("##panelheader");
     }
+    MenuStyle roomy;
     if (!ImGui::BeginPopup("##panelheader")) return;
     ImGuiDockNode* node = menuNode ? ImGui::DockBuilderGetNode(menuNode) : nullptr;
     bool* mine = nullptr;
@@ -106,66 +107,33 @@ void Editor::panelHeaderMenu() {
     ImGui::EndPopup();
 }
 
-// Where a small panel of the timeline goes: at the bottom of the viewport, as near to its button as it can be without
-// covering the tool panels or the zoom controls; above them when there is no room beside them.
-bool Editor::placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVec2& pos) const {
-    const ImGuiWindow* vw = ImGui::FindWindowByName(trWindow("Viewport"));
-    const float u = uiScale, gap = 8 * u;
-    const ImRect vp(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y));
-    if (!vw || !vw->Active || vw->Hidden || vp.Max.y > timelineY || size.x + 2 * gap > vp.GetWidth() || size.y + 2 * gap > vp.GetHeight()) return false;
-    const bool zoomRight = toolsSide() == 0;
-    std::vector<ImRect> keep{ImRect(zoomRight ? vp.Max.x - 70 * u : vp.Min.x, vp.Max.y - std::min(vp.GetHeight(), 240 * u), zoomRight ? vp.Max.x : vp.Min.x + 70 * u, vp.Max.y)};
-    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView", "##tbOptions"})
-        if (const ImGuiWindow* w = ImGui::FindWindowByName(name); w && w->WasActive) keep.push_back(w->Rect());
-    const float lo = vp.Min.x + gap, hi = vp.Max.x - gap - size.x, want = std::clamp(centreX - size.x / 2, lo, hi);
-    auto best = [&](float y, float& x) {
-        std::vector<float> tries{want};
-        for (const ImRect& k : keep) { tries.push_back(k.Min.x - gap - size.x); tries.push_back(k.Max.x + gap); }
-        bool found = false;
-        for (float t : tries) {
-            if (t < lo || t > hi || (found && std::fabs(t - want) >= std::fabs(x - want))) continue;
-            const ImRect r(t, y, t + size.x, y + size.y);
-            if (std::any_of(keep.begin(), keep.end(), [&](const ImRect& k) { return k.Overlaps(r); })) continue;
-            x = t;
-            found = true;
-        }
-        return found;
-    };
-    float x = want, y = vp.Max.y - gap - size.y;
-    if (!best(y, x)) {
-        float top = vp.Max.y;
-        for (const ImRect& k : keep) if (&k != &keep[0] && k.Max.y > vp.GetCenter().y) top = std::min(top, k.Min.y);
-        y = std::max(vp.Min.y + gap, top - gap - size.y);
-        if (!best(y, x)) x = want;
-    }
-    pos = ImVec2(std::floor(x), std::floor(y));
-    return true;
-}
-
-// BeginPopup() for a panel opened by the timeline button drawn just before.
-bool Editor::timelinePopup(const char* id, bool atButton) {
-    if (!ImGui::IsPopupOpen(id)) { if (atButton) popupRise = 0; return false; }
+// BeginPopup() for a panel opened by the timeline button drawn just before: it rises right above that button.
+bool Editor::timelinePopup(const char* id) {
+    const ImGuiID popup = ImGui::GetID(id);
+    if (!ImGui::IsPopupOpen(id)) { if (popupRiseId == popup) popupRiseId = 0; return false; }
+    if (popupRiseId != popup) { popupRiseId = popup; popupRise = 0; }
     const ImRect button = ImGui::GetCurrentContext()->LastItemData.Rect;
     char name[24];
-    ImFormatString(name, sizeof name, "##Popup_%08x", ImGui::GetID(id));
+    ImFormatString(name, sizeof name, "##Popup_%08x", popup);
     const ImGuiWindow* w = ImGui::FindWindowByName(name); // its size is known once it has been laid out, before it first shows
-    ImVec2 pos;
-    if (atButton) {
-        if (!gPrefs.uiAnimations) popupRise = 1;
-        popupRise = std::min(1.0f, popupRise + std::min(ImGui::GetIO().DeltaTime, 0.03f) / 0.16f);
-        const float left = (1 - popupRise) * (1 - popupRise) * (1 - popupRise); // slows down as it arrives
-        const ImGuiViewport* mv = ImGui::GetMainViewport();
-        const ImVec2 size = w ? w->Size : ImVec2(0, 0);
-        const float gap = 2 * uiScale, right = mv->WorkPos.x + mv->WorkSize.x - size.x - gap;
-        pos = ImVec2(std::max(mv->WorkPos.x + gap, std::min(button.Min.x - 10 * uiScale, right)), button.Min.y - gap + std::round(10 * uiScale * left));
-        if (pos.y - size.y > mv->WorkPos.y) ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2(0, 1)); // its bottom left corner; no room above: ImGui finds a place
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(0.05f, 1 - left));
-        const bool open = ImGui::BeginPopup(id);
-        ImGui::PopStyleVar();
-        return open;
-    }
-    if (placeOverViewport(w ? w->Size : ImVec2(200 * uiScale, 200 * uiScale), button.GetCenter().x, button.Min.y, pos)) ImGui::SetNextWindowPos(pos);
-    return ImGui::BeginPopup(id);
+    if (!gPrefs.uiAnimations) popupRise = 1;
+    popupRise = std::min(1.0f, popupRise + std::min(ImGui::GetIO().DeltaTime, 0.03f) / 0.16f);
+    const float left = (1 - popupRise) * (1 - popupRise) * (1 - popupRise); // slows down as it arrives
+    const ImGuiViewport* mv = ImGui::GetMainViewport();
+    const ImVec2 size = w ? w->Size : ImVec2(0, 0);
+    const float gap = 2 * uiScale, right = mv->WorkPos.x + mv->WorkSize.x - size.x - gap;
+    const ImVec2 pos(std::max(mv->WorkPos.x + gap, std::min(button.Min.x - 10 * uiScale, right)), button.Min.y - gap + std::round(10 * uiScale * left));
+    if (pos.y - size.y > mv->WorkPos.y) ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2(0, 1)); // its bottom left corner; no room above: ImGui finds a place
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(0.05f, 1 - left));
+    const bool open = ImGui::BeginPopup(id);
+    ImGui::PopStyleVar();
+    if (open) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(0.05f, 1 - left)); // what is in it fades in with it
+    return open;
+}
+
+void Editor::endTimelinePopup() {
+    ImGui::PopStyleVar();
+    ImGui::EndPopup();
 }
 
 // The windows opened from the timeline (Animation Layers, Root Motion) come up there too, unless they are docked.
@@ -293,7 +261,7 @@ void Editor::shrinkDraggedOut() {
 
 void Editor::drawPanelEdges() {
     const ImGuiContext& g = *ImGui::GetCurrentContext();
-    const ImU32 edge = gLightUi ? IM_COL32(0, 0, 0, 110) : theme::hex(theme::kEdge);
+    const ImU32 edge = uiCol(theme::kEdge);
     const float line = std::max(1.0f, std::floor(uiScale));
     auto onTop = [](ImGuiWindow* w, auto draw) {
         w->DrawList->PushClipRectFullScreen();

@@ -148,7 +148,7 @@ void Editor::drawReferenceBox(ImDrawList* dl) {
     const Document::ReferenceLayer* r = transformedReference(w, h);
     if (!r) return;
     const float u = uiScale;
-    const ImU32 line = IM_COL32(64, 160, 255, 255), shade = IM_COL32(0, 0, 0, 130), fill = IM_COL32(255, 255, 255, 255);
+    const ImU32 line = theme::hex(theme::kAccentSoft), shade = IM_COL32(0, 0, 0, 130), fill = IM_COL32(255, 255, 255, 255);
     auto at = [&](float sx, float sy) { return toScreen(refPoint(*r, w, h, sx, sy)); };
     const ImVec2 q[4] = {at(-1, -1), at(-1, 1), at(1, 1), at(1, -1)}, top = at(0, 1), knob = refKnob(top, at(0, 0), u);
     // A thin line on a soft dark one: it shows on light and dark pictures alike.
@@ -259,9 +259,9 @@ void Editor::referencesWindow() {
         ImGui::SameLine();
         const char* kind = refs[i].kind == RefKind::Video ? tr("Video") : refs[i].kind == RefKind::Sequence ? tr("Sequence") : tr("Image");
         std::string label = std::string(kind) + ": " + fileName(refs[i].path);
-        if (ImGui::Selectable(label.c_str(), refSelected == i)) refSelected = i;
+        if (listRow(label.c_str(), refSelected == i)) refSelected = i;
         if (ImGui::IsItemHovered() && !refView(refs[i]).error.empty()) ImGui::SetTooltip("%s", refView(refs[i]).error.c_str());
-        if (ImGui::BeginPopupContextItem("##refmenu")) {
+        if (MenuStyle roomy; ImGui::BeginPopupContextItem("##refmenu")) {
             if (ImGui::MenuItem(tr("Move Up"), nullptr, false, i > 0)) moveUp = i;
             if (ImGui::MenuItem(tr("Remove"))) removeAt = i;
             ImGui::EndPopup();
@@ -283,7 +283,7 @@ void Editor::referencesWindow() {
         ImGui::SetNextItemWidth(w); ch |= ImGui::DragFloat(tr("Stretch"), &r.stretch, 0.005f, 0.01f, 100, "%.3f");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The height against the width. 1 keeps the picture's own proportions."));
         ImGui::SetNextItemWidth(w); ch |= ImGui::DragFloat(tr("Rotation"), &r.rotation, 0.5f, -360, 360, "%.1f");
-        ImGui::SetNextItemWidth(w); ch |= ImGui::SliderFloat(tr("Opacity"), &r.opacity, 0, 1, "%.2f");
+        ImGui::SetNextItemWidth(w); ch |= sliderFloat(tr("Opacity"), &r.opacity, 0, 1);
         ch |= ImGui::Checkbox(tr("In front of the character"), &r.front);
         if (r.kind != RefKind::Image) {
             ImGui::SetNextItemWidth(w); ch |= ImGui::DragFloat(tr("Starts at frame"), &r.startFrame, 0.25f, -100000, 100000, "%.0f");
@@ -330,7 +330,7 @@ void Editor::layersWindow() {
         const float inX = ImGui::GetCursorPosX();
         const bool missing = doc.data.findAnimation(l.animation) < 0;
         ImGui::SetNextItemWidth(std::max(60 * uiScale, ImGui::GetContentRegionAvail().x - 2 * (fh + sp)));
-        if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1));
+        if (missing) ImGui::PushStyleColor(ImGuiCol_Text, uiNote(ImVec4(1, 0.5f, 0.4f, 1)));
         const bool animOpen = ImGui::BeginCombo("##anim", l.animation.c_str());
         if (missing) ImGui::PopStyleColor();
         if (missing && !animOpen && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("This animation was deleted. Choose another."));
@@ -346,10 +346,10 @@ void Editor::layersWindow() {
         ImGui::SameLine();
         const ImVec2 bin = ImGui::GetCursorScreenPos();
         const bool binHot = ImGui::IsMouseHoveringRect(bin, ImVec2(bin.x + fh, bin.y + fh));
-        if (iconOnlyButton("##del", Icon::Trash, false, fh, tr("Remove"), binHot ? IM_COL32(240, 95, 85, 255) : IM_COL32(150, 153, 162, 255))) removeAt = i;
+        if (iconOnlyButton("##del", Icon::Trash, false, fh, tr("Remove"), binHot ? uiCol(theme::kDanger) : uiDimTextColor())) removeAt = i;
         ImGui::SetCursorPosX(inX);
         ImGui::SetNextItemWidth(70 * uiScale);
-        changed |= ImGui::SliderFloat("##alpha", &l.alpha, 0, 1, "%.2f");
+        changed |= ImGui::DragFloat("##alpha", &l.alpha, 0.005f, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How much of the layer shows"));
         ImGui::SameLine();
         changed |= ImGui::Checkbox(tr("Add"), &l.additive);
@@ -494,7 +494,7 @@ void Editor::poseLibraryWindow() {
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", tr("Click: use it at the current frame. Right-click: rename or update it."));
         bool rename = false;
-        if (ImGui::BeginPopupContextItem("##posemenu")) {
+        if (MenuStyle roomy; ImGui::BeginPopupContextItem("##posemenu")) {
             if (ImGui::MenuItem(tr("Rename..."))) rename = true;
             if (ImGui::MenuItem(tr("Update from the Current Pose"), nullptr, false, ready) && doc.updateSavedPose(i)) setStatus(std::string(tr("Pose updated:")) + " " + doc.poses[i].name);
             ImGui::EndPopup();
@@ -514,7 +514,7 @@ void Editor::poseLibraryWindow() {
         ImGui::SameLine();
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool hot = ImGui::IsMouseHoveringRect(at, ImVec2(at.x + fh, at.y + fh));
-        if (iconOnlyButton("##delpose", Icon::Trash, false, fh, tr("Delete"), hot ? IM_COL32(240, 95, 85, 255) : IM_COL32(150, 153, 162, 255))) remove = i;
+        if (iconOnlyButton("##delpose", Icon::Trash, false, fh, tr("Delete"), hot ? uiCol(theme::kDanger) : uiDimTextColor())) remove = i;
         if (use) {
             if (doc.applySavedPose(i, poseAmount, poseSelectedOnly) == 0) setStatus(tr("None of this pose's bones could be set"));
             else if (!doc.autoKey) setStatus(tr("Pose applied, not keyed yet: press K to key it, or turn on Auto Key"));
@@ -578,15 +578,15 @@ void Editor::audioPopup() {
     }
     ImGui::Text("%s", fileName(t->path).c_str());
     if (const AudioSummary* w = currentWaveform()) ImGui::TextDisabled("%.2f s", w->duration);
-    else if (!waveformError.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", waveformError.c_str());
+    else if (!waveformError.empty()) ImGui::TextColored(uiNote(ImVec4(1, 0.5f, 0.4f, 1)), "%s", waveformError.c_str());
     bool ch = false;
     const Document::Extras before = doc.extras();
     const float fps = std::max(1.0f, doc.data.fps);
     float offFrames = t->offset * fps;
-    ImGui::SetNextItemWidth(160 * uiScale);
+    ImGui::SetNextItemWidth(220 * uiScale);
     if (ImGui::DragFloat(tr("Starts at frame"), &offFrames, 0.25f, -100000, 100000, "%.1f")) { t->offset = offFrames / fps; ch = true; }
-    ImGui::SetNextItemWidth(160 * uiScale);
-    ch |= ImGui::SliderFloat(tr("Volume"), &t->volume, 0, 1, "%.2f");
+    ImGui::SetNextItemWidth(220 * uiScale);
+    ch |= sliderFloat(tr("Volume"), &t->volume, 0, 1);
     ch |= ImGui::Checkbox(tr("Mute"), &t->mute);
     if (const AudioSummary* w = currentWaveform())
         ImGui::TextDisabled("%s %d", tr("The sound ends at frame"), (int)std::ceil((t->offset + (float)w->duration) * fps));

@@ -72,13 +72,13 @@ void Editor::openProjectDialog() {
         loadProjectIcon();
     }
     // Osteon's blue marks what is picked or starred.
-    const ImU32 blue = gLightUi ? IM_COL32(18, 77, 173, 255) : IM_COL32(97, 168, 255, 255);
+    const ImU32 blue = uiCol(theme::kAccentSoft);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     openShown = gPrefs.uiAnimations ? std::min(1.0f, openShown + std::min(ImGui::GetIO().DeltaTime, 0.03f) / 0.16f) : 1;
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(std::min(620 * u, vp->Size.x - 20 * u), std::min(400 * u, vp->Size.y - 20 * u)), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 1 - (1 - openShown) * (1 - openShown));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * u, 10 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * u, 12 * u));
     bool keep = true;
     const bool open = ImGui::BeginPopupModal(title.c_str(), &keep, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoDocking);
     ImGui::PopStyleVar();
@@ -106,7 +106,7 @@ void Editor::openProjectDialog() {
         else (side ? browse : chosen) = e.path;
     };
     const float gap = 8 * u, colW = std::floor((ImGui::GetContentRegionAvail().x - gap) / 2), rowH = std::round(24 * u);
-    const float listH = ImGui::GetContentRegionAvail().y - 3 * ImGui::GetFrameHeight() - 34 * u;
+    const float listH = ImGui::GetContentRegionAvail().y - 3 * ImGui::GetFrameHeight() - 42 * u;
     const ImU32 textCol = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     for (int side = 0; side < 2; side++) {
         if (side) ImGui::SameLine(0, gap);
@@ -124,7 +124,7 @@ void Editor::openProjectDialog() {
         }
         ImGui::PushStyleColor(ImGuiCol_ChildBg, gLightUi ? IM_COL32(0, 0, 0, 14) : IM_COL32(0, 0, 0, 60));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4 * u, 5 * u));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4 * u, 4 * u));
         ImGui::BeginChild("##list", ImVec2(colW, listH), ImGuiChildFlags_AlwaysUseWindowPadding);
         ImGui::PopStyleVar();
         ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -140,7 +140,7 @@ void Editor::openProjectDialog() {
             const bool hot = ImGui::IsItemHovered();
             if (hot) ImGui::SetTooltip("%s", e.path.c_str());
             if (picked && step) ImGui::SetScrollHereY(0.5f);
-            if (ImGui::BeginPopupContextItem("##entrymenu")) {
+            if (MenuStyle roomy; ImGui::BeginPopupContextItem("##entrymenu")) {
                 menuShown = true;
                 if (ImGui::MenuItem(tr("Show in Explorer"), nullptr, false, e.exists)) openInExplorer(e.path);
                 if (ImGui::MenuItem(tr("Remove from list"))) {
@@ -160,7 +160,7 @@ void Editor::openProjectDialog() {
             const bool starHot = ImGui::IsItemHovered();
             if (starHot) ImGui::SetTooltip("%s", e.star ? tr("Remove the star") : tr("Star: always at the top of the list"));
             if (star) { OpenList::setStar(side ? openList.starFolders : openList.starFiles, e.path, !e.star); refresh = true; }
-            if (hot || starHot || picked) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), picked ? IM_COL32(18, 77, 173, 255) : ImGui::GetColorU32(ImGuiCol_HeaderHovered, 0.6f), 3 * u);
+            if (hot || starHot || picked) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), picked ? theme::hex(theme::kSelectedBg) : ImGui::GetColorU32(ImGuiCol_HeaderHovered, 0.6f), theme::kRoundS * u);
             const ImU32 rowText = picked ? IM_COL32(255, 255, 255, 255) : textCol, rowDim = picked ? IM_COL32(200, 218, 245, 255) : dim, rowBlue = picked ? IM_COL32(170, 208, 255, 255) : blue;
             const float mid = p.y + rowH / 2, textX = p.x + 26 * u, textY = mid - ImGui::GetTextLineHeight() / 2, right = p.x + w - rowH - 4 * u;
             const float half = 9.5f * u;

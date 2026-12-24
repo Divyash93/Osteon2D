@@ -14,7 +14,7 @@ static ImU32 keyColor(TimelineType t) {
     // The same colours as the row icons (Icons.cpp), so a key's line matches the icon beside it: rotate green, translate
     // blue, scale red, shear yellow. The X / Y split channels use their family's colour.
     case TimelineType::Rotate: return IM_COL32(100, 210, 110, 255);
-    case TimelineType::Translate: case TimelineType::TranslateX: case TimelineType::TranslateY: return IM_COL32(90, 170, 240, 255);
+    case TimelineType::Translate: case TimelineType::TranslateX: case TimelineType::TranslateY: return IM_COL32(104, 160, 255, 255);
     case TimelineType::Scale: case TimelineType::ScaleX: case TimelineType::ScaleY: return IM_COL32(230, 90, 90, 255);
     case TimelineType::Shear: case TimelineType::ShearX: case TimelineType::ShearY: return IM_COL32(240, 200, 70, 255);
     case TimelineType::Attachment: return IM_COL32(240, 170, 60, 255);
@@ -94,8 +94,6 @@ void Editor::dopeFilterMenu() {
         {FilterEvents, Icon::Events, "Event", Left}, {FilterPhysics, Icon::PhysicsCon, "Physics", Right},
         {FilterDrawOrder, Icon::DrawOrder, "Draw order", Left}, {FilterSlider, Icon::Adjust, "Slider", Right}};
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.93f); // a little smaller than the rest
-    const float fade = 1 - (1 - popupRise) * (1 - popupRise) * (1 - popupRise);
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(0.05f, fade));
     const float u = uiScale, h = 20 * u, seam = 1 * u, gap = 6 * u, iconW = 21 * u;
     float widths[3] = {}; // the widths the names need, in any language
     for (const Cell& c : cells) widths[c.col] = std::max(widths[c.col], iconW + ImGui::CalcTextSize(tr(c.name)).x + 8 * u);
@@ -151,7 +149,6 @@ void Editor::dopeFilterMenu() {
     ImGui::SameLine(0, gap);
     if (iconButton("##reset", Icon::Undo, tr("Reset"), false, ImVec2(wr, h), tr("Shows every kind of row again"))) { dopeFilters.clear(); dopeFiltersOff = false; }
     ImGui::EndDisabled();
-    ImGui::PopStyleVar();
     ImGui::PopFont();
 }
 
@@ -281,7 +278,7 @@ void Editor::playbackBar() {
         if (cell("##pb", Icon::PlayBack, "Play backward (A)", doc.playing && doc.playBackward)) { doc.playing = !(doc.playing && doc.playBackward); doc.playBackward = true; }
         next();
         const bool fwd = doc.playing && !doc.playBackward;
-        if (roundIconButton("##pf", fwd ? Icon::Pause : Icon::Play, fwd, h, fwd ? "Pause (D)" : "Play (D)", fwd ? IM_COL32(222, 120, 50, 255) : IM_COL32(18, 77, 173, 255))) {
+        if (roundIconButton("##pf", fwd ? Icon::Pause : Icon::Play, fwd, h, fwd ? "Pause (D)" : "Play (D)", fwd ? IM_COL32(222, 120, 50, 255) : theme::hex(theme::kSelectedBg))) {
             doc.playBackward = false;
             doc.playing = !fwd;
         }
@@ -323,7 +320,7 @@ void Editor::playbackBar() {
         if (timelinePopup("##dopesettings")) {
             ImGui::Checkbox(tr("Toolbar"), &dopeShowToolbar);
             ImGui::Checkbox(tr("Rows"), &dopeShowRows);
-            ImGui::EndPopup();
+            endTimelinePopup();
         }
     }};
 
@@ -450,9 +447,9 @@ static void timelineZoomControls(Editor& ed, bool graph) {
         float t = clampf((std::log(ed.tlZoom) - lo) / (hi - lo), 0, 1), cy = p.y + h / 2, kx = p.x + pad + t * (tw - 2 * pad);
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddLine(ImVec2(p.x + pad, cy), ImVec2(p.x + tw - pad, cy), uiG(theme::hex(theme::kBorder)), 2.0f * u);
-        dl->AddLine(ImVec2(p.x + pad, cy), ImVec2(kx, cy), IM_COL32(18, 77, 173, 255), 2.0f * u);
-        dl->AddCircleFilled(ImVec2(kx, cy), 5.5f * u, ImGui::IsItemActive() ? IM_COL32(255, 255, 255, 255) : theme::hex(theme::kText), 18);
-        dl->AddCircle(ImVec2(kx, cy), 5.5f * u, IM_COL32(18, 77, 173, 255), 18, 1.4f * u);
+        dl->AddLine(ImVec2(p.x + pad, cy), ImVec2(kx, cy), theme::hex(theme::kSelectedBg), 2.0f * u);
+        drawKnob(dl, ImVec2(kx, cy), 5.5f * u, ImGui::IsItemActive());
+        dl->AddCircle(ImVec2(kx, cy), 5.5f * u, theme::hex(theme::kSelectedBg), 18, 1.4f * u);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Zoom the frames"));
     }
     ImGui::SameLine(0, 1 * u);
@@ -515,9 +512,9 @@ void Editor::dopesheetTools(DopeTools group, float h) {
                            filtersOn ? IM_COL32(240, 84, 84, 255) : 0)) ImGui::OpenPopup("##dopefilter");
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) dopeFiltersOff = !dopeFiltersOff;
         ImGui::SameLine(0, 1 * uiScale);
-        if (timelinePopup("##dopefilter", true)) {
+        if (timelinePopup("##dopefilter")) {
             dopeFilterMenu();
-            ImGui::EndPopup();
+            endTimelinePopup();
         }
         if (tool("##lock", Icon::Lock, "Lock: keep these rows while the selection changes", dopeLocked)) {
             dopeLocked = !dopeLocked;
@@ -534,7 +531,7 @@ void Editor::dopesheetTools(DopeTools group, float h) {
     }
     if (tool("##ghost", Icon::Onion, "Onion skin (I): faded copies of the poses before and after. Right-click for its settings", ghosting)) ghosting = !ghosting;
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("##ghostmenu");
-    if (timelinePopup("##ghostmenu")) { ghostMenu(); ImGui::EndPopup(); }
+    if (timelinePopup("##ghostmenu")) { ghostMenu(); endTimelinePopup(); }
     }
 
     // Key tools on the selected keys: copy, cut, paste, delete, and the curve type.
@@ -616,24 +613,24 @@ void Editor::dopesheetTools(DopeTools group, float h) {
     curveButton("##cbez", Icon::CurveBezier, "Bezier curve for the selected keys", CurveType::Bezier);
     curveButton("##cstep", Icon::CurveStepped, "Stepped curve for the selected keys", CurveType::Stepped);
     if (tool("##easepresets", Icon::Ease, "Ease presets: ready-made curves (sine, cubic, back...) and your own, for the selected keys", false)) ImGui::OpenPopup("##easepop");
-    if (timelinePopup("##easepop")) { easePopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##easepop")) { easePopup(); endTimelinePopup(); }
     ImGui::BeginDisabled(!an);
     if (tool("##simplify", Icon::Simplify, "Simplify keys: replace dense keys with a few smooth keys that follow the same motion", false))
         ImGui::OpenPopup("##simplifykeys");
     ImGui::EndDisabled();
-    if (timelinePopup("##simplifykeys")) { simplifyKeysPopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##simplifykeys")) { simplifyKeysPopup(); endTimelinePopup(); }
     }
     if (group == DopeTools::Animation) {
     ImGui::BeginDisabled(!an);
     if (tool("##mirror", Icon::Mirror, "Mirror: the opposite pose or animation (left and right, front and back swapped)", false)) ImGui::OpenPopup("##mirrorpop");
     ImGui::EndDisabled();
-    if (timelinePopup("##mirrorpop")) { mirrorPopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##mirrorpop")) { mirrorPopup(); endTimelinePopup(); }
     ImGui::BeginDisabled(!an);
     if (tool("##loophelp", Icon::LoopTool, "Loop helper: make the end meet the start, and offset rows around the loop", false)) ImGui::OpenPopup("##looppop");
     ImGui::EndDisabled();
-    if (timelinePopup("##looppop")) { loopPopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##looppop")) { loopPopup(); endTimelinePopup(); }
     if (tool("##audiotrack", Icon::Audio, "Audio track: a sound file played with this animation, drawn as a waveform", doc.audioTrack() != nullptr)) ImGui::OpenPopup("##audiopop");
-    if (timelinePopup("##audiopop")) { audioPopup(); ImGui::EndPopup(); }
+    if (timelinePopup("##audiopop")) { audioPopup(); endTimelinePopup(); }
     if (tool("##animlayers", Icon::Skins, "Animation layers: play other animations under this one, and bake them together", showAnimLayers)) showAnimLayers = !showAnimLayers;
     if (tool("##poses", Icon::Pose, "Pose library: save poses and use them again in any animation", showPoses)) showPoses = !showPoses;
     if (tool("##rootmotion", Icon::Translate, "Root motion: how far this animation travels, make it play in place for a game", showRootMotion)) showRootMotion = !showRootMotion;
@@ -658,7 +655,7 @@ void Editor::dopesheetTools(DopeTools group, float h) {
             ImGui::Separator();
             for (int i : {0, 2, 1})
                 if (ImGui::MenuItem(names[i], nullptr, i == cur)) { Document::newKeyCurve = (CurveType)i; saveSettingsFile(); }
-            ImGui::EndPopup();
+            endTimelinePopup();
         }
     }
 }
@@ -746,17 +743,17 @@ void Editor::easePopup() {
             const bool click = ImGui::InvisibleButton("##ease", ImVec2(w, h));
             const bool hov = ImGui::IsItemHovered();
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? IM_COL32(70, 90, 120, 255) : IM_COL32(40, 40, 44, 255), 4 * u);
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hov ? uiCol(theme::kHover) : uiCol(theme::kField), theme::kRoundS * u);
             // Room above and below for overshoots.
             const float x0 = p.x + 8 * u, x1 = p.x + w - 8 * u, yb = p.y + h - 12 * u, yt = p.y + 12 * u;
-            dl->AddLine(ImVec2(x0, yb), ImVec2(x1, yb), IM_COL32(90, 90, 96, 255));
-            dl->AddLine(ImVec2(x0, yt), ImVec2(x1, yt), IM_COL32(90, 90, 96, 255));
+            dl->AddLine(ImVec2(x0, yb), ImVec2(x1, yb), uiCol(theme::kStroke));
+            dl->AddLine(ImVec2(x0, yt), ImVec2(x1, yt), uiCol(theme::kStroke));
             ImVec2 pts[33];
             for (int k = 0; k <= 32; k++) {
                 const float t = k / 32.0f;
                 pts[k] = ImVec2(x0 + (x1 - x0) * t, yb + (yt - yb) * easeValue(e, t));
             }
-            dl->AddPolyline(pts, 33, hov ? IM_COL32(255, 200, 90, 255) : IM_COL32(120, 200, 255, 255), 0, 2 * u);
+            dl->AddPolyline(pts, 33, hov ? IM_COL32(255, 200, 90, 255) : uiCol(theme::kAccentSoft), 0, 2 * u);
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
             ImGui::TextDisabled("%s", mine ? e.name.c_str() : tr(e.name.c_str()));
             ImGui::PopTextWrapPos();
@@ -817,9 +814,9 @@ void Editor::loopPopup() {
     std::set<int> selRows;
     for (auto& k : selKeys) selRows.insert(k.timeline);
     const std::vector<int> open = openLoopRows(*an, duration);
-    if (open.empty()) ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1), "%s", tr("Every row ends where it starts."));
+    if (open.empty()) ImGui::TextColored(uiNote(ImVec4(0.5f, 0.9f, 0.5f, 1)), "%s", tr("Every row ends where it starts."));
     else {
-        ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), tr("%d rows do not end where they start:"), (int)open.size());
+        ImGui::TextColored(uiNote(ImVec4(1, 0.7f, 0.3f, 1)), tr("%d rows do not end where they start:"), (int)open.size());
         ImGui::BeginChild("##openrows", ImVec2(320 * uiScale, std::min(6, (int)open.size()) * ImGui::GetTextLineHeightWithSpacing() + 4), ImGuiChildFlags_Borders);
         for (int i : open) ImGui::TextUnformatted(timelineLabel(doc.data, an->timelines[i]).c_str());
         ImGui::EndChild();
@@ -876,14 +873,14 @@ void Editor::ghostMenu() {
     ch |= ImGui::RadioButton(tr("Before only"), &ghostSides, 1);
     ch |= ImGui::RadioButton(tr("After only"), &ghostSides, 2);
     ImGui::Separator();
-    ImGui::SetNextItemWidth(160 * uiScale);
-    ch |= ImGui::SliderInt(tr("Ghosts each side"), &ghostFrames, 1, 8);
+    ImGui::SetNextItemWidth(220 * uiScale);
+    ch |= sliderInt(tr("Ghosts each side"), &ghostFrames, 1, 8);
     ImGui::BeginDisabled(ghostAtKeys);
-    ImGui::SetNextItemWidth(160 * uiScale);
-    ch |= ImGui::SliderInt(tr("Frames between"), &ghostStep, 1, 10);
+    ImGui::SetNextItemWidth(220 * uiScale);
+    ch |= sliderInt(tr("Frames between"), &ghostStep, 1, 10);
     ImGui::EndDisabled();
-    ImGui::SetNextItemWidth(160 * uiScale);
-    ch |= ImGui::SliderFloat(tr("Opacity"), &ghostAlpha, 0.05f, 1, "%.2f");
+    ImGui::SetNextItemWidth(220 * uiScale);
+    ch |= sliderFloat(tr("Opacity"), &ghostAlpha, 0.05f, 1);
     float b[3] = {ghostBefore.r, ghostBefore.g, ghostBefore.b}, a[3] = {ghostAfter.r, ghostAfter.g, ghostAfter.b};
     if (ImGui::ColorEdit3(tr("Before"), b, ImGuiColorEditFlags_NoInputs)) { ghostBefore = Color(b[0], b[1], b[2], 1); ch = true; }
     ImGui::SameLine();
@@ -909,8 +906,8 @@ void Editor::simplifyKeysPopup() {
     ImGui::EndDisabled();
     ImGui::RadioButton(tr("Rows shown in the dopesheet"), &simplifyScope, 1);
     ImGui::RadioButton(tr("Whole animation"), &simplifyScope, 2);
-    ImGui::SetNextItemWidth(160 * uiScale);
-    ImGui::SliderFloat(tr("Tolerance"), &simplifyTolerance, 0.25f, 8, "%.2fx", ImGuiSliderFlags_Logarithmic);
+    ImGui::SetNextItemWidth(220 * uiScale);
+    sliderFloat(tr("Tolerance"), &simplifyTolerance, 0.25f, 8);
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 240 * uiScale);
     ImGui::TextDisabled("%s", tr("Lower follows the motion more closely, higher keeps fewer keys."));
     ImGui::PopTextWrapPos();
@@ -1035,7 +1032,7 @@ void Editor::dopesheetView() {
         if (f % step) continue;
         float x = frameToX((float)f);
         bool major = f % labelStep == 0;
-        dl->AddLine(ImVec2(x, origin.y + (major ? 6 : 14)), ImVec2(x, origin.y + rulerH), uiG(theme::hex(theme::kStroke)));
+        dl->AddLine(ImVec2(x, origin.y + (major ? 6 : 14)), ImVec2(x, origin.y + rulerH), uiCol(theme::kTick));
         if (major) dl->AddText(ImVec2(x + 2, origin.y + 2), uiG(theme::hex(theme::kTextSecondary)), std::to_string(f).c_str());
         dl->AddLine(ImVec2(x, origin.y + rulerH), ImVec2(x, origin.y + avail.y), major ? uiG(theme::hex(theme::kBorder)) : uiG(theme::hex(theme::kPanel)));
     }
@@ -1043,7 +1040,7 @@ void Editor::dopesheetView() {
     if (const AudioSummary* wave = currentWaveform()) {
         const Document::AudioTrack* t = doc.audioTrack();
         const float top = origin.y + rulerH, bottom = origin.y + avail.y, mid = (top + bottom) / 2, amp = (bottom - top) * 0.42f;
-        const ImU32 col = t->mute ? IM_COL32(150, 150, 150, 40) : IM_COL32(90, 170, 255, 70);
+        const ImU32 col = t->mute ? IM_COL32(150, 150, 150, 40) : theme::hex(theme::kAccentSoft, 70);
         for (float x = canvasX; x < canvasX + canvasW; x += 2) {
             const float s0 = xToFrame(x) / fps - t->offset, s1 = xToFrame(x + 2) / fps - t->offset;
             if (s1 < 0 || s0 > wave->duration) continue;
@@ -1167,11 +1164,11 @@ void Editor::dopesheetView() {
         return out;
     };
 
-    // Row bands: bone / slot rows get a grey-green band, property rows a lighter grey one, with a thin line between rows.
+    // Row bands: bone / slot rows get a cool grey band, property rows a plain one, with a thin line between rows.
     // They are translucent so the frame grid shows through, and darker on the Light theme.
-    const ImU32 bandGroup = gLightUi ? IM_COL32(70, 110, 105, 70) : IM_COL32(125, 155, 150, 125);
-    const ImU32 bandProp = gLightUi ? IM_COL32(0, 0, 0, 22) : IM_COL32(255, 255, 255, 30);
-    const ImU32 bandLine = gLightUi ? IM_COL32(0, 0, 0, 40) : IM_COL32(0, 0, 0, 90);
+    const ImU32 bandGroup = gLightUi ? IM_COL32(60, 72, 100, 46) : IM_COL32(140, 150, 170, 40);
+    const ImU32 bandProp = gLightUi ? IM_COL32(0, 0, 0, 14) : IM_COL32(255, 255, 255, 22);
+    const ImU32 bandLine = gLightUi ? IM_COL32(0, 0, 0, 30) : IM_COL32(0, 0, 0, 80);
     auto rowBand = [&](float ry, ImU32 col) {
         dl->AddRectFilled(ImVec2(origin.x, ry), ImVec2(canvasX + canvasW, ry + rowH), col);
         dl->AddLine(ImVec2(origin.x, ry + rowH - 0.5f), ImVec2(canvasX + canvasW, ry + rowH - 0.5f), bandLine);
@@ -1220,7 +1217,7 @@ void Editor::dopesheetView() {
                 float r = 4.5f;
                 ImVec2 pts[4] = {ImVec2(x, cy - r), ImVec2(x + r, cy), ImVec2(x, cy + r), ImVec2(x - r, cy)};
                 dl->AddConvexPolyFilled(pts, 4, sel && !at.empty() ? IM_COL32(255, 255, 255, 255) : hk.color);
-                dl->AddPolyline(pts, 4, sel && !at.empty() ? IM_COL32(60, 170, 255, 255) : IM_COL32(0, 0, 0, 255), ImDrawFlags_Closed, sel ? 2.0f : 1.0f);
+                dl->AddPolyline(pts, 4, sel && !at.empty() ? uiCol(theme::kAccentSoft) : IM_COL32(0, 0, 0, 255), ImDrawFlags_Closed, sel ? 2.0f : 1.0f);
                 if (canvasHovered && std::fabs(io.MousePos.x - x) <= r + 1 && std::fabs(io.MousePos.y - cy) <= r + 1) { hitGroup = e.key; hitGroupTime = hk.time; }
             }
             if (!overview && closed) for (int gt : groupTimelines[e.key]) rowYOf[gt] = y;
@@ -1246,7 +1243,7 @@ void Editor::dopesheetView() {
             if (toolForTimeline(tl.type, tool)) doc.tool = tool;
         }
         if (over) dl->AddRectFilled(lmin, lmax, uiG(IM_COL32(255, 255, 255, 10)));
-        if (rowSel) dl->AddRectFilled(lmin, lmax, IM_COL32(40, 70, 100, 255));
+        if (rowSel) dl->AddRectFilled(lmin, lmax, theme::hex(theme::kSelectedBg, 110));
         float iconSize = rowH * 0.62f, indent = 6 + iconSize * 2 + 14;
         drawIcon(dl, timelineIcon(tl.type), ImVec2(origin.x + indent + iconSize / 2, y + rowH / 2), iconSize, keyColor(tl.type));
         std::string kind = tl.type == TimelineType::Deform ? "deform " + tl.attachment : tl.type == TimelineType::PhysicsMix ? std::string("mix") : std::string(timelineName(tl.type));
@@ -1303,7 +1300,7 @@ void Editor::dopesheetView() {
             bool sel = std::find(selKeys.begin(), selKeys.end(), KeyRef{ti, (int)k}) != selKeys.end();
             float hw = sel ? 2.5f : 1.75f;
             ImVec2 kmin(x - hw, cy - barH * 0.5f), kmax(x + hw, cy + barH * 0.5f);
-            if (sel) dl->AddRectFilled(ImVec2(kmin.x - 1, kmin.y - 1), ImVec2(kmax.x + 1, kmax.y + 1), IM_COL32(60, 170, 255, 255));
+            if (sel) dl->AddRectFilled(ImVec2(kmin.x - 1, kmin.y - 1), ImVec2(kmax.x + 1, kmax.y + 1), uiCol(theme::kAccentSoft));
             dl->AddRectFilled(kmin, kmax, sel ? IM_COL32(255, 255, 255, 255) : keyColor(tl.type));
             if (canvasHovered && std::fabs(io.MousePos.x - x) <= 4 && std::fabs(io.MousePos.y - cy) <= barH * 0.5f) { hitTimeline = ti; hitKey = (int)k; }
         }
@@ -1333,9 +1330,9 @@ void Editor::dopesheetView() {
         auto inRect = [&](ImVec2 a, ImVec2 b) { return io.MousePos.x >= a.x && io.MousePos.x <= b.x && io.MousePos.y >= a.y && io.MousePos.y <= b.y; };
         if (canvasHovered && inRect(leftH0, leftH1)) hoverEdge = 1;
         else if (canvasHovered && inRect(rightH0, rightH1)) hoverEdge = 2;
-        dl->AddRect(ImVec2(x0 - 7, boxTop), ImVec2(x1 + 7, boxBot), IM_COL32(60, 170, 255, 110));
-        dl->AddRectFilled(leftH0, leftH1, hoverEdge == 1 || (dragMode == DragScale && scalePivot > selMax - 1e-4f) ? IM_COL32(60, 170, 255, 255) : IM_COL32(60, 170, 255, 150), 2);
-        dl->AddRectFilled(rightH0, rightH1, hoverEdge == 2 || (dragMode == DragScale && scalePivot < selMin + 1e-4f) ? IM_COL32(60, 170, 255, 255) : IM_COL32(60, 170, 255, 150), 2);
+        dl->AddRect(ImVec2(x0 - 7, boxTop), ImVec2(x1 + 7, boxBot), uiCol(theme::kAccentSoft, 110));
+        dl->AddRectFilled(leftH0, leftH1, hoverEdge == 1 || (dragMode == DragScale && scalePivot > selMax - 1e-4f) ? uiCol(theme::kAccentSoft) : uiCol(theme::kAccentSoft, 150), 2);
+        dl->AddRectFilled(rightH0, rightH1, hoverEdge == 2 || (dragMode == DragScale && scalePivot < selMin + 1e-4f) ? uiCol(theme::kAccentSoft) : uiCol(theme::kAccentSoft, 150), 2);
     }
     dl->PopClipRect();
 
@@ -1350,8 +1347,8 @@ void Editor::dopesheetView() {
         tx = frameToX(doc.time * fps);
     }
     dl->PushClipRect(ImVec2(canvasX, origin.y), ImVec2(canvasX + canvasW, origin.y + avail.y), true); // never drawn over the names
-    dl->AddLine(ImVec2(tx, origin.y), ImVec2(tx, origin.y + avail.y), IM_COL32(60, 170, 255, 255), 2);
-    dl->AddTriangleFilled(ImVec2(tx - 6, origin.y), ImVec2(tx + 6, origin.y), ImVec2(tx, origin.y + 8), IM_COL32(60, 170, 255, 255));
+    dl->AddLine(ImVec2(tx, origin.y), ImVec2(tx, origin.y + avail.y), uiCol(theme::kAccentSoft), 2);
+    dl->AddTriangleFilled(ImVec2(tx - 6, origin.y), ImVec2(tx + 6, origin.y), ImVec2(tx, origin.y + 8), uiCol(theme::kAccentSoft));
     dl->PopClipRect();
 
     // ---- Key interaction ----
@@ -1495,7 +1492,7 @@ void Editor::dopesheetView() {
     if (boxSel) {
         ImVec2 a = boxStart, b = io.MousePos;
         bool dragged = std::fabs(a.x - b.x) >= 4 || std::fabs(a.y - b.y) >= 4;
-        if (dragged) dl->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), IM_COL32(90, 210, 255, 255));
+        if (dragged) dl->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), uiCol(theme::kAccentSoft));
         if (!ImGui::IsMouseDown(boxButton)) {
             boxSel = false;
             if (dragged) boxDone = ImGui::GetTime();
@@ -1552,7 +1549,7 @@ void Editor::dopesheetView() {
             if (!panMoved) ImGui::OpenPopup("##keyctx");
         }
     }
-    if (ImGui::BeginPopup("##keyctx")) {
+    if (MenuStyle roomy; ImGui::BeginPopup("##keyctx")) {
         bool any = !selKeys.empty();
         auto applyCurve = [&](CurveType t, float a, float b, bool flat) {
             doc.checkpoint("Curve");
@@ -1663,8 +1660,8 @@ void Editor::dopesheetView() {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
             float kx = sx + 5 * u + clampf(t, 0, 1) * (sw - 10 * u);
             dl->AddLine(ImVec2(sx + 5 * u, cy), ImVec2(sx + sw - 5 * u, cy), uiG(theme::hex(theme::kBorder)), 2 * u);
-            dl->AddLine(ImVec2(sx + 5 * u, cy), ImVec2(kx, cy), IM_COL32(18, 77, 173, 255), 2 * u);
-            dl->AddCircleFilled(ImVec2(kx, cy), 4.5f * u, ImGui::IsItemActive() ? IM_COL32(255, 255, 255, 255) : theme::hex(theme::kText), 16);
+            dl->AddLine(ImVec2(sx + 5 * u, cy), ImVec2(kx, cy), theme::hex(theme::kSelectedBg), 2 * u);
+            drawKnob(dl, ImVec2(kx, cy), 5 * u, ImGui::IsItemActive());
         };
         const float lo = 0, hi = std::log(80.0f);
         float sliderW = (labelW - 34 * u) / 2;
@@ -1828,7 +1825,7 @@ void Editor::graphView() {
     auto Vinv = [&](float y) { return vmin + (origin.y + size.y - 10 - y) / (size.y - 20) * (vmax - vmin); };
     dl->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
     if (vmin < 0 && vmax > 0) dl->AddLine(ImVec2(origin.x, Y(0)), ImVec2(origin.x + size.x, Y(0)), uiG(theme::hex(theme::kBorder)));
-    dl->AddLine(ImVec2(X(doc.time), origin.y), ImVec2(X(doc.time), origin.y + size.y), IM_COL32(60, 170, 255, 255), 2);
+    dl->AddLine(ImVec2(X(doc.time), origin.y), ImVec2(X(doc.time), origin.y + size.y), uiCol(theme::kAccentSoft), 2);
     char lbl[32];
     // Value axis on the right: grid lines with labels.
     for (int g = 0; g <= 5; g++) {
@@ -1970,7 +1967,7 @@ void Editor::graphView() {
             if (!down) { by != 0 ? doc.commitEdit() : doc.cancelEdit(); before.clear(); }
         }
         const ImVec2 a(std::min(start.x, io.MousePos.x), std::min(start.y, io.MousePos.y)), b(std::max(start.x, io.MousePos.x), std::max(start.y, io.MousePos.y));
-        if (empty == Box && down) dl->AddRect(a, b, IM_COL32(90, 210, 255, 255));
+        if (empty == Box && down) dl->AddRect(a, b, uiCol(theme::kAccentSoft));
         if (empty == Box && !down) {
             if (!add) selKeys.clear();
             for (int ti : tls)
@@ -2007,8 +2004,8 @@ void Editor::graphView() {
     {
         float px = X(doc.time);
         if (px >= origin.x && px <= origin.x + size.x) {
-            dl->AddTriangleFilled(ImVec2(px - 6, origin.y), ImVec2(px + 6, origin.y), ImVec2(px, origin.y + 12), IM_COL32(60, 170, 255, 255));
-            dl->AddLine(ImVec2(px, origin.y + 12), ImVec2(px, origin.y + 16), IM_COL32(60, 170, 255, 255), 2);
+            dl->AddTriangleFilled(ImVec2(px - 6, origin.y), ImVec2(px + 6, origin.y), ImVec2(px, origin.y + 12), uiCol(theme::kAccentSoft));
+            dl->AddLine(ImVec2(px, origin.y + 12), ImVec2(px, origin.y + 16), uiCol(theme::kAccentSoft), 2);
         }
         ImGui::SetCursorScreenPos(origin);
         ImGui::InvisibleButton("##gruler", ImVec2(size.x, 16 * uiScale));
@@ -2030,9 +2027,17 @@ void Editor::previewView(float dt) {
     if (previewSk.needsRebuild(d)) { previewSk.build(d); previewState = AnimationState(&d); if (previewAnim >= (int)d.animations.size()) previewAnim = -1; if (previewAnim >= 0) previewState.setAnimation(0, previewAnim, previewLoop); }
     previewState.data = &d;
     {
-    const float itemW = std::min(170 * uiScale, ImGui::GetContentRegionAvail().x); // the controls wrap when the panel is narrow
-    ImGui::SetNextItemWidth(std::min(itemW, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(tr("Animation")).x - ImGui::GetStyle().ItemInnerSpacing.x));
-    if (ImGui::BeginCombo(tr("Animation"), previewAnim >= 0 && previewAnim < (int)d.animations.size() ? d.animations[previewAnim].name.c_str() : "(setup pose)")) {
+    // Each name stands before its control, the pairs a little apart; they wrap when the panel is narrow.
+    const float itemW = std::min(170 * uiScale, ImGui::GetContentRegionAvail().x), inner = ImGui::GetStyle().ItemInnerSpacing.x;
+    auto field = [&](const char* name, float width, bool first = false) {
+        if (!first) { ImGui::SameLine(0, 16 * uiScale); if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(name).x + inner + width) ImGui::NewLine(); }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", name);
+        ImGui::SameLine(0, inner);
+        ImGui::SetNextItemWidth(std::min(width, ImGui::GetContentRegionAvail().x));
+    };
+    field(tr("Animation"), itemW, true);
+    if (ImGui::BeginCombo("##previewanim", previewAnim >= 0 && previewAnim < (int)d.animations.size() ? d.animations[previewAnim].name.c_str() : "(setup pose)")) {
         for (size_t i = 0; i < d.animations.size(); i++)
             if (ImGui::Selectable(d.animations[i].name.c_str(), (int)i == previewAnim)) {
                 previewAnim = (int)i;
@@ -2041,8 +2046,9 @@ void Editor::previewView(float dt) {
             }
         ImGui::EndCombo();
     }
-    sameLineIfFits(itemW); ImGui::SetNextItemWidth(itemW); sliderFloat("Mix", &previewMix, 0, 1, "%.2fs");
-    sameLineIfFits(itemW); ImGui::SetNextItemWidth(itemW); sliderFloat("Speed", &previewSpeed, 0.1f, 2);
+    field(tr("Mix"), itemW); sliderFloat("##previewmix", &previewMix, 0, 1);
+    if (sliderHovered()) ImGui::SetTooltip("%s", tr("Seconds to blend from one animation into the next"));
+    field(tr("Speed"), itemW); sliderFloat("##previewspeed", &previewSpeed, 0.1f, 2);
     sameLineIfFits(ImGui::GetFrameHeight() + ImGui::CalcTextSize(tr("Loop")).x + 8 * uiScale); ImGui::Checkbox(tr("Loop"), &previewLoop);
     previewSk.skin = doc.skin;
     previewState.timeScale = previewSpeed;

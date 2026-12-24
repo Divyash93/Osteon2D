@@ -224,8 +224,8 @@ void Editor::viewport() {
     // mode name; a click toggles the mode (Ctrl+Tab too).
     {
         bool setup = doc.mode == Mode::Setup;
-        ImVec4 tint = setup ? (gLightUi ? ImVec4(0.16f, 0.16f, 0.17f, 1) : ImVec4(0.78f, 0.79f, 0.82f, 1)) : (gLightUi ? ImVec4(0.07f, 0.30f, 0.68f, 1) : ImVec4(0.38f, 0.66f, 1, 1));
-        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + 10, vpOrigin.y + 8));
+        ImVec4 tint = setup ? (gLightUi ? ImVec4(0.16f, 0.16f, 0.17f, 1) : ImVec4(0.78f, 0.79f, 0.82f, 1)) : uiVec(theme::kAccentSoft);
+        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + 10 * uiScale, vpOrigin.y + 8 * uiScale));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, uiRaisedHi());
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, gLightUi ? ImVec4(0, 0, 0, 0.14f) : theme::vec(theme::hex(theme::kPressed)));
@@ -237,15 +237,15 @@ void Editor::viewport() {
         if (ImGui::Button(label.c_str())) doc.setMode(setup ? Mode::Animate : Mode::Setup);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(setup ? "Setup mode: click (or Ctrl+Tab) to animate" : "Animate mode: click (or Ctrl+Tab) for setup");
         ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
-        drawIcon(dl, setup ? Icon::Skeleton : Icon::Animations, ImVec2(mn.x + 8 + iconSz / 2, (mn.y + mx.y) / 2), iconSz,
+        drawIcon(dl, setup ? Icon::Skeleton : Icon::Animations, ImVec2(mn.x + 8 * uiScale + iconSz / 2, (mn.y + mx.y) / 2), iconSz,
                  ImGui::ColorConvertFloat4ToU32(tint));
         ImGui::SetWindowFontScale(1);
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(4);
     }
     if (doc.mode == Mode::Animate && doc.currentAnimation()) {
-        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + 14, vpOrigin.y + 42));
-        ImGui::TextColored(gLightUi ? ImVec4(0.25f, 0.25f, 0.25f, 1) : theme::vec(theme::hex(theme::kTextSecondary)), "%s   frame %d", doc.currentAnimation()->name.c_str(), (int)std::round(doc.time * doc.data.fps));
+        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + 18 * uiScale, vpOrigin.y + 44 * uiScale));
+        ImGui::TextColored(uiVec(theme::kTextSecondary), "%s   frame %d", doc.currentAnimation()->name.c_str(), (int)std::round(doc.time * doc.data.fps));
     }
     // Compensation silently changes what a bone edit does (children or images stay behind), so while it is on
     // the viewport says so; a click turns it off.
@@ -254,7 +254,7 @@ void Editor::viewport() {
                          : doc.boneCompensation ? "Bone compensation ON: child bones stay in place"
                                                 : "Image compensation ON: this bone's images stay in place";
         note += "  (click to turn off)";
-        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + 14, vpOrigin.y + 42));
+        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + 18 * uiScale, vpOrigin.y + 44 * uiScale));
         ImGui::PushStyleColor(ImGuiCol_Button, gLightUi ? ImVec4(1.0f, 0.86f, 0.62f, 1) : ImVec4(0.42f, 0.24f, 0.04f, 0.92f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, gLightUi ? ImVec4(1.0f, 0.80f, 0.50f, 1) : ImVec4(0.55f, 0.31f, 0.05f, 1));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, gLightUi ? ImVec4(0.95f, 0.72f, 0.40f, 1) : ImVec4(0.62f, 0.35f, 0.06f, 1));
@@ -265,14 +265,14 @@ void Editor::viewport() {
     }
     if (bindMode) {
         const char* msg = "Bind: click each bone to bind to the mesh (Space/Esc finishes)";
-        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + vpSize.x / 2 - ImGui::CalcTextSize(msg).x / 2, vpOrigin.y + 10));
-        ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", msg);
+        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + vpSize.x / 2 - ImGui::CalcTextSize(msg).x / 2, vpOrigin.y + 10 * uiScale));
+        ImGui::TextColored(uiNote(ImVec4(1, 0.8f, 0.3f, 1)), "%s", msg);
     }
     if (picking()) {
         const char* msg = pickParent ? "Click the new parent bone (Esc cancels)"
                         : pickConstraint == 1 ? "Click the IK target bone, or empty space for a new target (Esc cancels)" : "Click the transform target bone (Esc cancels)";
-        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + vpSize.x / 2 - ImGui::CalcTextSize(msg).x / 2, vpOrigin.y + 10));
-        ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", msg);
+        ImGui::SetCursorScreenPos(ImVec2(vpOrigin.x + vpSize.x / 2 - ImGui::CalcTextSize(msg).x / 2, vpOrigin.y + 10 * uiScale));
+        ImGui::TextColored(uiNote(ImVec4(1, 0.8f, 0.3f, 1)), "%s", msg);
     }
     viewportToolbar();
     startHints();
@@ -289,7 +289,7 @@ void Editor::drawOverlay(ImDrawList* dl) {
     if (showRulers) {
         // Rulers along the top and left edges, in world units, with the mouse position marked in red.
         const float u = uiScale, rw = 18 * u;
-        const ImU32 bg = uiG(theme::hex(theme::kPanel)), tick = uiG(theme::hex(theme::kStroke)), text = uiG(theme::hex(theme::kTextSecondary)), edge = uiG(theme::hex(theme::kBorder));
+        const ImU32 bg = uiG(theme::hex(theme::kPanel)), tick = uiCol(theme::kTick), text = uiG(theme::hex(theme::kTextSecondary)), edge = uiG(theme::hex(theme::kBorder));
         Vec2 a = toWorld(vpOrigin), b = toWorld(ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y));
         // A 1-2-5 step so the labelled ticks sit at least ~70 px apart.
         float major = 1;
@@ -2254,7 +2254,7 @@ void Editor::drawHoverChip(ImDrawList* dl) {
     roomBesideTools(vpSize.x, from, to);
     ImVec2 mn(vpOrigin.x + std::max(from, (from + to - w) / 2), toolbarTop - h - 6 * u);
     ImVec2 mx(mn.x + w, mn.y + h);
-    dl->AddRectFilled(mn, mx, hovering ? uiG(theme::hex(theme::kHover)) : uiG(theme::hex(theme::kPanel)), 4);
+    dl->AddRectFilled(mn, mx, hovering ? uiG(theme::hex(theme::kHover)) : uiG(theme::hex(theme::kPanel)), theme::kRoundS * uiScale);
     float x = mn.x + pad;
     for (size_t i = 0; i < items.size(); i++) {
         if (i) { drawIcon(dl, Icon::Chevron, ImVec2(x + sep / 2, (mn.y + mx.y) / 2), 10 * u, uiG(theme::hex(theme::kTextSecondary))); x += sep; }
@@ -2277,9 +2277,9 @@ void Editor::startHints() {
     const bool card = !images && !bones && doc.tool != Tool::Create;
     if (vpSize.x < (card ? 380 : 300) * u || vpSize.y < (card ? 420 : 160) * u) return; // no room: it would cover the canvas
     ImGui::SetNextWindowPos(ImVec2(vpOrigin.x + vpSize.x / 2, vpOrigin.y + (card ? vpSize.y * 0.40f : 14 * u)), ImGuiCond_Always, ImVec2(0.5f, card ? 0.5f : 0));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, gLightUi ? ImVec4(0.97f, 0.97f, 0.97f, 0.96f) : ImVec4(0.13f, 0.13f, 0.14f, 0.96f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(uiVec(theme::kPanel).x, uiVec(theme::kPanel).y, uiVec(theme::kPanel).z, 0.96f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, card ? ImVec2(20 * u, 16 * u) : ImVec2(14 * u, 8 * u));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8 * u);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme::kRoundL * u);
     ImGui::Begin(card ? "##tbStartHints" : "##tbNextHint", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                           ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
                                           ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar);
@@ -2289,7 +2289,7 @@ void Editor::startHints() {
     if (card) {
         const float w = 320 * u, gap = ImGui::GetStyle().ItemSpacing.x, half = (w - gap) / 2, bh = 28 * u;
         auto text = [&](const char* s) { ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w); ImGui::TextDisabled("%s", s); ImGui::PopTextWrapPos(); };
-        auto title = [&](const char* s) { ImGui::PushStyleColor(ImGuiCol_Text, gLightUi ? ImVec4(0.07f, 0.30f, 0.68f, 1) : ImVec4(0.38f, 0.66f, 1, 1)); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); };
+        auto title = [&](const char* s) { ImGui::PushStyleColor(ImGuiCol_Text, uiVec(theme::kAccentSoft)); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); };
         const float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tr("Start your character"));
@@ -2352,6 +2352,7 @@ void Editor::viewportToolbarImpl() {
         fg->AddRect(a, b, IM_COL32(230, 170, 60, 255), 6 * full, 0, 1.2f);
         fg->AddText(ImVec2(a.x + 14 * full, a.y + 8 * full), IM_COL32(255, 225, 150, 255), msg);
     }
+    const LeftButtons left;
     ImGuiStyle& st = ImGui::GetStyle();
     auto scaled = [&](const ImVec2& v) { return ImVec2(std::round(v.x * shrink), std::round(v.y * shrink)); };
     ImGui::PushFont(nullptr, st.FontSizeBase * shrink);
@@ -2445,7 +2446,7 @@ void Editor::viewportToolbarImpl() {
         if (panelDimmed) ImGui::EndDisabled();
         if (!toolbarLocked) {
             ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-            cdl->AddRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(60, 170, 255, 200), 4 * u, 0, 1.4f);
+            cdl->AddRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), uiCol(theme::kAccentSoft, 200), 4 * u, 0, 1.4f);
             bool over = ImGui::IsWindowHovered() && (!ImGui::IsAnyItemHovered() || ImGui::GetCurrentContext()->HoveredIdIsDisabled); // the buttons that are off are part of the handle
             if (over) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { dragPanel = i; dragRaw = tbPos[i]; custom = true; }
@@ -2617,7 +2618,7 @@ void Editor::viewportToolbarImpl() {
     } else {
         // Setup mode: compensation keeps children / images where they are while their bone is transformed.
         auto compBtn = [&](const char* label, Icon ic, bool& flag, const char* tip) {
-            ImGui::PushStyleColor(ImGuiCol_Button, flag ? ImVec4(0.16f, 0.52f, 0.75f, 1) : uiRaised());
+            ImGui::PushStyleColor(ImGuiCol_Button, flag ? theme::vec(theme::hex(theme::kSelectedBg)) : uiRaised());
             if (ImGui::Button(names ? label : std::strchr(label, '#'), ImVec2((axesW - 2 * u) / 2, rowH))) flag = !flag;
             if (!names) {
                 const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
@@ -2659,12 +2660,12 @@ void Editor::viewportToolbarImpl() {
         ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax(), cc((mn.x + mx.x) / 2, (mn.y + mx.y) / 2);
         bool hovered = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) flag = !flag;
-        if (hovered) cdl->AddRectFilled(mn, mx, uiG(theme::hex(theme::kHover)), 3);
+        if (hovered) cdl->AddRectFilled(mn, mx, uiG(theme::hex(theme::kHover)), theme::kRoundS * u);
         cdl->AddCircleFilled(cc, 3.5f * u, flag ? uiG(theme::hex(theme::kText)) : uiG(theme::hex(theme::kTextDisabled)));
         if (hovered) ImGui::SetTooltip("%s: %s", tip, flag ? "on" : "off");
     };
     {   // Top-left of the grid: the line bones toggle (every bone drawn as a plain line), remembered between sessions.
-        ImGui::PushStyleColor(ImGuiCol_Button, lineBonesAll ? ImVec4(0.16f, 0.52f, 0.75f, 1) : uiRaised());
+        ImGui::PushStyleColor(ImGuiCol_Button, lineBonesAll ? theme::vec(theme::hex(theme::kSelectedBg)) : uiRaised());
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2 * u, ImGui::GetStyle().FramePadding.y));
         if (ImGui::Button(tr("Lines##linebones"), ImVec2(labelW, rowH))) { lineBonesAll = !lineBonesAll; saveSettingsFile(); }
         ImGui::PopStyleVar();
@@ -2687,9 +2688,12 @@ void Editor::viewportToolbarImpl() {
     }
     {   // Top-right of the grid: the Boxes toggle (hitboxes / hurtboxes / pushboxes drawn filled in their colour), remembered between sessions.
         ImGui::SameLine(0, 2 * u);
-        ImGui::PushStyleColor(ImGuiCol_Button, showBoxes ? ImVec4(0.16f, 0.52f, 0.75f, 1) : uiRaised());
+        ImGui::PushStyleColor(ImGuiCol_Button, showBoxes ? theme::vec(theme::hex(theme::kSelectedBg)) : uiRaised());
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2 * u, ImGui::GetStyle().FramePadding.y));
-        if (ImGui::Button(tr("Boxes##showboxes"), ImVec2(46 * u, rowH))) { showBoxes = !showBoxes; saveSettingsFile(); }
+        ImGui::PushStyleColor(ImGuiCol_Text, showBoxes ? IM_COL32(255, 255, 255, 255) : uiTextColor()); // white on the accent
+        const bool toggled = ImGui::Button(tr("Boxes##showboxes"), ImVec2(46 * u, rowH));
+        ImGui::PopStyleColor();
+        if (toggled) { showBoxes = !showBoxes; saveSettingsFile(); }
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", tr("Boxes: fill hitboxes, hurtboxes and pushboxes with their colour"), showBoxes ? tr("on") : tr("off"));
@@ -2723,7 +2727,7 @@ void Editor::viewportToolbarImpl() {
         char percent[16];
         ImFormatString(percent, sizeof percent, "%.0f%%", zoom * 100);
         ImGui::SetCursorScreenPos(ImVec2(side == 0 ? x0 - 6 * u - ImGui::CalcTextSize(percent).x : x0 + 30 * u, bottom - 46 * u));
-        ImGui::TextColored(gLightUi ? ImVec4(0.25f, 0.25f, 0.25f, 1) : theme::vec(theme::hex(theme::kTextSecondary)), "%s", percent);
+        ImGui::TextColored(uiVec(theme::kTextSecondary), "%s", percent);
         // "-", the slider (log scale), "+".
         float trackH = std::min(96 * u, std::max(40 * u, vpSize.y - 230 * u));
         float yMinus = bottom - 74 * u, yTrackBottom = yMinus - 8 * u, yTrackTop = yTrackBottom - trackH, yPlus = yTrackTop - 22 * u;
@@ -2750,9 +2754,9 @@ void Editor::viewportToolbarImpl() {
             float t = clampf((std::log(zoom) - std::log(minZ)) / (std::log(maxZ) - std::log(minZ)), 0, 1);
             float cx = x0 + 12 * u, ky = yTrackBottom - t * trackH;
             zl->AddLine(ImVec2(cx, yTrackTop), ImVec2(cx, yTrackBottom), uiG(theme::hex(theme::kBorder)), 2.0f * u);
-            zl->AddLine(ImVec2(cx, ky), ImVec2(cx, yTrackBottom), IM_COL32(18, 77, 173, 255), 2.0f * u);
-            zl->AddCircleFilled(ImVec2(cx, ky), 5.5f * u, ImGui::IsItemActive() ? uiG(theme::hex(theme::kText)) : uiG(theme::hex(theme::kText)), 20);
-            zl->AddCircle(ImVec2(cx, ky), 5.5f * u, IM_COL32(18, 77, 173, 255), 20, 1.4f * u);
+            zl->AddLine(ImVec2(cx, ky), ImVec2(cx, yTrackBottom), theme::hex(theme::kSelectedBg), 2.0f * u);
+            drawKnob(zl, ImVec2(cx, ky), 5.5f * u, ImGui::IsItemActive());
+            zl->AddCircle(ImVec2(cx, ky), 5.5f * u, theme::hex(theme::kSelectedBg), 20, 1.4f * u);
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Zoom"));
     }

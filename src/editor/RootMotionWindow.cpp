@@ -1,5 +1,6 @@
 // Root motion (Window > Root Motion): see how far an animation travels, make it play in place for a game, and
 // preview the travel in the Preview view.
+#include "Icons.h"
 #include "App.h"
 #include "RootMotion.h"
 #include <algorithm>
@@ -84,7 +85,7 @@ void Editor::rootMotionWindow() {
         float rx, ry;
         s.removed.sample(s.removed.duration, rx, ry);
         const float rd = std::sqrt(rx * rx + ry * ry);
-        ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1), "%s %.1f (%.1f %s)", tr("In place. Travel taken out per loop:"), rd,
+        ImGui::TextColored(uiNote(ImVec4(0.5f, 0.9f, 0.5f, 1)), "%s %.1f (%.1f %s)", tr("In place. Travel taken out per loop:"), rd,
                            s.removed.duration > 0 ? rd / s.removed.duration : 0.0f, tr("units/second"));
     } else if (inPlace) ImGui::TextDisabled("%s", tr("This animation already plays in place."));
 

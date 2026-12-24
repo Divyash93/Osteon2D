@@ -131,3 +131,39 @@ TEST(axis_lines_lie_under_the_images_one_pixel_wide) {
             CHECK(p[((size_t)3 * 100 + x) * 4] < 10 && p[((size_t)y * 100 + 97) * 4] < 10);
         }
 }
+
+TEST(checkers_keep_their_place_and_colours_at_every_zoom) {
+    Device d;
+    CHECK(d.ok);
+    if (!d.ok) return;
+    RenderOptions o;
+    o.checkerWorld = true;
+    o.checker = 50;
+    o.bgA = Color(0, 0, 0, 1);
+    o.bgB = Color(1, 1, 1, 1);
+    auto shot = [&](float zoom, float cam) {
+        RenderTarget rt;
+        CHECK(d.gfx.ensureTarget(rt, 100, 100));
+        d.gfx.begin(rt, cam, cam, zoom, o);
+        d.gfx.end();
+        return d.gfx.readback(rt);
+    };
+    // The middle of the first cells around the origin, from close by to far out: no cell ever swaps its colour or changes its size.
+    for (float zoom : {1.9f, 0.9f, 0.5f, 0.25f, 0.21f, 0.19f, 0.15f, 0.1f, 0.09f}) {
+        const auto p = shot(zoom, 0);
+        for (int cy = -2; cy < 2; cy++)
+            for (int cx = -2; cx < 2; cx++) {
+                const int x = (int)std::floor(50 + (cx + 0.5f) * 50 * zoom), y = (int)std::floor(50 - (cy + 0.5f) * 50 * zoom);
+                if (x < 0 || y < 0 || x > 99 || y > 99) continue;
+                const int v = p[((size_t)y * 100 + x) * 4];
+                CHECK((cx + cy) % 2 == 0 ? v < 60 : v > 195);
+            }
+    }
+    // Cells far smaller than a pixel: one even colour, wherever the view is.
+    for (float cam : {0.0f, 1234.5f}) {
+        const auto p = shot(0.001f, cam);
+        int lo = 255, hi = 0;
+        for (size_t i = 0; i < p.size(); i += 4) { lo = std::min(lo, (int)p[i]); hi = std::max(hi, (int)p[i]); }
+        CHECK(lo > 115 && hi < 140);
+    }
+}

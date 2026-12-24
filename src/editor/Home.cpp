@@ -221,7 +221,7 @@ void Editor::homeWindow() {
     const ImU32 colRaisedHi = ImGui::GetColorU32(uiRaisedHi());
     const ImU32 colBorder = ImGui::GetColorU32(ImGuiCol_Border);
     const ImU32 colAccent = theme::hex(theme::kSelectedBg), colAccentHi = theme::hex(theme::kSelectedHi);
-    const ImU32 colTeal = IM_COL32(135, 209, 219, 255);
+    const ImU32 colMark = uiCol(theme::kAccentSoft);
     auto text = [&](float sz, ImVec2 p, ImU32 c, const char* s, float clipW = 0) {
         if (clipW > 0) { ImVec4 clip(p.x, p.y - 2, p.x + clipW, p.y + sz + 4); dl->AddText(font, sz, p, c, s, nullptr, 0, &clip); }
         else dl->AddText(font, sz, p, c, s);
@@ -238,7 +238,7 @@ void Editor::homeWindow() {
     dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), colMain);
     // ---- sidebar ----
     const float sideW = std::floor(std::min(268 * u, size.x * 0.3f));
-    dl->AddRectFilled(pos, ImVec2(pos.x + sideW, pos.y + size.y), colRaised);
+    dl->AddRectFilled(pos, ImVec2(pos.x + sideW, pos.y + size.y), colBg);
     dl->AddLine(ImVec2(pos.x + sideW, pos.y), ImVec2(pos.x + sideW, pos.y + size.y), colBorder);
     const float sx = pos.x + 22 * u, sw = sideW - 44 * u;
     float y = pos.y + 22 * u;
@@ -257,11 +257,11 @@ void Editor::homeWindow() {
     }
     auto sideRow = [&](const char* id, Icon icon, const char* label, bool selected) {
         bool hv;
-        bool c = hit(id, ImVec2(sx - 8 * u, y), ImVec2(sw + 16 * u, 34 * u), &hv);
-        if (selected || hv) dl->AddRectFilled(ImVec2(sx - 8 * u, y), ImVec2(sx + sw + 8 * u, y + 34 * u), selected ? colRaisedHi : withAlpha(colRaisedHi, 0.7f), 6 * u);
-        if (selected) dl->AddRectFilled(ImVec2(sx - 8 * u, y + 7 * u), ImVec2(sx - 5 * u, y + 27 * u), colTeal, 2 * u);
-        drawIcon(dl, icon, ImVec2(sx + 10 * u, y + 17 * u), 15 * u, selected ? colTeal : colDim);
-        text(14 * u, ImVec2(sx + 30 * u, y + 8 * u), selected ? colText : colDim, label);
+        bool c = hit(id, ImVec2(sx, y), ImVec2(sw, 34 * u), &hv);
+        if (selected || hv) dl->AddRectFilled(ImVec2(sx, y), ImVec2(sx + sw, y + 34 * u), selected ? colRaisedHi : withAlpha(colRaisedHi, 0.7f), theme::kRoundM * u);
+        if (selected) dl->AddRectFilled(ImVec2(sx, y + 7 * u), ImVec2(sx + 3 * u, y + 27 * u), colMark, 2 * u);
+        drawIcon(dl, icon, ImVec2(sx + 22 * u, y + 17 * u), 15 * u, selected ? colMark : colDim);
+        text(14 * u, ImVec2(sx + 40 * u, y + 9 * u), selected ? colText : colDim, label);
         y += 38 * u;
         return c;
     };
@@ -291,9 +291,9 @@ void Editor::homeWindow() {
         for (const Res& r : res) {
             bool hv;
             bool c = hit(r.id, ImVec2(sx, cy), ImVec2(sw, ch), &hv);
-            dl->AddRectFilled(ImVec2(sx, cy), ImVec2(sx + sw, cy + ch), hv ? colRaisedHi : colMain, 9 * u);
-            dl->AddRect(ImVec2(sx, cy), ImVec2(sx + sw, cy + ch), hv ? withAlpha(r.tint, 0.9f) : colBorder, 9 * u);
-            dl->AddRectFilled(ImVec2(sx + 10 * u, cy + 11 * u), ImVec2(sx + 46 * u, cy + 47 * u), withAlpha(r.tint, 0.2f), 8 * u);
+            dl->AddRectFilled(ImVec2(sx, cy), ImVec2(sx + sw, cy + ch), hv ? colRaisedHi : colMain, theme::kRoundL * u);
+            dl->AddRect(ImVec2(sx, cy), ImVec2(sx + sw, cy + ch), hv ? withAlpha(r.tint, 0.9f) : colBorder, theme::kRoundL * u);
+            dl->AddRectFilled(ImVec2(sx + 10 * u, cy + 11 * u), ImVec2(sx + 46 * u, cy + 47 * u), withAlpha(r.tint, 0.2f), theme::kRoundL * u);
             drawIcon(dl, r.icon, ImVec2(sx + 28 * u, cy + 29 * u), 17 * u, r.tint);
             text(14 * u, ImVec2(sx + 58 * u, cy + 12 * u), colText, r.title);
             text(11 * u, ImVec2(sx + 58 * u, cy + 33 * u), colDim, r.sub, sw - 66 * u);
@@ -308,7 +308,7 @@ void Editor::homeWindow() {
     float my = pos.y + 40 * u;
     text(30 * u, ImVec2(mx, my), colText, tr("Welcome to Osteon"));
     text(14 * u, ImVec2(mx, my + 42 * u), colDim, tr("2D skeletal animation, made simple."));
-    dl->AddRectFilled(ImVec2(mx, my + 36 * u), ImVec2(mx + 44 * u, my + 38 * u), colTeal, 1);   // a small accent rule under the title
+    dl->AddRectFilled(ImVec2(mx, my + 36 * u), ImVec2(mx + 44 * u, my + 38 * u), colMark, 1);   // a small accent rule under the title
 
     {   // close
         bool hv;
@@ -337,7 +337,7 @@ void Editor::homeWindow() {
             ImVec2 b0(mr - 64 * u + i * 32 * u, ry - 4 * u);
             bool c = hit(isGrid ? "##homegrid" : "##homelist", b0, ImVec2(30 * u, 26 * u), &hv);
             bool on = homeGrid == isGrid;
-            if (on || hv) dl->AddRectFilled(b0, ImVec2(b0.x + 30 * u, b0.y + 26 * u), on ? colRaisedHi : withAlpha(colRaisedHi, 0.6f), 5 * u);
+            if (on || hv) dl->AddRectFilled(b0, ImVec2(b0.x + 30 * u, b0.y + 26 * u), on ? colRaisedHi : withAlpha(colRaisedHi, 0.6f), theme::kRoundM * u);
             ImVec2 m(b0.x + 15 * u, b0.y + 13 * u);
             ImU32 ic = on ? colText : colDim;
             if (isGrid) { for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) dl->AddRectFilled(ImVec2(m.x - 6 * u + a * 7 * u, m.y - 6 * u + b * 7 * u), ImVec2(m.x - 1 * u + a * 7 * u, m.y - 1 * u + b * 7 * u), ic, 1); }
@@ -405,11 +405,11 @@ void Editor::homeWindow() {
             if (hv) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             if (idx == 0) {
                 cdl->AddRectFilled(p0, p1, hv ? colRaisedHi : colRaised, 10 * u);
-                cdl->AddRect(p0, p1, hv ? colTeal : colBorder, 10 * u, 0, 1.5f);
+                cdl->AddRect(p0, p1, hv ? colMark : colBorder, 10 * u, 0, 1.5f);
                 ImVec2 m((p0.x + p1.x) / 2, (p0.y + p1.y) / 2 - 4 * u);
-                cdl->AddCircleFilled(m, 20 * u, withAlpha(colTeal, 0.18f));
-                cdl->AddLine(ImVec2(m.x - 8 * u, m.y), ImVec2(m.x + 8 * u, m.y), colTeal, 2.0f);
-                cdl->AddLine(ImVec2(m.x, m.y - 8 * u), ImVec2(m.x, m.y + 8 * u), colTeal, 2.0f);
+                cdl->AddCircleFilled(m, 20 * u, withAlpha(colMark, 0.18f));
+                cdl->AddLine(ImVec2(m.x - 8 * u, m.y), ImVec2(m.x + 8 * u, m.y), colMark, 2.0f);
+                cdl->AddLine(ImVec2(m.x, m.y - 8 * u), ImVec2(m.x, m.y + 8 * u), colMark, 2.0f);
                 ctext(14 * u, ImVec2(p0.x + 2 * u, p1.y + 10 * u), colText, tr("New project"), tw);
                 ctext(11 * u, ImVec2(p0.x + 2 * u, p1.y + 31 * u), colDim, tr("Start from an empty rig"), tw);
                 if (clicked) { showHome = false; cmdNew(); }
@@ -417,13 +417,15 @@ void Editor::homeWindow() {
                 const HomeItem& it = homeItems[shown[idx - 1]];
                 ImU32 c0, c1;
                 tileColors(it.name, c0, c1);
-                cdl->AddRectFilledMultiColor(p0, p1, c0, c0, c1, c1);   // corners are squared by the border below
-                cdl->AddRect(p0, p1, hv ? colTeal : colBorder, 10 * u, 0, hv ? 2.0f : 1.0f);
+                const int v0 = cdl->VtxBuffer.Size; // rounded corners and a gradient: a plain rounded box, shaded afterwards
+                cdl->AddRectFilled(p0, p1, c0, theme::kRoundL * u);
+                ImGui::ShadeVertsLinearColorGradientKeepAlpha(cdl, v0, cdl->VtxBuffer.Size, p0, ImVec2(p0.x, p1.y), c0, c1);
+                cdl->AddRect(p0, p1, hv ? colMark : colBorder, 10 * u, 0, hv ? 2.0f : 1.0f);
                 if (it.thumb) drawThumb(cdl, it, p0, p1, 10 * u);
                 else drawIcon(cdl, Icon::Skeleton, ImVec2((p0.x + p1.x) / 2, (p0.y + p1.y) / 2 - 6 * u), 46 * u, IM_COL32(255, 255, 255, it.exists ? 210 : 70));
                 drawBadge(ImVec2(p0.x + 8 * u, p1.y - 25 * u), it.ext);
                 if (!it.exists) {
-                    cdl->AddRectFilled(p0, p1, IM_COL32(0, 0, 0, 110));
+                    cdl->AddRectFilled(p0, p1, IM_COL32(0, 0, 0, 110), theme::kRoundL * u);
                     float w = textW(12 * u, tr("File not found"));
                     ctext(12 * u, ImVec2((p0.x + p1.x - w) / 2, p0.y + 10 * u), IM_COL32(255, 190, 120, 255), tr("File not found"));
                 }
@@ -434,7 +436,7 @@ void Editor::homeWindow() {
                     if (it.exists) { std::string path = it.path; showHome = false; openPath(path); }
                     else setStatus(tr("File not found") + std::string(": ") + it.path);
                 }
-                if (ImGui::BeginPopupContextItem("##tilemenu")) {
+                if (MenuStyle roomy; ImGui::BeginPopupContextItem("##tilemenu")) {
                     if (it.exists && ImGui::MenuItem(tr("Open"))) { std::string path = it.path; showHome = false; openPath(path); }
                     if (ImGui::MenuItem(tr("Remove from list"))) removeIdx = shown[idx - 1];
                     ImGui::EndPopup();
@@ -462,11 +464,13 @@ void Editor::homeWindow() {
             bool clicked = ImGui::InvisibleButton("##row", ImVec2(availW, rh));
             bool hv = ImGui::IsItemHovered();
             if (hv) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            cdl->AddRectFilled(p0, p1, hv ? colRaisedHi : colRaised, 8 * u);
+            cdl->AddRectFilled(p0, p1, hv ? colRaisedHi : colRaised, theme::kRoundL * u);
             ImU32 c0, c1;
             tileColors(it.name, c0, c1);
             ImVec2 t0(p0.x + 8 * u, p0.y + 7 * u), t1(t0.x + 56 * u, t0.y + 40 * u);
-            cdl->AddRectFilledMultiColor(t0, t1, c0, c0, c1, c1);
+            const int v0 = cdl->VtxBuffer.Size;
+            cdl->AddRectFilled(t0, t1, c0, theme::kRoundS * u);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(cdl, v0, cdl->VtxBuffer.Size, t0, ImVec2(t0.x, t1.y), c0, c1);
             if (it.thumb) drawThumb(cdl, it, t0, t1, 2 * u);
             else drawIcon(cdl, Icon::Skeleton, ImVec2((t0.x + t1.x) / 2, (t0.y + t1.y) / 2), 22 * u, IM_COL32(255, 255, 255, it.exists ? 220 : 80));
             ctext(14 * u, ImVec2(t1.x + 14 * u, p0.y + 9 * u), it.exists ? colText : colDim, it.name.c_str(), availW * 0.4f);
@@ -478,7 +482,7 @@ void Editor::homeWindow() {
                 if (it.exists) { std::string path = it.path; showHome = false; openPath(path); }
                 else setStatus(tr("File not found") + std::string(": ") + it.path);
             }
-            if (ImGui::BeginPopupContextItem("##rowmenu")) {
+            if (MenuStyle roomy; ImGui::BeginPopupContextItem("##rowmenu")) {
                 if (it.exists && ImGui::MenuItem(tr("Open"))) { std::string path = it.path; showHome = false; openPath(path); }
                 if (ImGui::MenuItem(tr("Remove from list"))) removeIdx = shown[k];
                 ImGui::EndPopup();

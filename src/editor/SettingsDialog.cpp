@@ -25,7 +25,7 @@ struct Draft {
     int treeIndent = 14;
     int gizmoSize = 2;
     int uiPercent = 100;
-    Color bgA{0.318f, 0.318f, 0.318f, 1}, bgB{0.337f, 0.337f, 0.337f, 1};
+    Color bgA = themeCanvas(false, 0), bgB = themeCanvas(false, 1);
     bool axes = true, imageNames = false, rulers = false;
     bool selBones = true, selImages = true, selOthers = true;
     bool ghosting = false;
@@ -46,12 +46,17 @@ struct Draft {
 
 enum Page { kFiles, kGeneral, kInterface, kViewport, kBehavior, kDopesheet, kGraph, kPageCount };
 
-const ImVec4 kTeal(0.53f, 0.82f, 0.86f, 1);
 
 // True while the canvas colours are still one of the two themes' defaults (so a theme change may swap them).
 bool isThemeDefaultBg(const Color& a, const Color& b) {
-    auto isNear = [](const Color& c, float r, float g, float bl) { return std::fabs(c.r - r) < 0.003f && std::fabs(c.g - g) < 0.003f && std::fabs(c.b - bl) < 0.003f; };
-    return (isNear(a, 0.318f, 0.318f, 0.318f) && isNear(b, 0.337f, 0.337f, 0.337f)) || (isNear(a, 0.74f, 0.74f, 0.74f) && isNear(b, 0.79f, 0.79f, 0.79f));
+    auto isNear = [](const Color& c, const Color& o) { return std::fabs(c.r - o.r) < 0.003f && std::fabs(c.g - o.g) < 0.003f && std::fabs(c.b - o.b) < 0.003f; };
+    for (bool light : {false, true}) if (isNear(a, themeCanvas(light, 0)) && isNear(b, themeCanvas(light, 1))) return true;
+    return false;
+}
+// The defaults up to version 0.3.2, which settings files saved even when nobody had chosen them.
+bool isOldDefaultBg(const Color& a, const Color& b) {
+    auto grey = [](const Color& c, float v) { return std::fabs(c.r - v) < 0.003f && std::fabs(c.g - v) < 0.003f && std::fabs(c.b - v) < 0.003f; };
+    return (grey(a, 0.318f) && grey(b, 0.337f)) || (grey(a, 0.74f) && grey(b, 0.79f));
 }
 
 } // namespace
@@ -111,6 +116,7 @@ void Editor::loadSettingsFile() {
     showBoxes = flag("showBoxes", showBoxes);
     if (kv.count("bgAr")) bgA = Color(num("bgAr", bgA.r), num("bgAg", bgA.g), num("bgAb", bgA.b), 1);
     if (kv.count("bgBr")) bgB = Color(num("bgBr", bgB.r), num("bgBg", bgB.g), num("bgBb", bgB.b), 1);
+    if (!kv.count("palette") && isOldDefaultBg(bgA, bgB)) { bgA = themeCanvas(gLightUi, 0); bgB = themeCanvas(gLightUi, 1); }
 }
 
 void Editor::saveSettingsFile() const {
@@ -121,7 +127,7 @@ void Editor::saveSettingsFile() const {
       << "\nselBones " << selectBones << "\nselImages " << selectImages << "\nselOthers " << selectOthers << "\nghosting " << ghosting
       << "\nghostFrames " << ghostFrames << "\nghostStep " << ghostStep << "\nghostAlpha " << ghostAlpha << "\nghostAtKeys " << ghostAtKeys << "\nghostSides " << ghostSides
       << "\nghostBr " << ghostBefore.r << "\nghostBg " << ghostBefore.g << "\nghostBb " << ghostBefore.b << "\nghostAr " << ghostAfter.r << "\nghostAg " << ghostAfter.g << "\nghostAb " << ghostAfter.b << "\npanelOpacity " << panelOpacity << "\nautoKeyDefault " << (autoKeyDefault ? 1 : 0)
-      << "\nbgAr " << bgA.r << "\nbgAg " << bgA.g << "\nbgAb " << bgA.b << "\nbgBr " << bgB.r << "\nbgBg " << bgB.g << "\nbgBb " << bgB.b
+      << "\npalette 2\nbgAr " << bgA.r << "\nbgAg " << bgA.g << "\nbgAb " << bgA.b << "\nbgBr " << bgB.r << "\nbgBg " << bgB.g << "\nbgBb " << bgB.b
       << "\nboneR " << boneDefaultColor.r << "\nboneG " << boneDefaultColor.g << "\nboneB " << boneDefaultColor.b << "\nlineBones " << lineBonesAll << "\nshowBoxes " << showBoxes << "\nwatchLayered " << watchLayered
       << "\nstartHints " << showStartHints << "\nnewKeyCurve " << (int)Document::newKeyCurve << "\nuiPercent " << uiPercent << "\ntoolPanelSize " << toolPanelSize << "\nmeshSoft " << meshSoft << "\nmeshSoftRadius " << meshSoftRadius << "\n";
     writeTextFile(joinPath(appDataDir(), "settings.txt"), o.str());
@@ -146,10 +152,10 @@ void Editor::settingsDialog() {
     ImGui::SetNextWindowSize(ImVec2(std::min(820 * uiScale, room.x), std::min(620 * uiScale, room.y)), sizedFor != 0 && sizedFor != uiScale ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
     sizedFor = uiScale;
     ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(700 * uiScale, room.x), std::min(460 * uiScale, room.y)), ImVec2(1e9f, 1e9f));
-    if (!ImGui::Begin(trWindow("Settings"), &showSettings, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Settings"), &showSettings, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) { ImGui::End(); return; }
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Settings"));
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 30 * uiScale);
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 24 * uiScale);
     if (iconOnlyButton("##setclose", Icon::Delete, false, 24 * uiScale, "Close")) showSettings = false;
     ImGui::Separator();
     static Draft d;
@@ -167,14 +173,14 @@ void Editor::settingsDialog() {
     const float u = uiScale;
 
     // ---- page list ----
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18 * u, 14 * u));
-    ImGui::BeginChild("##setpages", ImVec2(170 * u, -40 * u), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * u, 12 * u));
+    ImGui::BeginChild("##setpages", ImVec2(168 * u, -44 * u), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    auto group = [&](const char* title) { ImGui::Dummy(ImVec2(0, 3 * u)); ImGui::TextUnformatted(title); };
+    auto group = [&](const char* title) { ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8 * u); ImGui::TextUnformatted(title); };
     bool toTop = false; // another page: start at its beginning
     auto entry = [&](const char* title, int p, float indent) {
         if (indent > 0) ImGui::Indent(indent * u); // 0 would mean ImGui's own step
-        if (ImGui::Selectable(title, page == p) && page != p) { page = p; toTop = true; }
+        if (listRow(title, page == p) && page != p) { page = p; toTop = true; }
         if (indent > 0) ImGui::Unindent(indent * u);
     };
     group(tr("Application"));
@@ -186,19 +192,19 @@ void Editor::settingsDialog() {
     ImGui::SameLine();
 
     // ---- rows ----
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * u, 16 * u));
-    ImGui::BeginChild("##setrows", ImVec2(0, -40 * u), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * u, 12 * u));
+    ImGui::BeginChild("##setrows", ImVec2(0, -44 * u), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
     if (toTop) ImGui::SetScrollY(0);
     static const char* titles[] = {"Files", "General", "User interface", "Viewport", "Behavior", "Dopesheet", "Graph"};
-    ImGui::TextColored(kTeal, "%s", tr(titles[page]));
+    ImGui::TextColored(uiHeading(), "%s", tr(titles[page]));
     ImGui::Separator();
     const float controlX = std::max(180.0f * u, ImGui::GetContentRegionAvail().x - 228 * u);
     auto row = [&](const char* title, const char* desc, auto control) {
-        ImGui::Dummy(ImVec2(0, 3 * u));
+        ImGui::Dummy(ImVec2(0, 4 * u));
         ImVec2 top = ImGui::GetCursorScreenPos();
         ImGui::TextUnformatted(title);
-        ImGui::PushStyleColor(ImGuiCol_Text, theme::vec(theme::hex(theme::kTextSecondary)));
+        ImGui::PushStyleColor(ImGuiCol_Text, uiVec(theme::kTextSecondary));
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + controlX - 16 * u);
         ImGui::TextWrapped("%s", desc);
         ImGui::PopTextWrapPos();
@@ -208,7 +214,7 @@ void Editor::settingsDialog() {
         ImGui::SetNextItemWidth(190 * u);
         control();
         if (ImGui::GetCursorScreenPos().y < after.y) ImGui::SetCursorScreenPos(after);
-        ImGui::Dummy(ImVec2(0, 2 * u));
+        ImGui::Dummy(ImVec2(0, 4 * u));
     };
     auto check = [&](const char* id, bool& v) { ImGui::Checkbox(id, &v); };
 
@@ -370,7 +376,7 @@ void Editor::settingsDialog() {
         d.language = (int)language();
         d.light = gLightUi; // the theme is not reset by Defaults: it would flip the whole window under the user
     }
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - (2 * 98 + 8) * u);
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 2 * 98 * u - ImGui::GetStyle().ItemSpacing.x);
     bool save = iconButton("##setsave", Icon::Save, tr("Save"), false, ImVec2(98 * u, 26 * u));
     ImGui::SameLine();
     bool cancel = iconButton("##setcancel", Icon::Delete, tr("Cancel"), false, ImVec2(98 * u, 26 * u));
@@ -392,8 +398,7 @@ void Editor::settingsDialog() {
             gLightUi = d.light;
             applyUiTheme(uiScale, gLightUi);
             if (isThemeDefaultBg(d.bgA, d.bgB)) {
-                if (gLightUi) { bgA = Color(0.74f, 0.74f, 0.74f, 1); bgB = Color(0.79f, 0.79f, 0.79f, 1); }
-                else { bgA = Color(0.318f, 0.318f, 0.318f, 1); bgB = Color(0.337f, 0.337f, 0.337f, 1); }
+                bgA = themeCanvas(gLightUi, 0); bgB = themeCanvas(gLightUi, 1);
             }
             writeTextFile(joinPath(appDataDir(), "ui_theme.txt"), gLightUi ? "light" : "dark");
         }

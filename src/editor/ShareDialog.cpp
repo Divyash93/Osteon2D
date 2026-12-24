@@ -35,7 +35,7 @@ bool openLongUrl(const std::string& url) {
 void Editor::shareLinkDialog() {
     const float u = uiScale;
     ImGui::SetNextWindowSize(ImVec2(500 * u, 0), ImGuiCond_Always);
-    if (!ImGui::Begin(trWindow("Share Link"), &showShareLink, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+    if (!beginDialog(trWindow("Share Link"), &showShareLink, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
     ImGui::TextWrapped("%s", tr("A link that plays this animation in any browser. Everything is inside the link itself: nothing is uploaded, and anyone with the link can watch it."));
     ImGui::Spacing();
     bool changed = false;
@@ -59,11 +59,11 @@ void Editor::shareLinkDialog() {
     if (!shareOpt.transparent) { ImGui::SameLine(); changed |= ImGui::ColorEdit3("##sharebg", shareOpt.background, ImGuiColorEditFlags_NoInputs); }
     int scalePct = (int)std::lround(shareOpt.imageScale * 100);
     ImGui::SetNextItemWidth(220 * u);
-    if (ImGui::SliderInt(tr("Image size"), &scalePct, 10, 100, "%d%%")) { shareOpt.imageScale = scalePct / 100.0f; changed = true; }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Smaller images make a much shorter link"));
+    if (sliderInt(tr("Image size"), &scalePct, 10, 100, "%d%%")) { shareOpt.imageScale = scalePct / 100.0f; changed = true; }
+    if (sliderHovered()) ImGui::SetTooltip("%s", tr("Smaller images make a much shorter link"));
     ImGui::SetNextItemWidth(220 * u);
-    changed |= ImGui::SliderInt(tr("Image quality"), &shareOpt.jpegQuality, 30, 100, "%d");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Colour is stored as JPEG; transparency is kept exactly"));
+    changed |= sliderInt(tr("Image quality"), &shareOpt.jpegQuality, 30, 100);
+    if (sliderHovered()) ImGui::SetTooltip("%s", tr("Colour is stored as JPEG; transparency is kept exactly"));
     if (changed) shareLink.clear();
     ImGui::Separator();
 
@@ -79,10 +79,10 @@ void Editor::shareLinkDialog() {
     } else {
         const size_t n = shareLink.size();
         ImGui::Text(tr("Link length: %s"), sizeText(n).c_str());
-        if (n > kShareLinkMaxBrowser) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", tr("Too long for browsers: lower the image size."));
+        if (n > kShareLinkMaxBrowser) ImGui::TextColored(uiNote(ImVec4(1, 0.45f, 0.4f, 1)), "%s", tr("Too long for browsers: lower the image size."));
         else if (n > kShareLinkLongForChat) {
             ImGui::PushTextWrapPos(0);
-            ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), "%s", tr("A long link: it works in browsers and email, but some chat apps cut long links. Lower the image size for a shorter one."));
+            ImGui::TextColored(uiNote(ImVec4(1, 0.75f, 0.3f, 1)), "%s", tr("A long link: it works in browsers and email, but some chat apps cut long links. Lower the image size for a shorter one."));
             ImGui::PopTextWrapPos();
         }
         if (!shareNote.empty()) ImGui::TextDisabled("%s", shareNote.c_str());

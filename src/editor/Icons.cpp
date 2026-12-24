@@ -1,4 +1,5 @@
 #include "Icons.h"
+#include "imgui_internal.h" // the window flags of a pop-up
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -8,6 +9,7 @@
 namespace osteon {
 
 bool gLightUi = false;
+float gUiScale = 1;
 
 static ImVec2 P(ImVec2 c, float s, float x, float y) { return ImVec2(c.x + x * s, c.y + y * s); }
 
@@ -349,7 +351,7 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         break;
     }
     case Icon::Gear: {
-        ImU32 b = IM_COL32(200, 205, 220, 255);
+        ImU32 b = uiCol(theme::kText);
         dl->AddCircle(c, s * 0.2f, b, 16, th * 1.2f);
         for (int i = 0; i < 8; i++) {
             float a = i * 0.7853982f;
@@ -378,7 +380,7 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         break;
     }
     case Icon::Home: { // a house: roof, walls and a door
-        ImU32 b = IM_COL32(135, 209, 219, 255);
+        ImU32 b = uiCol(theme::kAccentSoft);
         ImVec2 roof[3] = {P(c, s, -0.46f, -0.02f), P(c, s, 0.0f, -0.44f), P(c, s, 0.46f, -0.02f)};
         dl->AddPolyline(roof, 3, b, 0, th * 1.2f);
         ImVec2 walls[4] = {P(c, s, -0.3f, -0.08f), P(c, s, -0.3f, 0.42f), P(c, s, 0.3f, 0.42f), P(c, s, 0.3f, -0.08f)};
@@ -395,7 +397,7 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         break;
     }
     case Icon::ZoomIn: case Icon::ZoomOut: { // a magnifier with a plus or a minus
-        ImU32 b = gLightUi ? IM_COL32(50, 50, 52, 255) : theme::hex(theme::kText);
+        ImU32 b = uiCol(theme::kText);
         dl->AddCircle(P(c, s, -0.08f, -0.08f), s * 0.28f, b, 20, th * 1.3f);
         dl->AddLine(P(c, s, 0.13f, 0.13f), P(c, s, 0.42f, 0.42f), b, th * 1.8f);
         dl->AddLine(P(c, s, -0.20f, -0.08f), P(c, s, 0.04f, -0.08f), b, th * 1.3f);
@@ -790,7 +792,7 @@ void drawBoneIcon(ImDrawList* dl, const std::string& name, ImVec2 c, float s, Im
     else drawIcon(dl, Icon::Bone, c, s, col); // "default" and unknown names: the ordinary bone
 }
 
-static const ImVec4 kAccent(0.071f, 0.302f, 0.678f, 1), kAccentHi(0.122f, 0.400f, 0.851f, 1);
+static const ImVec4 kAccent = theme::vec(theme::hex(theme::kSelectedBg)), kAccentHi = theme::vec(theme::hex(theme::kSelectedHi));
 
 bool iconButton(const char* id, Icon icon, const char* label, bool active, ImVec2 size, const char* tooltip, ImU32 iconColor, bool flat) {
     ImGui::PushStyleColor(ImGuiCol_Button, active ? kAccent : flat ? ImVec4(0, 0, 0, 0) : uiRaised());
@@ -801,9 +803,46 @@ bool iconButton(const char* id, Icon icon, const char* label, bool active, ImVec
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float is = (mx.y - mn.y) * 0.62f;
-    drawIcon(dl, icon, ImVec2(*label ? mn.x + is * 0.8f : (mn.x + mx.x) / 2, (mn.y + mx.y) / 2), is, iconColor ? iconColor : (active || !gLightUi ? theme::hex(theme::kText) : IM_COL32(50, 50, 50, 255)));
-    dl->AddText(ImVec2(mn.x + is * 1.5f, (mn.y + mx.y) / 2 - ImGui::GetTextLineHeight() / 2), active || !gLightUi ? theme::hex(theme::kText) : IM_COL32(35, 35, 35, 255), label);
+    float ix = mn.x + is * 0.8f, tx = mn.x + is * 1.5f; // the icon's centre and the name's left edge
+    if (!*label) ix = (mn.x + mx.x) / 2;
+    else if (!flat && LeftButtons::depth == 0) { // icon and name centred together
+        const float gap = is * 0.35f, w = is + gap + ImGui::CalcTextSize(label).x;
+        const float left = std::floor(std::max(mn.x + is * 0.2f, (mn.x + mx.x - w) / 2));
+        ix = left + is / 2;
+        tx = left + is + gap;
+    }
+    drawIcon(dl, icon, ImVec2(ix, (mn.y + mx.y) / 2), is, iconColor ? iconColor : (active ? IM_COL32(255, 255, 255, 255) : uiCol(theme::kText)));
+    dl->AddText(ImVec2(tx, (mn.y + mx.y) / 2 - ImGui::GetTextLineHeight() / 2), active ? IM_COL32(255, 255, 255, 255) : uiCol(theme::kText), label);
     if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
+    return clicked;
+}
+
+void drawKnob(ImDrawList* dl, ImVec2 c, float r, bool active) {
+    dl->AddCircleFilled(c, r, active ? IM_COL32(255, 255, 255, 255) : theme::hex(theme::kText), 24);
+    dl->AddCircle(c, r, theme::hex(theme::kSelectedBg, active ? 255 : 150), 24, 1.5f * gUiScale);
+}
+
+float iconButtonWidth(const char* label, float h) { return std::ceil(h * 0.62f * 1.35f + ImGui::CalcTextSize(label).x + 20 * gUiScale); }
+
+bool beginDialog(const char* name, bool* open, ImGuiWindowFlags flags) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * gUiScale, 12 * gUiScale));
+    const bool shown = ImGui::Begin(name, open, flags | ImGuiWindowFlags_NoCollapse);
+    if (shown && ImGui::IsWindowAppearing()) { // its buttons stay in reach in a small window or at a large UI scale
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+        const float bottom = vp->WorkPos.y + vp->WorkSize.y - 4 * gUiScale;
+        if (at.y + size.y > bottom) ImGui::SetWindowPos(ImVec2(at.x, std::max(vp->WorkPos.y, bottom - size.y)));
+    }
+    ImGui::PopStyleVar();
+    return shown;
+}
+
+bool listRow(const char* label, bool selected) {
+    const float pad = std::round(8 * gUiScale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2 * pad, std::round(8 * gUiScale)));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + pad);
+    const bool clicked = ImGui::Selectable(label, selected, 0, ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - pad), 0));
+    ImGui::PopStyleVar();
     return clicked;
 }
 
@@ -817,7 +856,7 @@ bool iconOnlyButton(const char* id, Icon icon, bool active, float size, const ch
     ImGui::PopStyleColor(4);
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     bool off = ImGui::GetStyle().Alpha < 0.99f; // inside BeginDisabled
-    ImU32 col = iconColor ? iconColor : (active ? IM_COL32(255, 255, 255, 255) : (gLightUi ? IM_COL32(50, 50, 52, 255) : theme::hex(theme::kText)));
+    ImU32 col = iconColor ? iconColor : (active ? IM_COL32(255, 255, 255, 255) : (uiCol(theme::kText)));
     if (off) col = (col & 0x00FFFFFF) | (90u << 24);
     drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2((mn.x + mx.x) / 2, (mn.y + mx.y) / 2), size * 0.62f, col);
     if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tooltip);
@@ -849,12 +888,12 @@ void ButtonGroup::begin() {
 }
 
 void ButtonGroup::end(float pad) {
-    const float u = ImGui::GetStyle().FrameRounding / 5.0f; // the UI scale
+    const float u = gUiScale;
     pad *= u;
     ImGui::EndGroup();
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     split.SetCurrentChannel(ImGui::GetWindowDrawList(), 0);
-    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(mn.x - pad, mn.y - pad), ImVec2(mx.x + pad, mx.y + pad), uiG(theme::hex(theme::kField)), 7.0f * ImGui::GetStyle().FrameRounding / 5.0f); // a recessed plate behind a group of tools
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(mn.x - pad, mn.y - pad), ImVec2(mx.x + pad, mx.y + pad), uiG(theme::hex(theme::kField)), ImGui::GetStyle().FrameRounding * theme::kRoundL / theme::kRoundM); // a recessed plate behind a group of tools
     split.Merge(ImGui::GetWindowDrawList());
     ImGui::SameLine(0, pad * 2 + 4 * u);
 }
@@ -905,7 +944,8 @@ static bool sliderCore(const char* label, float* v, float lo, float hi, const ch
     if (spec.empty()) spec = isInt ? "%d" : "%.2f";
 
     float total = ImGui::CalcItemWidth();
-    if (!text.empty()) // the words after it fit in the panel too
+    // The words after it fit in the panel too. A pop-up grows around its contents instead: there the asked width counts.
+    if (!text.empty() && !(ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_AlwaysAutoResize))
         total = std::min(total, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(text.c_str()).x - ImGui::GetStyle().ItemInnerSpacing.x);
     const float boxW = 58 * u, gap = 8 * u;
     const float trackW = std::max(30 * u, total - boxW - gap);
@@ -933,11 +973,10 @@ static bool sliderCore(const char* label, float* v, float lo, float hi, const ch
         float t = hi > lo ? std::min(1.0f, std::max(0.0f, (*v - lo) / (hi - lo))) : 0;
         float cy = p.y + h * 0.5f, kx = x0 + t * (x1 - x0), th = 3 * u;
         dl->AddRectFilled(ImVec2(p.x + 2 * u, cy - th / 2), ImVec2(p.x + trackW - 2 * u, cy + th / 2), uiG(theme::hex(theme::kBorder)), th);
-        dl->AddRectFilled(ImVec2(p.x + 2 * u, cy - th / 2), ImVec2(kx, cy + th / 2), IM_COL32(18, 77, 173, 255), th);
+        dl->AddRectFilled(ImVec2(p.x + 2 * u, cy - th / 2), ImVec2(kx, cy + th / 2), theme::hex(theme::kSelectedBg), th);
         float r = knobR * (active ? 1.12f : tHover ? 1.06f : 1.0f);
         dl->AddCircleFilled(ImVec2(kx, cy + 0.5f * u), r + 1.5f * u, IM_COL32(0, 0, 0, 70), 24); // soft shadow
-        dl->AddCircleFilled(ImVec2(kx, cy), r, active ? IM_COL32(255, 255, 255, 255) : theme::hex(theme::kText), 24);
-        dl->AddCircle(ImVec2(kx, cy), r, IM_COL32(18, 77, 173, active ? 255 : 150), 24, 1.5f * u);
+        drawKnob(dl, ImVec2(kx, cy), r, active);
     }
 
     ImGui::SameLine(0, gap);
@@ -994,7 +1033,7 @@ bool sliderInt(const char* label, int* v, int lo, int hi, const char* format) {
 // ---- Menu entries with icons --------------------------------------------------------------------
 
 static std::string paddedForIcon(const char* label) {
-    float w = ImGui::GetFontSize() + 10;
+    float w = ImGui::GetFontSize() + 16 * gUiScale;
     float sp = std::max(1.0f, ImGui::CalcTextSize(" ").x);
     return std::string((size_t)std::ceil(w / sp), ' ') + label;
 }
@@ -1002,7 +1041,7 @@ static std::string paddedForIcon(const char* label) {
 static void drawMenuIcon(Icon icon, bool enabled) {
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     float fs = ImGui::GetFontSize();
-    drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2(mn.x + fs * 0.95f, (mn.y + mx.y) / 2), fs * 1.1f, enabled ? theme::hex(theme::kText) : theme::hex(theme::kTextDisabled));
+    drawIcon(ImGui::GetWindowDrawList(), icon, ImVec2(mn.x + 8 * gUiScale + fs * 0.55f, (mn.y + mx.y) / 2), fs * 1.1f, uiCol(enabled ? theme::kText : theme::kTextDisabled));
 }
 
 bool iconMenuItem(Icon icon, const char* label, const char* shortcut, bool selected, bool enabled) {
