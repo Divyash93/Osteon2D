@@ -16,7 +16,7 @@ O Osteon2D é um editor de desktop nativo em que você cria uma hierarquia de os
 
 ## Download
 
-Baixe o instalador mais recente na **[página de Releases](https://github.com/Divyash93/Osteon2D/releases/latest)**: `OsteonSetup.exe` (instalador, sem direitos de administrador) ou `Osteon-0.3.2-win64.zip` (portátil). Requisitos: Windows 10/11 (x64) e uma GPU com Direct3D 11. É um software em alfa inicial (versão 0.3.2).
+Baixe o instalador mais recente na **[página de Releases](https://github.com/Divyash93/Osteon2D/releases/latest)**: `OsteonSetup.exe` (instalador, sem direitos de administrador) ou `Osteon-0.3.3-win64.zip` (portátil). Requisitos: Windows 10/11 (x64) e uma GPU com Direct3D 11. É um software em alfa inicial (versão 0.3.3).
 
 Guia de uso do Osteon2D (em inglês): [docs/USER_GUIDE.md](../USER_GUIDE.md).
 
@@ -32,7 +32,7 @@ Guia de uso do Osteon2D (em inglês): [docs/USER_GUIDE.md](../USER_GUIDE.md).
 
 ## Runtimes (incluídos)
 
-Há runtimes para **Unity** (C#), **Godot 4** (GDScript), a **web** (WebGL, PixiJS 8, Phaser 3) e **C / C++** (SDL 3, raylib). Baixe-os na página de Releases: `com.osteon2d.runtime-<versão>.tgz` (Unity: Package Manager > + > Add package from tarball, ou Add package from git URL com `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.2`), `Osteon2D-Godot-<versão>.zip`, `Osteon2D-Web-<versão>.zip` e `Osteon2D-C-<versão>.zip`. O do Unity ainda não foi executado em um Unity real. A exportação binária `.skel` é experimental. Guia de uso (em inglês): [docs/runtimes/USER_GUIDE.md](../runtimes/USER_GUIDE.md).
+Há runtimes para **Unity** (C#), **Godot 4** (GDScript), a **web** (WebGL, PixiJS 8, Phaser 3) e **C / C++** (SDL 3, raylib). Baixe-os na página de Releases: `com.osteon2d.runtime-<versão>.tgz` (Unity: Package Manager > + > Add package from tarball, ou Add package from git URL com `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.3`), `Osteon2D-Godot-<versão>.zip`, `Osteon2D-Web-<versão>.zip` e `Osteon2D-C-<versão>.zip`. O do Unity ainda não foi executado em um Unity real. A exportação binária `.skel` é experimental. Guia de uso (em inglês): [docs/runtimes/USER_GUIDE.md](../runtimes/USER_GUIDE.md).
 
 ## Idiomas
 

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-24
+- No changes in the runtime; the version follows the editor.
+
 ## [0.3.2] - 2026-12-19
 - No changes in the runtime; the version follows the editor.
 

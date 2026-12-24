@@ -20,19 +20,19 @@ This guide takes you from a picture to an animated character playing in your gam
 
 | Part | What it is for |
 |---|---|
-| **Viewport** (middle) | Your character. Drag with the right or middle mouse button to pan, use the wheel to zoom. Ctrl+Shift+F zooms to fit, Ctrl+F shows 100%. After version 0.3.2 you can also hold Space and drag to pan, and press Alt+F to zoom to what is selected, and a fast pan glides on for a moment. |
+| **Viewport** (middle) | Your character. Drag with the right or middle mouse button to pan, use the wheel to zoom. Ctrl+Shift+F zooms to fit, Ctrl+F shows 100%. You can also hold Space and drag to pan, and press Alt+F to zoom to what is selected, and a fast pan glides on for a moment. |
 | **Tool panels** (bottom of the viewport, or stacked at its left or right: Settings > User interface) | Pose (B), Create (N), Weights (G); Rotate (C), Translate (V), Scale (X), Shear (Z). |
 | **Tree** (Alt+T) | Every bone, slot, attachment, constraint, skin, event and animation. Right-click an item for its menu. |
 | **Properties** | Values of the selected item, as sliders you can drag or double-click to type. |
-| **Dopesheet** (Alt+D) and **Graph** (Alt+G) | Keys over time, and their easing curves. The wheel scrolls the rows, Shift+wheel the frames, and Ctrl+wheel zooms. Drag with the middle mouse button to move the view. (After version 0.3.2 the middle button can draw a selection box instead: **Settings > Behavior**.) |
+| **Dopesheet** (Alt+D) and **Graph** (Alt+G) | Keys over time, and their easing curves. The wheel scrolls the rows, Shift+wheel the frames, and Ctrl+wheel zooms. Drag with the middle mouse button to move the view. (The middle button can draw a selection box instead: **Settings > Behavior**.) |
 | **Animations** (Alt+A), **Skins** (Alt+S), **Events** | Lists you can add to, rename and delete. |
 | **Mesh Tools** (Alt+E), **Weights** (Alt+W) | Mesh editing and weight painting. |
 | **Preview** (Alt+R) | Plays any animation, or two mixed together, without touching your keys. |
 | **Problems** (Alt+B) | Anything in the project that would break an export or look wrong in a game. |
 
-The **Views** button at the right of the header, next to the window buttons, lists every panel with its icon and shortcut. Click a name to open the panel, and click it again to close it. A panel hidden behind another tab comes to the front instead. The **Window** menu has the same panels, plus the layouts and view options. (Version after 0.3.2.)
+The **Views** button at the right of the header, next to the window buttons, lists every panel with its icon and shortcut. Click a name to open the panel, and click it again to close it. A panel hidden behind another tab comes to the front instead. The **Window** menu has the same panels, plus the layouts and view options.
 
-The button just left of **Views** hides all panels, so only the viewport stays. The icons of the hidden panels appear in the header: click one to bring back that panel only, or click the button again to bring back all of them, each in its old place. Setup and Animate each remember whether their panels are hidden. (Version after 0.3.2.)
+The button just left of **Views** hides all panels, so only the viewport stays. The icons of the hidden panels appear in the header: click one to bring back that panel only, or click the button again to bring back all of them, each in its old place. Setup and Animate each remember whether their panels are hidden.
 
 All panels dock: drag a panel's title onto another to move it. **Animation Layers**, **Pose Library**, **Root Motion** and **Reference Layers** open docked in a column at the right of the viewport, as tabs when several are open. Drag a tab out to make it a floating window; the next time you open that panel it docks on the right again. The **State Machine** opens as its own window. Right-click a panel's dark header (or click the small triangle at its left) for **Close tab**, **Close other tabs** and **Hide tab bar**; a hidden bar comes back with a click on the small triangle in the panel's corner, or all at once with **Window > Show Hidden Tab Bars**. **Window > Layouts** saves and restores arrangements; **Window > Reset Layout** brings back the default. The top right switches between **Setup** and **Animate** mode (Ctrl+Tab).
 
@@ -87,8 +87,8 @@ Build one side, select its top bone (for example `upper_arm_l`) and choose **Edi
 3. Move bones with Rotate (C), Translate (V), Scale (X) and Shear (Z); drag in the viewport or on the gizmo. With any of these tools, **Alt+drag** moves the bone, so you can rotate and move without switching. The arrow keys nudge by 10 px, Shift+arrows by 1 px.
 4. F2 renames, Ctrl+D duplicates, Del deletes. **+** and **-** move a slot up or down in the draw order.
 5. H hides the selection, Ctrl+H shows everything. Ctrl+B and Ctrl+I show or hide all bones or all images.
-6. Hover an image and a white outline shows what a click would select. A selected image has a blue outline and a box with marked corners. The outline follows the picture itself: a thin line round a sharp edge, and a soft one round a glow. A click takes the picture you see there: where one picture is empty, you pick the one behind it. (Version after 0.3.2.)
-7. A bone is drawn as a slim blade that starts at its joint, a small ring, and points to its tip. It is solid as long as you move it yourself. A **hollow** bone, only an outline, is moved by a constraint (see [Constraints](#6-constraints-optional)). (Version after 0.3.2.)
+6. Hover an image and a white outline shows what a click would select. A selected image has a blue outline and a box with marked corners. The outline follows the picture itself: a thin line round a sharp edge, and a soft one round a glow. A click takes the picture you see there: where one picture is empty, you pick the one behind it.
+7. A bone is drawn as a slim blade that starts at its joint, a small ring, and points to its tip. It is solid as long as you move it yourself. A **hollow** bone, only an outline, is moved by a constraint (see [Constraints](#6-constraints-optional)).
 
 Always set up the skeleton in **Setup** mode: changes there are the rest pose that every animation starts from.
 
@@ -98,8 +98,8 @@ A plain image only moves stiffly with its bone. A **mesh** can bend, which suits
 
 1. Select an image attachment and open **Mesh Tools** (Alt+E).
 2. Use **Trace** to make the outline from the image, or **New** to click the outline yourself, then **Generate** to fill it with triangles. **Modify**, **Create** and **Delete** edit single vertices. **Apply** keeps the result.
-   - **Trace** follows every curve and notch of the picture. **Detail** sets how closely: 60 is the start value, higher adds vertices, and around 20 to 40 gives a light mesh that is quicker to weight. **Concavity** and **Refinement** tune how deep pockets and long curves are followed, **Padding** leaves a small gap around the art. Move a slider right after tracing and the outline updates at once. (The closer tracing comes with the version after 0.3.2.)
-   - **Undo while you click a New outline** takes back the last point you placed, moved or deleted. When no points are left, it closes New and your mesh is as it was. If you undo right after closing the outline, it opens again with all its points. (Version after 0.3.2.)
+   - **Trace** follows every curve and notch of the picture. **Detail** sets how closely: 60 is the start value, higher adds vertices, and around 20 to 40 gives a light mesh that is quicker to weight. **Concavity** and **Refinement** tune how deep pockets and long curves are followed, **Padding** leaves a small gap around the art. Move a slider right after tracing and the outline updates at once.
+   - **Undo while you click a New outline** takes back the last point you placed, moved or deleted. When no points are left, it closes New and your mesh is as it was. If you undo right after closing the outline, it opens again with all its points.
    - **Grid** makes an even mesh in one click: **2 x 2** up to **16 x 16** cells, or any size with **Columns** and **Rows**. Tick **Keep outline** to fill a traced outline with the grid instead of using the whole image rectangle.
    - **Subdivide** splits every triangle into four when you need more detail. Weights and deform keys are kept.
    - **Soft move** makes the vertices near the one you drag follow it smoothly, so you can pull a mesh into round shapes. Hold **Shift** while dragging to use it for a single move, in Setup or Animate mode. The mouse wheel changes the radius during the drag, and a ring shows how far it reaches.
@@ -115,7 +115,7 @@ Right-click a bone in the Tree and choose **New Constraint**:
 - **Transform (selected bones -> this target)**: the selected bones copy the target's rotation, position, scale or shear.
 - **Physics (this bone)**: the bone swings and settles on its own (hair, tails, capes). **Simulate** and **Reset** are in Properties.
 
-Bones that a constraint moves (IK, transform, path or physics) turn hollow in the viewport, and so does their icon in the Tree. So you see at a glance why a bone does not follow your hand. The target stays solid: that is the one to drag. (Version after 0.3.2.)
+Bones that a constraint moves (IK, transform, path or physics) turn hollow in the viewport, and so does their icon in the Tree. So you see at a glance why a bone does not follow your hand. The target stays solid: that is the one to drag.
 
 The tree's right-click menu also adds attachments such as **Bounding Box**, **Clipping**, **Path** and **Point**, plus new skins and slots.
 
@@ -127,9 +127,9 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 4. Move the playhead by clicking the dopesheet ruler, or with **R** / **F** (next / previous frame, Shift for 10), **W** / **S** (next / previous key) and **Q** / **E** (first / last key).
 5. Press **D** to play and **A** to play backward. **[** and **]** set the loop start and end at the playhead.
 6. In the dopesheet: drag keys to move them, box-select and drag the edges to scale a group, and right-click for **Copy**, **Paste at current frame**, **Delete** and easing (**Linear**, **Stepped**, **Ease In**, **Ease Out**, **Ease In-Out**). The **Filter** button (the funnel) opens a small panel with every kind of row: Rotate, Translate with X and Y, Scale, Shear, Inherit, colour, Attachment, Deform, Sequence, Event, Draw order and each kind of constraint. Click the ones you want to see; click one again to put it out. **Current tool** follows the tool you are using. The **Filter** button in the panel (or a right-click on the funnel) switches the filter off and on, and **Reset** shows everything again. The funnel is red while a filter is on.
-   - After version 0.3.2, every small panel of the animation bar (ghosting options, ease presets, simplify, mirror, loop helper, audio, new keys and the view settings) rises right above its own button, like the filter.
+   - Every small panel of the animation bar (ghosting options, ease presets, simplify, mirror, loop helper, audio, new keys and the view settings) rises right above its own button, like the filter.
 7. In the **Graph** (Alt+G), drag the Bezier handles for exact easing. **New keys** in the dopesheet toolbar sets the curve every new key gets: **Linear**, **Stepped** or **Smooth**. A curve keeps its shape when you change a key's value or add a key inside it.
-   - After version 0.3.2, drag in empty space to draw a box round keys and select them. With keys selected, a drag in empty space moves them up and down with their curve handles; hold **Ctrl** or **Shift** to draw another box instead. Click empty space to let go of them. A click on a key moves the playhead to it. **Settings > Graph** changes all of this.
+   - Drag in empty space to draw a box round keys and select them. With keys selected, a drag in empty space moves them up and down with their curve handles; hold **Ctrl** or **Shift** to draw another box instead. Click empty space to let go of them. A click on a key moves the playhead to it. **Settings > Graph** changes all of this.
 8. **Onion skin** (I, or the onion button in the dopesheet) shows the poses before and after as faint tinted copies. Right-click the button to pick ghosts every few frames or **at keys**, before and/or after, how many, the opacity and the two colours.
 9. **Simplify keys** (the wave button in the dopesheet) replaces dense keys, such as a key on every frame from a baked or generated motion, with the fewest smooth keys that follow the same motion. Pick the rows (selected keys, rows shown, or the whole animation) and a tolerance; it shows how many keys remain before you apply it. One undo step.
 10. **Ease presets** (the curve button in the dopesheet, or **Ease presets** in the key right-click menu) give the selected keys a ready-made curve: Sine, Quad, Cubic and Expo in / out / in-out, and Back curves that overshoot. To keep a curve you shaped in the Graph, select its key, type a name and click **Save the selected key's curve**. It then shows under **My presets**; right-click one of yours to delete it.
@@ -222,7 +222,7 @@ A **hitbox** deals damage and a **hurtbox** takes it. Both are bounding boxes wi
 | **Sprite sheet** | All frames on one image, or several pages, with a PixiJS / Phaser JSON | Engines without skeletal animation |
 | **MP4** | H.264 video with the animation's sound track | Social media, stores, trailers |
 | **AVI**, **MOV** | Video, with a transparent background if you want | Editing, putting the character over other video |
-| **Lottie** | A Lottie JSON animation (`name-lottie.json` after version 0.3.2) | Apps and websites that use Lottie |
+| **Lottie** | A Lottie JSON animation (`name-lottie.json`) | Apps and websites that use Lottie |
 
 The image and video types export the **Current pose**, the **Animation**, or **All animations**, with size, frame range, smoothing and anti-aliasing. **Defaults** restores the settings.
 
@@ -258,7 +258,7 @@ Download the runtime for your engine from the same [Releases page](https://githu
 
 | Engine | File | Install |
 |---|---|---|
-| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.2` |
+| **Unity** 2021.3+ | `com.osteon2d.runtime-<version>.tgz` | Window > Package Manager > **+** > **Add package from tarball...**, or **Add package from git URL...** with `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.3` |
 | **Godot** 4.3+ | `Osteon2D-Godot-<version>.zip` | Unzip into your project, so you have `res://addons/osteon2d/` |
 | **Web** (WebGL, PixiJS 8, Phaser 3) | `Osteon2D-Web-<version>.zip` | Copy the `.js` files into your site; open `player.html` to try it |
 | **C / C++** (SDL 3, raylib, any engine) | `Osteon2D-C-<version>.zip` | Add `osteon.h` (and `osteon_sdl.h` or `osteon_raylib.h`) to your project |
@@ -276,9 +276,7 @@ Copy the exported `.json`, `.atlas` and `.png` files into your game, then follow
 - **Behavior**: how the mouse, the wheel and the panels react.
 - **Dopesheet** and **Graph**: row height, the curve of new keys, and what a click or a drag does.
 
-The settings below come with the version after 0.3.2.
-
-That version also has a new look: soft greys, one blue for everything selected or switched on, and the same spacing in every window. Choose the dark or the light one under **User interface > Theme**. A canvas background you never changed takes the new colours; one you chose yourself stays as it is.
+The look is the same everywhere: soft greys, one blue for everything selected or switched on, and the same spacing in every window. Choose the dark or the light one under **User interface > Theme**. A canvas background you never changed takes the new colours; one you chose yourself stays as it is.
 
 **User interface**
 

@@ -20,7 +20,7 @@ using std::max;
 #include <vector>
 
 #ifndef OSTEON_VERSION
-#define OSTEON_VERSION "0.3.2"
+#define OSTEON_VERSION "0.3.3"
 #endif
 
 #pragma comment(lib, "comctl32.lib")

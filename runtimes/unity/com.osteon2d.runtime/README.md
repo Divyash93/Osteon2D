@@ -7,8 +7,8 @@ Plays skeletal animations made in [Osteon2D](https://github.com/Divyash93/Osteon
 Any one of:
 
 - **Package Manager > + > Add package from git URL**:
-  `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.2`
-  (change `v0.3.2` to the release you want).
+  `https://github.com/Divyash93/Osteon2D.git?path=runtimes/unity/com.osteon2d.runtime#v0.3.3`
+  (change `v0.3.3` to the release you want).
 - **Package Manager > + > Add package from tarball**: the `com.osteon2d.runtime-<version>.tgz` from the [Releases page](https://github.com/Divyash93/Osteon2D/releases).
 - Unzip the tarball's `package` folder into your project's `Packages/` folder.
 
