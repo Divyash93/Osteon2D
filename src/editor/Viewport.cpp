@@ -109,7 +109,13 @@ int Editor::pickSlot(ImVec2 s) {
     return behind;
 }
 
+void Editor::dropStaleHover() {
+    if (hoverBone >= (int)std::min(doc.sk.bones.size(), doc.data.bones.size())) hoverBone = -1;
+    if (hoverSlot >= (int)std::min(doc.sk.slots.size(), doc.data.slots.size())) hoverSlot = -1;
+}
+
 void Editor::viewport() {
+    dropStaleHover();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     const bool shown = ImGui::Begin(trWindow("Viewport"), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
@@ -136,10 +142,22 @@ void Editor::viewport() {
     if (keepWhole && still >= 4) { if (!wholeInView(vpSize)) zoomToFit(); keepWhole = false; }
     stepView();
 
-    gfx.ensureTarget(viewRT, (int)vpSize.x, (int)vpSize.y);
     RenderOptions opt = renderOptions();
-    gfx.begin(viewRT, camX, camY, zoom, opt);
     auto imagePath = [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); };
+    // Pixel grid: the figure is drawn at one pixel for each unit, then enlarged as it is. Zoomed out there is nothing to enlarge.
+    const bool pixels = gPrefs.pixelGrid && zoom > 1 && showImages;
+    const float pxX = std::floor(camX), pxY = std::floor(camY);
+    if (pixels) {
+        gfx.ensureTarget(pixelRT, (int)std::ceil(vpSize.x / zoom / 2 + 2) * 2, (int)std::ceil(vpSize.y / zoom / 2 + 2) * 2);
+        RenderOptions figure = opt;
+        figure.background = false;
+        gfx.begin(pixelRT, pxX, pxY, 1, figure);
+        gfx.drawSkeleton(doc.sk, imagePath, figure);
+        gfx.end();
+        opt.smoothing = 0;
+    }
+    gfx.ensureTarget(viewRT, (int)vpSize.x, (int)vpSize.y, gPrefs.msaa);
+    gfx.begin(viewRT, camX, camY, zoom, opt);
     drawReferences(false);
     if (ghosting && doc.mode == Mode::Animate && doc.currentAnimation()) {
         Skeleton ghost(doc.data);
@@ -161,7 +179,11 @@ void Editor::viewport() {
             gfx.drawSkeleton(ghost, imagePath, g);
         }
     }
-    if (showImages) gfx.drawSkeleton(doc.sk, imagePath, opt);
+    if (pixels) {
+        const float hw = pixelRT.w / 2.0f, hh = pixelRT.h / 2.0f;
+        const float quad[8] = {pxX - hw, pxY - hh, pxX - hw, pxY + hh, pxX + hw, pxY + hh, pxX + hw, pxY - hh};
+        gfx.drawImage(pixelRT.srv, quad, 1);
+    } else if (showImages) gfx.drawSkeleton(doc.sk, imagePath, opt);
     drawReferences(true);
     drawImageOutlines();
     gfx.end();
@@ -247,6 +269,7 @@ void Editor::viewport() {
     }
     viewportToolbar();
     startHints();
+    dropStaleHover(); // what was just clicked may have removed it
     drawHoverChip(dl);
     dl->PopClipRect();
     ImGui::End();
@@ -673,6 +696,8 @@ void Editor::drawOverlay(ImDrawList* dl) {
     // Bones. Bone icons are collected and drawn last, above the gizmos, so a selected icon is never hidden by its own gizmo.
     struct IconDraw { std::string name; ImVec2 p; float size; ImU32 col; };
     std::vector<IconDraw> iconDraws;
+    const float bs = gPrefs.boneScale / 100.0f; // Settings > Viewport > Bone scale
+    const std::vector<char> constrained = doc.constrainedBones();
     if (showBones) {
         for (size_t i = 0; i < sk.bones.size(); i++) {
             const Bone& b = sk.bones[i];
@@ -686,19 +711,22 @@ void Editor::drawOverlay(ImDrawList* dl) {
             // Hover is a vibrant, sharp orange, so the bone under the pointer stands out from any artwork behind it.
             const ImU32 kHover = IM_COL32(255, 106, 0, 255), kHoverFill = IM_COL32(255, 106, 0, 110);
             ImU32 col = target ? IM_COL32(255, 190, 60, 255) : sel ? kSelect : hov ? kHover : pend ? IM_COL32(255, 150, 40, 255) : toU32(boneDrawColor(bd.color));
-            ImU32 fill = target ? IM_COL32(255, 190, 60, 110) : sel ? kSelectFill : hov ? kHoverFill : pend ? IM_COL32(255, 150, 40, 70) : toU32(boneDrawColor(bd.color), 0.35f);
+            ImU32 fill = target ? IM_COL32(255, 190, 60, 110) : kHoverFill; // the soft band round a line bone
+            ImU32 body = col;
             if (auto wc = weightBoneColors.find((int)i); wc != weightBoneColors.end() && !target) {
                 // Bound bones show their weight colour; the ones selected in the Weights view are drawn solid.
                 ImU32 c = wc->second;
                 col = c;
-                fill = (c & 0x00FFFFFF) | (weightBones.count((int)i) ? 0xB4000000u : 0x55000000u);
+                fill = (c & 0x00FFFFFF) | 0x55000000u;
+                body = (c & 0x00FFFFFF) | (weightBones.count((int)i) ? 0xFF000000u : 0x55000000u);
             }
             ImVec2 p0 = toScreen({b.worldX, b.worldY});
             // An empty (zero-length) child bone has no shape, so it is shown as its icon, the crosshair by default.
             const bool emptyBone = !(bd.length > 0);
             const bool iconBone = !isDefaultBoneIcon(bd.icon) || emptyBone;
             const std::string iconName = isDefaultBoneIcon(bd.icon) ? std::string("crosshair") : bd.icon;
-            const float thick = clampf(bd.thickness, 20, 300) / 100; // the bone's "Thickness" slider
+            float ring = 0; // the joint's radius
+            const float thick = clampf(bd.thickness, 20, 300) / 100 * bs; // the bone's "Thickness" slider
             if (iconBone) {
                 // A bone with an icon is shown as that icon at its origin, in the bone's selection/hover colour.
                 float isz = 26 * uiScale * thick;
@@ -714,22 +742,41 @@ void Editor::drawOverlay(ImDrawList* dl) {
                     dl->AddLine(p0, p1, col, (sel || hov ? 3.0f : 2.0f) * uiScale * thick);
                     dl->AddCircleFilled(p1, (sel || hov ? 3.2f : 2.4f) * uiScale * thick, col);
                 } else if (L > 2) {
-                    ImVec2 dir((p1.x - p0.x) / L, (p1.y - p0.y) / L), n(-dir.y, dir.x);
-                    float w = clampf(L * 0.12f, 2.5f, 9) * thick;
-                    ImVec2 m(p0.x + dir.x * L * 0.18f, p0.y + dir.y * L * 0.18f);
-                    ImVec2 pts[4] = {p0, ImVec2(m.x + n.x * w, m.y + n.y * w), p1, ImVec2(m.x - n.x * w, m.y - n.y * w)};
+                    // A slim blade from the joint to the tip, solid; hollow when a constraint moves the bone.
+                    const float u = uiScale * thick;
+                    ring = std::min(4.4f * u, L * 0.16f);
+                    const float w = std::min(5.6f * u, L * 0.13f), from = std::min(ring + 0.8f * uiScale, L * 0.2f), wide = from + std::min(13 * u, L * 0.2f);
+                    const ImVec2 dir((p1.x - p0.x) / L, (p1.y - p0.y) / L), n(-dir.y, dir.x);
+                    auto at = [&](float along, float side) { return ImVec2(p0.x + dir.x * along + n.x * side, p0.y + dir.y * along + n.y * side); };
+                    // Outlines run open, from the tip round to the tip: a joined corner that sharp would shoot out past it.
+                    const ImVec2 edge[5] = {p1, at(wide, -w), at(from, 0), at(wide, w), p1};
+                    const ImU32 dark = IM_COL32(20, 20, 22, 130);
+                    if (hov) dl->AddPolyline(edge, 5, IM_COL32(255, 106, 0, 120), 0, 5.0f * uiScale); // glow
                     // Pose tool: every bone shows its edges so it is clear what can be grabbed.
-                    if (doc.tool == Tool::Pose && !sel && !hov) dl->AddPolyline(pts, 4, IM_COL32(255, 255, 255, 70), ImDrawFlags_Closed, 1.0f);
-                    if (hov) dl->AddPolyline(pts, 4, IM_COL32(255, 106, 0, 120), ImDrawFlags_Closed, 5.0f); // glow
-                    dl->AddConvexPolyFilled(pts, 4, fill);
-                    dl->AddPolyline(pts, 4, col, ImDrawFlags_Closed, sel ? 2.0f : hov ? 2.4f : 1.2f);
+                    if (doc.tool == Tool::Pose && !sel && !hov) dl->AddPolyline(edge, 5, IM_COL32(255, 255, 255, 90), 0, 3.0f * uiScale);
+                    const float line = std::min(1.8f * uiScale * std::max(1.0f, thick), w * 0.55f);
+                    if (i < constrained.size() && constrained[i]) {
+                        const float in = line / 2; // the line lies inside the blade's edge
+                        const ImVec2 inner[5] = {p1, at(wide, in - w), at(from + in, 0), at(wide, w - in), p1};
+                        if (!hov) dl->AddPolyline(inner, 5, dark, 0, line + 1.2f * uiScale);
+                        dl->AddPolyline(inner, 5, col, 0, line);
+                    } else {
+                        const ImVec2 pts[4] = {at(from, 0), at(wide, w), p1, at(wide, -w)};
+                        if (!hov) dl->AddPolyline(edge, 5, dark, 0, 1.2f * uiScale);
+                        dl->AddConvexPolyFilled(pts, 4, body);
+                        if (body != col) dl->AddPolyline(edge, 5, col, 0, 1.2f * uiScale);
+                    }
                 }
             } else {
-                dl->AddCircle(p0, 7, col, 0, 1.5f);
-                dl->AddLine(ImVec2(p0.x - 9, p0.y), ImVec2(p0.x + 9, p0.y), col);
-                dl->AddLine(ImVec2(p0.x, p0.y - 9), ImVec2(p0.x, p0.y + 9), col);
+                dl->AddCircle(p0, 7 * bs, col, 0, 1.5f);
+                dl->AddLine(ImVec2(p0.x - 9 * bs, p0.y), ImVec2(p0.x + 9 * bs, p0.y), col);
+                dl->AddLine(ImVec2(p0.x, p0.y - 9 * bs), ImVec2(p0.x, p0.y + 9 * bs), col);
             }
-            if (!iconBone) dl->AddCircleFilled(p0, 3.2f, col);
+            if (ring > 0) { // the joint: an open ring
+                const float line = std::min(1.8f * uiScale, ring * 0.5f);
+                dl->AddCircleFilled(p0, ring, IM_COL32(24, 24, 28, 210));
+                dl->AddCircle(p0, std::max(0.5f, ring - line / 2), col, 0, line);
+            } else if (!iconBone) dl->AddCircleFilled(p0, 3.2f * bs, col);
             if (showBoneNames || sel || bd.showName) dl->AddText(ImVec2(p0.x + (iconBone ? 16 : 6) * uiScale, p0.y - 18), IM_COL32(230, 230, 230, 220), bd.name.c_str());
         }
     }
@@ -813,12 +860,14 @@ void Editor::viewportInput() {
     Vec2 mw = toWorld(mouse);
 
     // Pan (right / middle drag, or Space or J + left drag) and zoom (wheel, or U + drag).
-    if (vpHovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
+    static ImVec2 panSpeed;
+    if (vpHovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || (gPrefs.middlePans && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) ||
                       (panKeyHeld() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
         drag = Drag();
         drag.active = true;
         drag.kind = 2;
         drag.startScreen = mouse;
+        panSpeed = ImVec2(0, 0);
         drag.handle = ImGui::IsMouseClicked(ImGuiMouseButton_Right) ? 1 : 0; // a right press that does not move cycles the Edit Mesh tools
     }
     if (drag.active && drag.kind == 2) {
@@ -827,9 +876,17 @@ void Editor::viewportInput() {
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         camX -= io.MouseDelta.x / zoom;
         camY += io.MouseDelta.y / zoom;
+        const float recent = 1 - std::exp(-io.DeltaTime * 25), per = 1 / std::max(io.DeltaTime, 1e-3f); // the speed over the last moments
+        panSpeed.x += (io.MouseDelta.x * per - panSpeed.x) * recent;
+        panSpeed.y += (io.MouseDelta.y * per - panSpeed.y) * recent;
         if (std::fabs(mouse.x - drag.startScreen.x) + std::fabs(mouse.y - drag.startScreen.y) > 4) drag.moved = true;
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             drag.active = false;
+            if (gPrefs.panMomentum && dist(mouse, drag.startScreen) > 40 * uiScale && std::hypot(panSpeed.x, panSpeed.y) > 350 * uiScale) { // let go while moving fast
+                const float most = 4000 * uiScale, k = std::min(1.0f, most / std::hypot(panSpeed.x, panSpeed.y));
+                fling = ImVec2(panSpeed.x * k, panSpeed.y * k);
+                glideEnd = ImGui::GetTime() + 1.5;
+            }
             if (drag.handle == 1 && !drag.moved && meshMode != MeshMode::Off && meshMode != MeshMode::New) {
                 int sl = -1;
                 Attachment* sa = selectedAttachment(&sl);
@@ -856,6 +913,20 @@ void Editor::viewportInput() {
     // Path editing: with the Mesh Tools Modify / Create / Delete tools on a selected path (Setup mode, unweighted).
     const bool pathEditing = meshMode != MeshMode::Off && meshMode != MeshMode::New && selAtt && selAtt->type == AttachmentType::Path &&
                              doc.mode == Mode::Setup && !selAtt->isWeighted();
+
+    if (vpHovered && ImGui::IsAnyMouseDown()) fling = ImVec2(0, 0); // a press stops the canvas
+    if (!gPrefs.middlePans && vpHovered && !drag.active && !picking() && !bindMode && !pathEditing && meshMode != MeshMode::New && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) { // the middle button always starts a selection box
+        drag = Drag();
+        drag.active = drag.middle = true;
+        drag.kind = 3;
+        drag.startScreen = mouse;
+        drag.startWorld = drag.lastWorld = mw;
+        if (!io.KeyCtrl && !io.KeyShift) {
+            if (meshEditing || doc.tool == Tool::Weights) meshSelection.clear();
+            else doc.clearSelection();
+        }
+        return;
+    }
 
     // ---- mouse down ----
     if (vpHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !panKeyHeld()) {
@@ -910,7 +981,7 @@ void Editor::viewportInput() {
 
         // A double click on empty viewport leaves whatever mode is active (Weights, Create, mesh editing, Bind, parent
         // picking) for the transform tools and deselects everything.
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !add && !gizmoHit(mouse) && pickBone(mouse) < 0 && pickSlot(mouse) < 0 &&
+        if (doubleClicked() && !add && !gizmoHit(mouse) && pickBone(mouse) < 0 && pickSlot(mouse) < 0 &&
             !(meshEditing && meshMode != MeshMode::Modify)) {
             bool onVertex = false;
             std::vector<float> wv;
@@ -1130,7 +1201,7 @@ void Editor::viewportInput() {
             int ph = -1;
             for (size_t k = 0; k < newHull.size(); k++)
                 if (dist(toScreen(sb.localToWorld(newHull[k])), mouse) < 8 * uiScale) ph = (int)k;
-            if (ph >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { hullStep(); newHull.erase(newHull.begin() + ph); return; }
+            if (ph >= 0 && doubleClicked()) { hullStep(); newHull.erase(newHull.begin() + ph); return; }
             if (ph == 0 && newHull.size() >= 3) { meshFinishNew(true); return; }
             if (ph >= 0) { drag.active = true; drag.kind = 8; drag.newPoint = ph; return; }
             hullStep();
@@ -1145,7 +1216,7 @@ void Editor::viewportInput() {
             for (int k = 0; k < selAtt->vertexCount(); k++)
                 if (dist(toScreen({wv[k * 2], wv[k * 2 + 1]}), mouse) < 7) hit = k;
             // Double-click a vertex (Modify or Create) deletes it.
-            if (hit >= 0 && (meshMode == MeshMode::Modify || meshMode == MeshMode::Create) && doc.mode == Mode::Setup && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (hit >= 0 && (meshMode == MeshMode::Modify || meshMode == MeshMode::Create) && doc.mode == Mode::Setup && doubleClicked()) {
                 std::string an = selAtt->name;
                 bool weighted = selAtt->isWeighted();
                 if (!doc.deleteMeshVertices(selSlot, an, {hit})) setStatus(weighted ? "Unbind weights before deleting vertices" : "A mesh needs at least 3 vertices");
@@ -1263,7 +1334,7 @@ void Editor::viewportInput() {
         }
 
         // A double click on empty viewport clears the selection (and with it the parent guide); nothing else changes.
-        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !add && !gizmoHit(mouse) && pickBone(mouse) < 0 && pickSlot(mouse) < 0) {
+        if (doubleClicked() && !add && !gizmoHit(mouse) && pickBone(mouse) < 0 && pickSlot(mouse) < 0) {
             doc.clearSelection();
             drag.active = false;
             return;
@@ -1385,7 +1456,7 @@ void Editor::viewportInput() {
     }
 
     // ---- dragging ----
-    bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    bool down = ImGui::IsMouseDown(drag.middle ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left);
     if (dist(mouse, drag.startScreen) > 3) drag.moved = true;
 
     if (drag.kind == 7) { // direct weights: drag up/down to change the selected bones' weights on the selected vertices
@@ -2052,7 +2123,8 @@ bool Editor::slotSelected(int si) {
 }
 
 void Editor::drawImageOutlines() {
-    if (!showImages) return;
+    if (!showImages || !gPrefs.highlight) return;
+    const bool smooth = gPrefs.highlightSmooth != 0;
     auto imagePath = [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); };
     const float width = 1.6f * std::max(1.0f, uiScale);
     std::vector<int> selected;
@@ -2063,10 +2135,10 @@ void Editor::drawImageOutlines() {
         if (a->type == AttachmentType::Region || !editingMesh) selected.push_back(si);
     }
     const Color blue{90 / 255.0f, 210 / 255.0f, 1, 1}; // kSelect
-    if (selected.size() > 24) gfx.drawOutline(doc.sk, selected, imagePath, blue, width); // very many: one outline round them all
-    else for (int si : selected) gfx.drawOutline(doc.sk, {si}, imagePath, blue, width);
+    if (selected.size() > 24) gfx.drawOutline(doc.sk, selected, imagePath, blue, width, smooth); // very many: one outline round them all
+    else for (int si : selected) gfx.drawOutline(doc.sk, {si}, imagePath, blue, width, smooth);
     if (hoverSlot >= 0 && hoverSlot < (int)doc.sk.slots.size() && slotVisible(hoverSlot) && !slotSelected(hoverSlot))
-        gfx.drawOutline(doc.sk, {hoverSlot}, imagePath, Color(1, 1, 1, 1), width);
+        gfx.drawOutline(doc.sk, {hoverSlot}, imagePath, Color(1, 1, 1, 1), width, smooth);
 }
 
 static void dottedPolygon(ImDrawList* dl, const std::vector<ImVec2>& p, ImU32 col, float dash, float gap, float th) {
@@ -2106,7 +2178,7 @@ void Editor::drawHover(ImDrawList* dl) {
     std::vector<float> v;
     if (!doc.sk.worldVertices(slot, *a, v) || v.size() < 4) return;
     const bool isImage = a->type == AttachmentType::Region || a->type == AttachmentType::Mesh || a->type == AttachmentType::LinkedMesh;
-    if (slotSelected(hoverSlot)) return; // it has its blue outline already
+    if (slotSelected(hoverSlot) || (isImage && !gPrefs.highlight)) return; // it has its blue outline already
     if (!isImage || !gfx.image(doc.imagePathFor(*a, slot.sequenceIndex))) { // no picture to follow (drawImageOutlines): its shape
         const Attachment* gm = a;
         if (a->type == AttachmentType::LinkedMesh) gm = doc.data.findAttachment(doc.data.findSkin(a->parentSkin), hoverSlot, a->parentMesh);
@@ -2134,7 +2206,8 @@ void Editor::drawHoverChip(ImDrawList* dl) {
     struct Item { Icon icon; ImU32 color; std::string text; };
     std::vector<Item> items;
     const SkeletonData& d = doc.data;
-    auto boneItem = [&](int b) { return Item{Icon::Bone, toU32(d.bones[b].color), d.bones[b].name}; };
+    const std::vector<char> constrained = doc.constrainedBones();
+    auto boneItem = [&](int b) { return Item{b < (int)constrained.size() && constrained[b] ? Icon::BoneHollow : Icon::Bone, toU32(d.bones[b].color), d.bones[b].name}; };
     auto attIcon = [&](const Attachment* a) -> Icon {
         if (!a) return Icon::Region;
         switch (a->type) {
@@ -2150,6 +2223,7 @@ void Editor::drawHoverChip(ImDrawList* dl) {
     auto chain = [&](int bone) {
         std::vector<int> c;
         for (int b = bone; b >= 0; b = d.bones[b].parent) c.push_back(b);
+        if ((int)c.size() > gPrefs.breadcrumbs + 1) c.resize(gPrefs.breadcrumbs + 1); // Settings > Viewport > Breadcrumbs
         std::reverse(c.begin(), c.end());
         for (int b : c) items.push_back(boneItem(b));
     };
@@ -2253,7 +2327,10 @@ void Editor::viewportToolbar() { viewportToolbarImpl(); }
 void Editor::viewportToolbarImpl() {
     const float full = uiScale;
     float shrink = toolPanelSize <= 1 ? 0.74f : toolPanelSize == 2 ? 0.86f : 1.0f; // Settings > User interface > Tool panel size
-    if (!tbCustom) shrink = std::min(shrink, std::max(0.74f, (vpSize.x - 70 * full) / (710 * full))); // a narrow viewport: a little smaller, to stay one row
+    // Names on the tool buttons: Automatic drops them when the panels would not fit in one row even at their smallest.
+    const float wide = gPrefs.toolbarLabels == 2 ? 574.0f : 710.0f;
+    const bool names = gPrefs.toolbarLabels == 1 || (gPrefs.toolbarLabels == 0 && (tbCustom || vpSize.x - 70 * full >= 710 * full * 0.74f));
+    if (!tbCustom) shrink = std::min(shrink, std::max(0.74f, (vpSize.x - 70 * full) / ((names ? wide : 574.0f) * full))); // a narrow viewport: a little smaller, to stay one row
     const float u = full * shrink;
     if (ImGui::GetTime() < weightsNoticeUntil) { // the Weights view is in the way of Edit Mesh
         const char* msg = "Leave the Weights view to edit the mesh: click Apply in Weights, or double-click empty space";
@@ -2274,13 +2351,13 @@ void Editor::viewportToolbarImpl() {
     const float rowH = std::round(24 * u);
     // Four separate panels (tools, transform fields, axes, visibility), each its own window. Locked they stay put; unlocked,
     // drag the background of any of them anywhere over the viewport (they snap to its edges). Right-click the lock to reset.
-    const float fw = 62 * u, tw = 100 * u, labelW = 52 * u, cellW = 24 * u;
+    const float fw = 62 * u, toolsW = (names ? 92 : 52) * u, tw = (names ? 100 : 30) * u, axesW = (names ? 82 : 56) * u, labelW = 52 * u, cellW = 24 * u;
     const float panelPadX = 2 * st.WindowPadding.x;
     const float panelH = 4 * rowH + 3 * st.ItemSpacing.y + 2 * st.WindowPadding.y;
-    const float panelW[4] = {92 * u + panelPadX, tw + 4 * u + fw * 2 + st.ItemSpacing.x + 4 * u + 20 * u + panelPadX, 82 * u + panelPadX, labelW + 3 * (2 * u + cellW) + 2 * u + 46 * u + panelPadX}; // 46: the Boxes toggle
+    const float panelW[4] = {toolsW + panelPadX, tw + 4 * u + fw * 2 + st.ItemSpacing.x + 4 * u + 20 * u + panelPadX, axesW + panelPadX, labelW + 3 * (2 * u + cellW) + 2 * u + 46 * u + panelPadX}; // 46: the Boxes toggle
     const float gap = 8 * u;
     static float lastPanelH = 0, lastPanelW[4] = {};
-    if (tbCustom && lastPanelH > 0 && lastPanelH != panelH) // another size: panels the user placed keep to the edge they were nearest
+    if (tbCustom && lastPanelH > 0 && (lastPanelH != panelH || !std::equal(panelW, panelW + 4, lastPanelW))) // another size: panels the user placed keep to the edge they were nearest
         for (int i = 0; i < 4; i++) {
             if (tbPos[i].y + lastPanelH / 2 > vpSize.y / 2) tbPos[i].y += lastPanelH - panelH;
             if (tbPos[i].x + lastPanelW[i] / 2 > vpSize.x / 2) tbPos[i].x += lastPanelW[i] - panelW[i];
@@ -2292,13 +2369,14 @@ void Editor::viewportToolbarImpl() {
     const ImVec2 zoomSize(70 * full, std::min(vpSize.y, 240 * full)); // the zoom controls, bottom-left
     if (!tbCustom) { // no places of the user's own: centred along the bottom, worked out every frame. Too narrow for one row: several, beside the zoom controls.
         auto rowWidth = [&](int from, int to) { float w = -gap; for (int k = from; k < to; k++) w += panelW[k] + gap; return w; };
-        const float left = (vpSize.x - rowWidth(0, 4)) / 2 >= zoomSize.x ? 0 : zoomSize.x, room = vpSize.x - left;
+        const int side = doc.mode == Mode::Setup ? gPrefs.toolbarSetup : gPrefs.toolbarAnimate; // 0 left, 1 centre, 2 right
+        const float left = side != 0 && (vpSize.x - rowWidth(0, 4)) / 2 >= zoomSize.x ? 0 : zoomSize.x, room = vpSize.x - left;
         int first[5] = {0}, rows = 0;
         for (int i = 1; i <= 4; i++)
             if (i == 4 || rowWidth(first[rows], i + 1) > room) first[++rows] = i;
         for (int r = 0; r < rows; r++)
             for (int i = first[r]; i < first[r + 1]; i++)
-                tbPos[i] = ImVec2(left + std::max(0.0f, (room - rowWidth(first[r], first[r + 1])) / 2) + rowWidth(first[r], i) + gap, vpSize.y - (panelH + gap) * (rows - r) + gap - 8);
+                tbPos[i] = ImVec2(left + std::max(0.0f, (room - rowWidth(first[r], first[r + 1])) * side / 2) + rowWidth(first[r], i) + gap, vpSize.y - (panelH + gap) * (rows - r) + gap - 8);
     }
     for (int i = 0; i < 4; i++) {
         tbPos[i].x = clampf(tbPos[i].x, 0, std::max(0.0f, vpSize.x - panelW[i]));
@@ -2360,9 +2438,12 @@ void Editor::viewportToolbarImpl() {
         ImGui::End();
         ImGui::PopStyleColor();
     };
+    auto tbButton = [&](const char* id, Icon ic, const char* label, bool on, float w, const char* tip) {
+        return iconButton(id, ic, names ? label : "", on, ImVec2(w, rowH), tip);
+    };
     auto toolBtn = [&](const char* id, Icon ic, const char* label, Tool t, float w, bool enabled, const char* tip) {
         ImGui::BeginDisabled(!enabled);
-        if (iconButton(id, ic, label, doc.tool == t, ImVec2(w, rowH), tip)) {
+        if (tbButton(id, ic, label, doc.tool == t, w, tip)) {
             doc.tool = t;
             if (t == Tool::Weights) { showWeights = true; ImGui::SetWindowFocus(trWindow("Weights")); } // the weights panel comes forward with the tool
         }
@@ -2371,9 +2452,9 @@ void Editor::viewportToolbarImpl() {
     // Tools column.
     beginPanel(0, "##tbTools");
     ImGui::BeginGroup();
-    toolBtn("##pose", Icon::Pose, tr("Pose"), Tool::Pose, 92 * u, true, "Pose (B): pose the skeleton by dragging bones");
-    toolBtn("##weights", Icon::Weights, tr("Weights"), Tool::Weights, 92 * u, true, "Weights (G): paint mesh weights");
-    toolBtn("##create", Icon::Create, tr("Create"), Tool::Create, 92 * u, doc.mode == Mode::Setup, "Create (N): drag to create bones");
+    toolBtn("##pose", Icon::Pose, tr("Pose"), Tool::Pose, toolsW, true, "Pose (B): pose the skeleton by dragging bones");
+    toolBtn("##weights", Icon::Weights, tr("Weights"), Tool::Weights, toolsW, true, "Weights (G): paint mesh weights");
+    toolBtn("##create", Icon::Create, tr("Create"), Tool::Create, toolsW, doc.mode == Mode::Setup, "Create (N): drag to create bones");
     if (panelDimmed) ImGui::EndDisabled(); // the lock stays usable
     if (iconOnlyButton("##tbLock", Icon::Lock, !toolbarLocked, rowH,
                        toolbarLocked ? "Unlock the panels to drag them anywhere over the viewport (right-click: reset their places)" : "Lock the panels in place (right-click: reset their places)"))
@@ -2483,27 +2564,35 @@ void Editor::viewportToolbarImpl() {
     beginPanel(2, "##tbAxes");
     ImGui::BeginGroup();
     auto axisBtn = [&](const char* id, Icon ic, const char* label, Axes a, const char* tip) {
-        if (iconButton(id, ic, label, doc.axes == a, ImVec2(82 * u, rowH), tip)) doc.axes = a;
+        if (tbButton(id, ic, label, doc.axes == a, axesW, tip)) doc.axes = a;
     };
     axisBtn("##aL", Icon::AxisLocal, tr("Local"), Axes::Local, "Local axes: gizmo follows the bone");
     axisBtn("##aP", Icon::AxisParent, tr("Parent"), Axes::Parent, "Parent axes: translate along the parent's axes");
     axisBtn("##aW", Icon::AxisWorld, tr("World"), Axes::World, "World axes: translate along the screen axes");
     if (doc.mode == Mode::Animate) {
         ImGui::PushStyleColor(ImGuiCol_Button, doc.autoKey ? ImVec4(0.75f, 0.22f, 0.22f, 1) : uiRaised());
-        if (ImGui::Button(tr("Auto Key"), ImVec2(82 * u, rowH))) doc.autoKey = !doc.autoKey;
+        if (ImGui::Button(names ? tr("Auto Key") : "##autokey", ImVec2(axesW, rowH))) doc.autoKey = !doc.autoKey;
+        if (!names) {
+            const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+            drawIcon(cdl, Icon::Key, ImVec2((mn.x + mx.x) / 2, (mn.y + mx.y) / 2), rowH * 0.66f, ImGui::GetColorU32(ImGuiCol_Text));
+        }
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Auto Key (Ctrl+Shift+A): record changes as keys"));
     } else {
         // Setup mode: compensation keeps children / images where they are while their bone is transformed.
-        auto compBtn = [&](const char* label, bool& flag, const char* tip) {
+        auto compBtn = [&](const char* label, Icon ic, bool& flag, const char* tip) {
             ImGui::PushStyleColor(ImGuiCol_Button, flag ? ImVec4(0.16f, 0.52f, 0.75f, 1) : uiRaised());
-            if (ImGui::Button(label, ImVec2(40 * u, rowH))) flag = !flag;
+            if (ImGui::Button(names ? label : std::strchr(label, '#'), ImVec2((axesW - 2 * u) / 2, rowH))) flag = !flag;
+            if (!names) {
+                const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+                drawIcon(cdl, ic, ImVec2((mn.x + mx.x) / 2, (mn.y + mx.y) / 2), rowH * 0.62f, ImGui::GetColorU32(ImGuiCol_Text));
+            }
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
         };
-        compBtn("Bone##bc", doc.boneCompensation, "Bone compensation: child bones keep their place while this bone is transformed");
+        compBtn("Bone##bc", Icon::Bone, doc.boneCompensation, "Bone compensation: child bones keep their place while this bone is transformed");
         ImGui::SameLine(0, 2 * u);
-        compBtn("Img##ic", doc.imageCompensation, "Image compensation: this bone's images keep their place while it is transformed");
+        compBtn("Img##ic", Icon::Image, doc.imageCompensation, "Image compensation: this bone's images keep their place while it is transformed");
     }
     ImGui::EndGroup();
     endPanel(2);

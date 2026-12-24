@@ -12,12 +12,16 @@ SavedLayout Editor::captureLayout() const {
                                   const_cast<bool*>(&showAnimations), const_cast<bool*>(&showSkins), const_cast<bool*>(&showEvents), const_cast<bool*>(&showMeshTools),
                                   const_cast<bool*>(&showWeights), const_cast<bool*>(&showPreview), const_cast<bool*>(&showMetrics), const_cast<bool*>(&showOutline),
                                   const_cast<bool*>(&showProblems)};
-    for (int i = 0; i < kLayoutPanels; i++) l.panels[i] = *flags[i];
+    for (int i = 0; i < kLayoutPanels; i++) {
+        l.panels[i] = *flags[i];
+        for (const auto& hidden : hiddenPanels) l.panels[i] |= hidden.second == flags[i]; // put away for a moment, but part of the layout
+    }
     l.ini = ImGui::SaveIniSettingsToMemory();
     return l;
 }
 
 void Editor::applyLayout(const SavedLayout& l) {
+    showHiddenPanels();
     bool* flags[kLayoutPanels] = {&showTree, &showProps, &showDopesheet, &showGraph, &showAnimations, &showSkins, &showEvents, &showMeshTools,
                                   &showWeights, &showPreview, &showMetrics, &showOutline, &showProblems};
     for (int i = 0; i < kLayoutPanels; i++) *flags[i] = l.panels[i];

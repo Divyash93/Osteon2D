@@ -238,11 +238,13 @@ bool saveGifFile(const std::string& path, int w, int h, const std::vector<std::v
 
 void RenderTarget::release() {
     safeRelease(srv); safeRelease(rtv); safeRelease(tex); safeRelease(dsv); safeRelease(ds);
+    safeRelease(msRtv); safeRelease(msTex);
     w = h = 0;
+    samples = 1;
 }
 
 static const char* kShader = R"(
-cbuffer View : register(b0) { float4 cam; float4 size; float4 bgA; float4 bgB; };
+cbuffer View : register(b0) { float4 cam; float4 size; float4 bgA; float4 bgB; float4 more; }; // more.x: keep edges
 struct VSIn { float2 pos : POSITION; float2 uv : TEXCOORD0; float4 light : COLOR0; float4 dark : COLOR1; };
 struct PSIn { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float4 light : COLOR0; float4 dark : COLOR1; };
 Texture2D tex : register(t0);
@@ -258,7 +260,9 @@ PSIn vs_main(VSIn i) {
   return o;
 }
 float4 ps_main(PSIn i) : SV_TARGET {
-  float4 t = lerp(tex.Sample(smpPoint, i.uv), tex.Sample(smp, i.uv), cam.w); // premultiplied; cam.w = smoothing (0 nearest .. 1 bilinear)
+  float4 sharp = tex.Sample(smpPoint, i.uv);
+  float4 t = lerp(sharp, tex.Sample(smp, i.uv), cam.w); // premultiplied; cam.w = smoothing (0 nearest .. 1 bilinear)
+  if (more.x > 0.5 && sharp.a < 0.996) t = sharp;
   float4 o;
   o.a = t.a * i.light.a;
   o.rgb = ((t.a - 1.0) * i.dark.a + 1.0 - t.rgb) * i.dark.rgb + t.rgb * i.light.rgb;
@@ -267,6 +271,7 @@ float4 ps_main(PSIn i) : SV_TARGET {
 }
 float4 ps_checker(PSIn i) : SV_TARGET {
   float2 c;
+  if (size.w > 1.5) return lerp(bgA, bgB, saturate(i.pos.y / size.y));
   if (size.w > 0.5) {
     // World-space cells: they grow and shrink with the zoom. Zoomed far out, cells double until they stay readable.
     float t = size.z;
@@ -341,6 +346,7 @@ static ID3DBlob* compile(const char* entry, const char* target) {
 
 bool Gfx::init(ID3D11Device* dev, ID3D11DeviceContext* c) {
     device = dev; ctx = c;
+    maxSamples = 8;
     ID3DBlob* vsb = compile("vs_main", "vs_4_0");
     ID3DBlob* psb = compile("ps_main", "ps_4_0");
     ID3DBlob* pcb = compile("ps_checker", "ps_4_0");
@@ -365,7 +371,7 @@ bool Gfx::init(ID3D11Device* dev, ID3D11DeviceContext* c) {
     vsb->Release(); psb->Release(); pcb->Release(); psb2->Release();
 
     D3D11_BUFFER_DESC cbd = {};
-    cbd.ByteWidth = 64;
+    cbd.ByteWidth = 80;
     cbd.Usage = D3D11_USAGE_DYNAMIC;
     cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -407,6 +413,9 @@ bool Gfx::init(ID3D11Device* dev, ID3D11DeviceContext* c) {
     device->CreateSamplerState(&sd, &sampler);
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     device->CreateSamplerState(&sd, &samplerPoint);
+    sd.Filter = D3D11_FILTER_ANISOTROPIC;
+    sd.MaxAnisotropy = 8;
+    device->CreateSamplerState(&sd, &samplerAniso);
 
     D3D11_DEPTH_STENCIL_DESC dd = {};
     device->CreateDepthStencilState(&dd, &dsOff);
@@ -447,7 +456,7 @@ void Gfx::shutdown() {
     indices.clear();
     batchTex = nullptr;
     for (auto& b : blends) safeRelease(b);
-    safeRelease(noColorWrite); safeRelease(raster); safeRelease(sampler); safeRelease(samplerPoint);
+    safeRelease(noColorWrite); safeRelease(raster); safeRelease(sampler); safeRelease(samplerPoint); safeRelease(samplerAniso); safeRelease(missingSrv);
     safeRelease(dsOff); safeRelease(dsWrite); safeRelease(dsTest); safeRelease(whiteSrv);
 }
 
@@ -555,9 +564,29 @@ Image* Gfx::addImage(const std::string& path, std::unique_ptr<Image> img, const 
     return raw;
 }
 
-bool Gfx::ensureTarget(RenderTarget& rt, int w, int h) {
+// A red box with a cross: stands for an image that cannot be loaded.
+ID3D11ShaderResourceView* Gfx::missingImage() {
+    if (missingSrv) return missingSrv;
+    const int n = 128;
+    std::vector<uint8_t> px((size_t)n * n * 4);
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            const int edge = std::min({x, y, n - 1 - x, n - 1 - y});
+            const bool line = edge < 5 || std::abs(x - y) < 4 || std::abs(x + y - (n - 1)) < 4;
+            const uint8_t c[4] = {(uint8_t)(line ? 235 : 110), (uint8_t)(line ? 60 : 16), (uint8_t)(line ? 60 : 16), (uint8_t)(line ? 255 : 170)}; // premultiplied
+            std::copy(c, c + 4, &px[((size_t)y * n + x) * 4]);
+        }
+    return missingSrv = createTexture(n, n, px.data());
+}
+
+bool Gfx::ensureTarget(RenderTarget& rt, int w, int h, int samples) {
     w = std::max(1, w); h = std::max(1, h);
-    if (rt.w == w && rt.h == h && rt.tex) return true;
+    samples = std::min(samples, maxSamples);
+    for (UINT q = 0; samples > 1; samples /= 2) // what this graphics card can do
+        if (device && SUCCEEDED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_R8G8B8A8_UNORM, samples, &q)) && q > 0 &&
+            SUCCEEDED(device->CheckMultisampleQualityLevels(DXGI_FORMAT_D24_UNORM_S8_UINT, samples, &q)) && q > 0) break;
+    samples = std::max(1, samples);
+    if (rt.w == w && rt.h == h && rt.tex && rt.samples == samples) return true;
     rt.release();
     rt.w = rt.h = 0;
     if (!device || w > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || h > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) return false;
@@ -569,12 +598,18 @@ bool Gfx::ensureTarget(RenderTarget& rt, int w, int h) {
     bool ok = SUCCEEDED(device->CreateTexture2D(&td, nullptr, &rt.tex)) && rt.tex &&
               SUCCEEDED(device->CreateRenderTargetView(rt.tex, nullptr, &rt.rtv)) &&
               SUCCEEDED(device->CreateShaderResourceView(rt.tex, nullptr, &rt.srv));
+    td.SampleDesc.Count = samples;
+    if (samples > 1) {
+        td.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ok = ok && SUCCEEDED(device->CreateTexture2D(&td, nullptr, &rt.msTex)) && rt.msTex && SUCCEEDED(device->CreateRenderTargetView(rt.msTex, nullptr, &rt.msRtv));
+    }
     td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
     td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
     ok = ok && SUCCEEDED(device->CreateTexture2D(&td, nullptr, &rt.ds)) && rt.ds &&
          SUCCEEDED(device->CreateDepthStencilView(rt.ds, nullptr, &rt.dsv));
-    if (!ok) { rt.release(); return false; }
+    if (!ok) { rt.release(); if (samples > 1) maxSamples = 1; return samples > 1 && ensureTarget(rt, w, h); } // not enough video memory for many samples
     rt.w = w; rt.h = h;
+    rt.samples = samples;
     return true;
 }
 
@@ -583,9 +618,10 @@ void Gfx::begin(RenderTarget& rt, float camX, float camY, float zoom, const Rend
     viewZoom = zoom;
     float clear[4] = {0, 0, 0, 0};
     if (!rt.rtv || !rt.dsv) { current = nullptr; return; } // the target could not be made: draw nothing
-    ctx->ClearRenderTargetView(rt.rtv, clear);
+    ID3D11RenderTargetView* target = rt.drawTo();
+    ctx->ClearRenderTargetView(target, clear);
     ctx->ClearDepthStencilView(rt.dsv, D3D11_CLEAR_STENCIL | D3D11_CLEAR_DEPTH, 1, 0);
-    ctx->OMSetRenderTargets(1, &rt.rtv, rt.dsv);
+    ctx->OMSetRenderTargets(1, &target, rt.dsv);
     D3D11_VIEWPORT vp = {0, 0, (float)rt.w, (float)rt.h, 0, 1};
     ctx->RSSetViewports(1, &vp);
     ctx->RSSetState(raster);
@@ -593,14 +629,14 @@ void Gfx::begin(RenderTarget& rt, float camX, float camY, float zoom, const Rend
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(vs, nullptr, 0);
     ctx->PSSetShader(ps, nullptr, 0);
-    ID3D11SamplerState* samplers[2] = {sampler, samplerPoint};
+    ID3D11SamplerState* samplers[2] = {opt.anisotropic && samplerAniso ? samplerAniso : sampler, samplerPoint};
     ctx->PSSetSamplers(0, 2, samplers);
     ctx->OMSetDepthStencilState(dsOff, 0);
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         float* f = (float*)m.pData;
-        float data[16] = {camX, camY, zoom, opt.smoothing, (float)rt.w, (float)rt.h, opt.checker, opt.checkerWorld ? 1.0f : 0.0f,
-                          opt.bgA.r, opt.bgA.g, opt.bgA.b, opt.bgA.a, opt.bgB.r, opt.bgB.g, opt.bgB.b, opt.bgB.a};
+        float data[20] = {camX, camY, zoom, opt.smoothing, (float)rt.w, (float)rt.h, opt.checker, opt.gradient ? 2.0f : opt.checkerWorld ? 1.0f : 0.0f,
+                          opt.bgA.r, opt.bgA.g, opt.bgA.b, opt.bgA.a, opt.bgB.r, opt.bgB.g, opt.bgB.b, opt.bgB.a, opt.keepEdges ? 1.0f : 0.0f};
         memcpy(f, data, sizeof data);
         ctx->Unmap(cb, 0);
     }
@@ -684,7 +720,8 @@ Image* Gfx::slotImage(const Skeleton& sk, int si, const std::function<std::strin
     return img && img->srv && sk.worldVertices(slot, *att, world) ? img : nullptr;
 }
 
-void Gfx::addSlotGeometry(const Attachment& geom, const std::vector<float>& world, uint32_t light, uint32_t dark) {
+void Gfx::addSlotGeometry(const Attachment& geom, const std::vector<float>& world, uint32_t light, uint32_t dark, bool cullBack) {
+    const size_t firstIndex = indices.size();
     const uint32_t base = (uint32_t)verts.size();
     if (geom.type == AttachmentType::Region) {
         const float uv[8] = {0, 1, 0, 0, 1, 0, 1, 1};
@@ -695,6 +732,18 @@ void Gfx::addSlotGeometry(const Attachment& geom, const std::vector<float>& worl
             verts.push_back({world[i], world[i + 1], geom.uvs[i], geom.uvs[i + 1], light, dark});
         for (int t : geom.triangles) indices.push_back(base + t);
     }
+    if (!cullBack) return;
+    // Facing away: the picture is seen mirrored. Judged against the texture, so the order of a triangle's corners does not matter.
+    size_t keep = firstIndex;
+    for (size_t i = firstIndex; i + 2 < indices.size(); i += 3) {
+        const uint32_t t[3] = {indices[i], indices[i + 1], indices[i + 2]};
+        if (t[0] >= verts.size() || t[1] >= verts.size() || t[2] >= verts.size()) continue;
+        const Vertex &a = verts[t[0]], &b = verts[t[1]], &c = verts[t[2]];
+        const float world2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x), uv2 = (b.u - a.u) * (c.v - a.v) - (b.v - a.v) * (c.u - a.u);
+        if ((world2 > 0) == (uv2 > 0)) continue; // v runs down and y up, so they differ in sign when it faces us
+        for (uint32_t k : t) indices[keep++] = k;
+    }
+    indices.resize(keep);
 }
 
 // A see-through area is a glow when its alpha varies, and glass or a flat shadow when it is even: only the first is tinted by
@@ -737,7 +786,7 @@ static std::vector<uint8_t> glowAreas(const Image& im, int& w, int& h) {
 }
 
 void Gfx::drawOutline(const Skeleton& sk, const std::vector<int>& slots, const std::function<std::string(const Attachment&, int)>& imagePath,
-                      const Color& color, float width) {
+                      const Color& color, float width, bool smooth) {
     if (!current || slots.empty()) return;
     flush();
     RenderTarget& target = *current;
@@ -748,6 +797,9 @@ void Gfx::drawOutline(const Skeleton& sk, const std::vector<int>& slots, const s
     ctx->OMSetDepthStencilState(dsOff, 0);
     ctx->OMSetBlendState(blendMax, none, 0xffffffff);
     ctx->PSSetShader(psMask, nullptr, 0);
+    ID3D11SamplerState* used = nullptr;
+    ctx->PSGetSamplers(0, 1, &used);
+    ctx->PSSetSamplers(0, 1, smooth ? &sampler : &samplerPoint); // the image's own pixels show in an outline that is not smoothed
     float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
     std::vector<float> world;
     for (int si : slots) {
@@ -767,7 +819,9 @@ void Gfx::drawOutline(const Skeleton& sk, const std::vector<int>& slots, const s
         for (const Vertex& v : verts) { x0 = std::min(x0, v.x); x1 = std::max(x1, v.x); y0 = std::min(y0, v.y); y1 = std::max(y1, v.y); }
         flush();
     }
-    ctx->OMSetRenderTargets(1, &target.rtv, target.dsv);
+    ctx->PSSetSamplers(0, 1, &sampler);
+    ID3D11RenderTargetView* back = target.drawTo();
+    ctx->OMSetRenderTargets(1, &back, target.dsv);
     setBlend(BlendMode::Normal);
     if (x0 <= x1 && y0 <= y1) { // only round the images: the rest of the target has no outline
         const float m = (width + 3) / viewZoom;
@@ -781,6 +835,8 @@ void Gfx::drawOutline(const Skeleton& sk, const std::vector<int>& slots, const s
     }
     ID3D11ShaderResourceView* unbind[2] = {};
     ctx->PSSetShaderResources(0, 2, unbind); // the mask is drawn into again next time
+    ctx->PSSetSamplers(0, 1, &used);
+    safeRelease(used);
     ctx->PSSetShader(ps, nullptr, 0);
     batchTex = nullptr;
     batchBlend = BlendMode::Normal;
@@ -823,19 +879,22 @@ void Gfx::drawSkeleton(const Skeleton& sk, const std::function<std::string(const
         }
         if (att && (att->type == AttachmentType::Region || att->type == AttachmentType::Mesh || att->type == AttachmentType::LinkedMesh)) {
             const Attachment* geom = nullptr;
-            if (Image* img = slotImage(sk, si, imagePath, world, geom)) {
+            Image* img = slotImage(sk, si, imagePath, world, geom);
+            ID3D11ShaderResourceView* srv = img ? img->srv : nullptr;
+            if (!srv && opt.missing && geom && !image(imagePath(*att, slot.sequenceIndex)) && sk.worldVertices(slot, *att, world)) srv = missingImage();
+            if (srv) {
                 const SlotData& sd = sk.data->slots[si];
                 BlendMode blend = sd.blend;
-                if (img->srv != batchTex || blend != batchBlend) {
+                if (srv != batchTex || blend != batchBlend) {
                     flush();
-                    batchTex = img->srv;
+                    batchTex = srv;
                     if (blend != batchBlend) { batchBlend = blend; setBlend(blend); }
                 }
                 Color light = sk.color * slot.color * att->color * opt.tint;
                 light.a *= opt.alphaScale;
                 uint32_t lc = light.toABGR();
                 uint32_t dc = slot.hasDark ? Color(slot.dark.r, slot.dark.g, slot.dark.b, 1).toABGR() : 0;
-                addSlotGeometry(*geom, world, lc, dc);
+                addSlotGeometry(*geom, world, lc, dc, opt.cullBack);
             }
         }
         if (clipping && si == clipEnd) endClip();
@@ -863,6 +922,7 @@ void Gfx::end() {
     flush();
     ID3D11RenderTargetView* none = nullptr;
     ctx->OMSetRenderTargets(1, &none, nullptr);
+    if (current && current->msTex) ctx->ResolveSubresource(current->tex, 0, current->msTex, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
     current = nullptr;
 }
 

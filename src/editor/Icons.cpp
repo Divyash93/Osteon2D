@@ -112,6 +112,36 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         dl->AddCircleFilled(P(c, s, -0.34f, 0.34f), s * 0.1f, white);
         break;
     }
+    case Icon::BoneHollow: { // a bone that a constraint moves
+        const ImVec2 pts[4] = {P(c, s, -0.34f, 0.34f), P(c, s, -0.16f, -0.04f), P(c, s, 0.4f, -0.4f), P(c, s, 0.04f, 0.16f)};
+        dl->AddPolyline(pts, 4, col, ImDrawFlags_Closed, std::max(1.0f, s * 0.075f));
+        break;
+    }
+    case Icon::Views: { // panels side by side
+        dl->AddRect(P(c, s, -0.42f, -0.34f), P(c, s, 0.42f, 0.34f), col, s * 0.06f, 0, th);
+        dl->AddLine(P(c, s, -0.08f, -0.34f), P(c, s, -0.08f, 0.34f), col, th);
+        dl->AddLine(P(c, s, -0.08f, 0), P(c, s, 0.42f, 0), col, th);
+        break;
+    }
+    case Icon::PanelsAway: { // one panel behind another
+        dl->AddLine(P(c, s, -0.16f, -0.36f), P(c, s, 0.42f, -0.36f), col, th);
+        dl->AddLine(P(c, s, 0.42f, -0.36f), P(c, s, 0.42f, 0.08f), col, th);
+        dl->AddRect(P(c, s, -0.42f, -0.12f), P(c, s, 0.2f, 0.34f), col, s * 0.06f, 0, th);
+        dl->AddLine(P(c, s, -0.42f, 0.02f), P(c, s, 0.2f, 0.02f), col, th);
+        break;
+    }
+    case Icon::Problems: {
+        const ImU32 ink = IM_COL32(40, 34, 10, 255);
+        dl->AddCircleFilled(c, s * 0.42f, IM_COL32(240, 200, 60, 255), 24);
+        dl->AddLine(P(c, s, 0, -0.22f), P(c, s, 0, 0.06f), ink, s * 0.12f);
+        dl->AddCircleFilled(P(c, s, 0, 0.21f), s * 0.075f, ink);
+        break;
+    }
+    case Icon::Metrics:
+        dl->AddRectFilled(P(c, s, -0.4f, 0.02f), P(c, s, -0.16f, 0.38f), IM_COL32(90, 160, 240, 255));
+        dl->AddRectFilled(P(c, s, -0.12f, -0.36f), P(c, s, 0.12f, 0.38f), IM_COL32(236, 96, 80, 255));
+        dl->AddRectFilled(P(c, s, 0.16f, -0.12f), P(c, s, 0.4f, 0.38f), IM_COL32(240, 180, 60, 255));
+        break;
     case Icon::ShowBones: {
         ImVec2 pts[4] = {P(c, s, -0.38f, 0.38f), P(c, s, -0.12f, -0.02f), P(c, s, 0.4f, -0.4f), P(c, s, 0.02f, 0.12f)};
         dl->AddConvexPolyFilled(pts, 4, IM_COL32(110, 200, 230, 255));
@@ -762,7 +792,7 @@ bool iconButton(const char* id, Icon icon, const char* label, bool active, ImVec
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float is = (mx.y - mn.y) * 0.62f;
-    drawIcon(dl, icon, ImVec2(mn.x + is * 0.8f, (mn.y + mx.y) / 2), is, iconColor ? iconColor : (active || !gLightUi ? theme::hex(theme::kText) : IM_COL32(50, 50, 50, 255)));
+    drawIcon(dl, icon, ImVec2(*label ? mn.x + is * 0.8f : (mn.x + mx.x) / 2, (mn.y + mx.y) / 2), is, iconColor ? iconColor : (active || !gLightUi ? theme::hex(theme::kText) : IM_COL32(50, 50, 50, 255)));
     dl->AddText(ImVec2(mn.x + is * 1.5f, (mn.y + mx.y) / 2 - ImGui::GetTextLineHeight() / 2), active || !gLightUi ? theme::hex(theme::kText) : IM_COL32(35, 35, 35, 255), label);
     if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
     return clicked;

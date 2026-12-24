@@ -12,6 +12,10 @@ void Editor::requestDelete() {
     if (doc.selection.empty()) return;
     delInfo = doc.describeDelete();
     delBonesAlso = delSlotsAlso = 0;
+    auto deleteNow = [&] { // nothing else goes with it: asked only when Settings > Behavior wants every delete confirmed
+        if (gPrefs.deleteConfirm) { delState = 1; delInfo.kind = 4; }
+        else doc.deleteSelection();
+    };
     // Several objects selected: count what goes with the bones that are not selected themselves.
     if (doc.selection.size() > 1) {
         std::set<int> selBones, selSlots;
@@ -26,12 +30,12 @@ void Editor::requestDelete() {
             for (int b : selBones) if (doc.data.isDescendant(doc.data.slots[s].bone, b)) { delSlotsAlso++; break; }
         }
         if (delBonesAlso + delSlotsAlso > 0) { delState = 1; delInfo.kind = 3; return; }
-        doc.deleteSelection();
+        deleteNow();
         return;
     }
     if (delInfo.kind == 1 && (delInfo.childBones > 0 || delInfo.slots > 0)) { delState = 1; return; }
     if (delInfo.kind == 2 && delInfo.canDeleteBone) { delState = 1; return; }
-    doc.deleteSelection();
+    deleteNow();
 }
 
 void Editor::deleteDialog() {
@@ -68,6 +72,14 @@ void Editor::deleteDialog() {
         if (iconButton("##delimg", Icon::Delete, tr("Delete image only"), false, bsz)) { doc.deleteSelection(); close = true; }
         ImGui::SameLine();
         if (iconButton("##delboth", Icon::Delete, tr("Image and bone"), false, bsz)) { doc.deleteSlotAndItsBone(); close = true; }
+    } else if (delInfo.kind == 4) {
+        const Sel& s = doc.selection.empty() ? Sel() : doc.selection.back();
+        const std::string name = doc.selection.size() == 1 ? selectionName(s) : std::string();
+        if (!name.empty()) ImGui::TextWrapped(tr("Delete \"%s\"?"), name.c_str());
+        else ImGui::TextWrapped(tr("Delete the %d selected items?"), (int)doc.selection.size());
+        ImGui::TextDisabled(tr("You can undo this with Ctrl+Z."));
+        ImGui::PopTextWrapPos();
+        if (iconButton("##deldo", Icon::Delete, tr("Delete"), false, bsz)) { doc.deleteSelection(); close = true; }
     } else {
         std::string what;
         if (delBonesAlso > 0) what += plural(delBonesAlso, "child bone", "child bones");

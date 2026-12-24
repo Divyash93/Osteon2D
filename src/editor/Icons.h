@@ -11,13 +11,13 @@ namespace osteon {
 enum class Icon {
     Pose, Weights, Create, Rotate, Translate, Scale, Shear,
     AxisLocal, AxisParent, AxisWorld, ShowBones, ShowImages, ShowPixels,
-    Bone, Slot, Region, Mesh, LinkedMesh, BoundingBox, Path, Point, Clipping,
+    Bone, BoneHollow, Slot, Region, Mesh, LinkedMesh, BoundingBox, Path, Point, Clipping,
     Ik, TransformCon, PathCon, PhysicsCon, Constraints, DrawOrder, Skins, Events, Animations, ImagesFolder, Audio, Skeleton,
     Eye, EyeOff, Dot, DotOff, Parent, New, Split, Delete, Key, Folder, Search, Fit, Zoom100, Image, Chevron,
     FirstKey, PrevKey, PrevFrame, PlayBack, Play, Pause, NextFrame, NextKey, LastKey, Loop, Sync, Filter, Lock, Shift, Adjust,
     GroupOpen, GroupClosed, Color, Deform, Copy, Cut, Paste, CurveLinear, CurveBezier, CurveStepped, Globe,
     DocNew, Save, SaveAs, Import, Export, Psd, Atlas, Gear, Exit, Undo, Redo, Question, Pencil, ZoomIn, ZoomOut, Home, Simplify, Onion, Mirror, LoopTool, Ease, Trash,
-    Cursor, TranslateX, TranslateY, ScaleX, ScaleY, ShearX, ShearY, Rgba, Rgb, Alpha, Sequence // kinds of timeline rows (the Filter)
+    Cursor, TranslateX, TranslateY, ScaleX, ScaleY, ShearX, ShearY, Rgba, Rgb, Alpha, Sequence, Views, PanelsAway, Problems, Metrics // kinds of timeline rows (the Filter)
 };
 
 /** The user interface theme: false = Dark (Photoshop-style greys), true = Light. Set from Settings. */

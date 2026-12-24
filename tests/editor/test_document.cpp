@@ -659,3 +659,23 @@ TEST(doc_problems_find_what_breaks_exports) {
     CHECK(has(false, "'first' and 'second' follow each other in a circle"));
     for (auto& p : problems) std::printf("      %s %s\n", p.error ? "error:" : "warn: ", p.text.c_str());
 }
+
+TEST(doc_bones_a_constraint_moves_are_marked) {
+    Document doc;
+    doc.data.bones.resize(8);
+    IkConstraintData ik;
+    ik.bones = {1, 2}; ik.target = 3;
+    doc.data.ik.push_back(ik);
+    TransformConstraintData t;
+    t.bones = {4}; t.target = 3;
+    doc.data.transforms.push_back(t);
+    PathConstraintData p;
+    p.bones = {5, 99}; // a damaged index is skipped
+    doc.data.paths.push_back(p);
+    PhysicsConstraintData ph;
+    ph.bone = 6;
+    doc.data.physics.push_back(ph);
+    CHECK((doc.constrainedBones() == std::vector<char>{0, 1, 1, 0, 1, 1, 1, 0})); // targets and free bones stay plain
+    doc.data.ik.clear();
+    CHECK(doc.constrainedBones()[1] == 0);
+}

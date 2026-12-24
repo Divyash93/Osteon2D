@@ -2,6 +2,7 @@
 #pragma once
 #include "Document.h"
 #include "TimelineFilter.h"
+#include "Prefs.h"
 #include "RefTransform.h"
 #include "Ease.h"
 #include "MediaReader.h"
@@ -32,6 +33,9 @@ inline ImU32 weightPaletteColor(size_t i) {
                                     IM_COL32(240, 120, 176, 255), IM_COL32(132, 132, 244, 255), IM_COL32(200, 170, 120, 255), IM_COL32(150, 200, 200, 255)};
     return palette[i % (sizeof palette / sizeof palette[0])];
 }
+
+/** A double click with the left button, unless Settings > Behavior turned those shortcuts off. */
+inline bool doubleClicked() { return gPrefs.doubleClick && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left); }
 
 /** Applies the Dark or Light user interface theme (see Settings > Theme). */
 void applyUiTheme(float scale, bool light);
@@ -237,6 +241,7 @@ struct Editor {
         std::vector<float> deformBase;
         int grabbed = -1;                                 // the mesh vertex under the mouse when the drag began
         Tool tool = Tool::Rotate;                         // the tool of a kind 1 drag: the active one, or Translate with Alt
+        bool middle = false;                              // a selection box drawn with the middle button
         bool shiftClick = false;                          // Shift was down: a click adds / removes the vertex, a drag moves softly
         std::vector<float> softWorld;                     // every vertex's world position at the start, for the soft radius
     } drag;
@@ -340,7 +345,7 @@ struct Editor {
     /** The panels are between two layouts: this frame is not shown, the previous picture stays on screen. */
     /** Something moves on its own, so every frame is drawn. Otherwise the window rests until the mouse or a key wakes it. */
     bool animating() const {
-        return gliding() || doc.playing || exportJob.running() || layoutSettling() || slideNode || splash.active() || drag.active || showPreview || showStateMachine ||
+        return gliding() || tipWaiting || scrollGoalWindow || doc.playing || exportJob.running() || layoutSettling() || slideNode || splash.active() || drag.active || showPreview || showStateMachine ||
                !pendingOpen.empty() || !pendingImages.empty() || ImGui::IsAnyMouseDown();
     }
     bool layoutSettling() const { return settleFrames > 0 || doc.mode != layoutMode; }
@@ -371,6 +376,18 @@ struct Editor {
     void headerMenuEnd();                      // closes a menu opened with headerMenu
     void headerMarkHot();
     void headerWindowButtons();
+    void headerPanelsAway(float right); // the button that puts all panels away, and the icons of those that are
+    void hidePanels();
+    void showHiddenPanels();
+    void tickHiddenPanels();
+    std::vector<std::pair<const char*, bool*>> hiddenPanels; // put away with the header button; empty: none
+    std::vector<const char*> panelsInFront; // which tabs were in front when they were put away
+    int frontIn = 0;                        // frames until those tabs come to the front again
+    bool panelsAwayIn[2] = {};              // whether Setup and Animate have their panels put away
+    bool hideAgain = false;                 // a mode with its panels put away has just been opened
+    float hiddenPop = 0;                    // how far the icons have popped up, 0 to 1
+    float headerRight = 0;                  // where the buttons at the right of the header begin
+    void headerViewsMenu(); // the Views button left of the window buttons: opens and closes the panels
     bool headerInteractiveAt(int x, int y) const;
     // Right-click menu on bones and images, and the delete confirmation (ObjectMenu.cpp).
     int objMenuTarget = 0;                     // 1 bone, 2 image, 0 empty space
@@ -462,7 +479,7 @@ struct Editor {
         float left = 0;
         void add(float d) { left += d; }
         float take(float dt, float snap) { // the part to move this frame
-            const float d = std::fabs(left) <= snap ? left : left * (1 - std::exp(-20 * std::min(dt, 1 / 30.0f)));
+            const float d = !gPrefs.smoothScroll || std::fabs(left) <= snap ? left : left * (1 - std::exp(-20 * std::min(dt, 1 / 30.0f)));
             left -= d;
             return d;
         }
@@ -473,9 +490,18 @@ struct Editor {
     bool glideInGraph = false; // the timeline glides belong to the graph, not to the dopesheet
     double glideEnd = 0;      // whatever is left then is dropped (its panel was closed)
     struct { bool active = false; float x = 0, y = 0, zoom = 1; } viewTo; // Zoom to fit, 100%
-    bool gliding() const { return viewTo.active || glideZoom.left != 0 || glideFrames.left != 0 || glideFrameZoom.left != 0 || glideRows.left != 0; }
-    void stopGlides() { glideZoom = glideFrames = glideFrameZoom = glideRows = Glide(); viewTo.active = false; }
+    bool gliding() const { return viewTo.active || glideZoom.left != 0 || glideFrames.left != 0 || glideFrameZoom.left != 0 || glideRows.left != 0 || flinging(); }
+    ImVec2 fling{0, 0};       // the canvas goes on moving after a fast pan (pixels a second)
+    bool flinging() const { return fling.x != 0 || fling.y != 0; }
+    void stopGlides() { fling = ImVec2(0, 0); glideZoom = glideFrames = glideFrameZoom = glideRows = Glide(); viewTo.active = false; }
     void wheelZoom(float steps, ImVec2 at);
+    unsigned scrollGoalWindow = 0; // the panel that is gliding to where the wheel sent it
+    float scrollGoal = 0;
+    void smoothPanelScroll();
+    bool tipActive = false, tipWaiting = false, tipNow = false; // a tooltip is there; it waits for its delay; F1 asked for it
+    double tipSince = 0, tipSeen = -1;
+    void tickTooltips();       // after everything is drawn: hides the tooltips that should not show (yet)
+    RenderTarget pixelRT;      // Settings > Viewport > Pixel grid: the figure at one pixel per unit
     void stepView();
     void timelineWheel(bool graph, bool zoomFrames, bool rows, float rowStep);
     void stepTimeline(bool graph, float frameZeroX);
@@ -487,6 +513,8 @@ struct Editor {
     void shortcuts();
     bool dopesheetFocused = false; // the dopesheet had keyboard focus last frame: Ctrl+A there selects keys, not bones and slots
     void viewport();
+    int graphDrag = 0; // above 0 while keys are dragged in the graph; it falls to 0 when the graph is no longer drawn
+    void dropStaleHover(); // the hovered bone or image may be gone: deleted, undone, or another project was opened
     void viewportToolbar();
     void startHints();               // a new project: how to add images, then bones
     void cmdImportImageFiles(const std::vector<std::string>& files);
@@ -549,6 +577,7 @@ struct Editor {
     void panelHeaderMenu();
     bool placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVec2& pos) const;
     bool timelinePopup(const char* id, bool atButton = false); // atButton: rises right above its button, over the tool panels
+    float viewsPop = 0; // how far the Views list has popped open, 0 to 1
     float popupRise = 0; // how far such a popup has come up, 0 to 1
     void orderToolbarWindows(); // the viewport's tool panels stay above the viewport and below every floating window
     void redockLeftovers(); // panels the other mode's layout does not know stay docked
@@ -649,6 +678,7 @@ struct Editor {
     std::vector<int> visibleTimelines();
     Attachment* selectedAttachment(int* slotOut = nullptr);
     void beginRename();
+    std::string selectionName(const Sel& s) const; // of a bone, slot, animation...; empty when it has none
 };
 
 /** Small widget helpers shared by views. */

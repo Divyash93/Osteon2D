@@ -306,6 +306,16 @@ int Document::selectionSlot() const {
     return p.type == SelType::Slot || p.type == SelType::Attachment ? p.index : -1;
 }
 
+std::vector<char> Document::constrainedBones() const {
+    std::vector<char> on(data.bones.size(), 0);
+    auto mark = [&](int b) { if (b >= 0 && b < (int)on.size()) on[b] = 1; };
+    for (const auto& c : data.ik) for (int b : c.bones) mark(b);
+    for (const auto& c : data.transforms) for (int b : c.bones) mark(b);
+    for (const auto& c : data.paths) for (int b : c.bones) mark(b);
+    for (const auto& c : data.physics) mark(c.bone);
+    return on;
+}
+
 std::vector<std::pair<int, int>> Document::selectedParentLinks() const {
     std::vector<std::pair<int, int>> out;
     for (int b : selectedBones()) {

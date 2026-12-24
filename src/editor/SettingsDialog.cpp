@@ -3,6 +3,7 @@
 #include "App.h"
 #include "Icons.h"
 #include "Util.h"
+#include <initializer_list>
 #include <map>
 #include <sstream>
 
@@ -11,6 +12,7 @@ namespace osteon {
 namespace {
 
 struct Draft {
+    Prefs p;
     bool light = false;
     int language = 0; // Lang
     bool autosave = true;
@@ -42,7 +44,7 @@ struct Draft {
     Color boneColor{0x98 / 255.0f, 0x98 / 255.0f, 0x98 / 255.0f, 1};
 };
 
-enum Page { kFiles, kGeneral, kInterface, kViewport, kDopesheet, kPageCount };
+enum Page { kFiles, kGeneral, kInterface, kViewport, kBehavior, kDopesheet, kGraph, kPageCount };
 
 const ImVec4 kTeal(0.53f, 0.82f, 0.86f, 1);
 
@@ -73,6 +75,7 @@ void Editor::loadSettingsFile() {
         while (!code.empty() && (code.back() == '\r' || code.back() == ' ')) code.pop_back();
         setLanguage(langFromCode(code));
     }
+    gPrefs.load(kv);
     autosaveEnabled = flag("autosave", autosaveEnabled);
     autosaveSeconds = std::max(5, std::min(600, (int)num("autosaveSeconds", (float)autosaveSeconds)));
     audioEnabled = flag("audio", audioEnabled);
@@ -112,6 +115,7 @@ void Editor::loadSettingsFile() {
 
 void Editor::saveSettingsFile() const {
     std::ostringstream o;
+    gPrefs.save(o);
     o << "language " << langInfo(language()).code << "\nautosave " << autosaveEnabled << "\nautosaveSeconds " << autosaveSeconds << "\naudio " << audioEnabled << "\nsplash " << splash.enabled << "\nhome " << homeOnStart << "\nupdates " << checkUpdates << "\nhistoryKeep " << historyKeep << "\ndefaultFps " << Document::defaultFps
       << "\ndopeRow " << dopeRowHeight << "\ntreeIndent " << treeIndent << "\ngizmoSize " << gizmoSize << "\naxes " << showAxes << "\nimageNames " << showImageNames << "\nrulers " << showRulers
       << "\nselBones " << selectBones << "\nselImages " << selectImages << "\nselOthers " << selectOthers << "\nghosting " << ghosting
@@ -153,6 +157,7 @@ void Editor::settingsDialog() {
     static int page = kInterface;
     if (!open) { // a fresh copy of the current settings each time the dialog opens
         open = true;
+        d.p = gPrefs;
         d.light = gLightUi; d.language = (int)language(); d.autosave = autosaveEnabled; d.autosaveSeconds = autosaveSeconds; d.audio = audioEnabled; d.splash = splash.enabled; d.home = homeOnStart; d.updates = checkUpdates; d.historyKeep = historyKeep;
         d.defaultFps = Document::defaultFps; d.dopeRow = dopeRowHeight; d.treeIndent = treeIndent; d.gizmoSize = gizmoSize; d.uiPercent = uiPercent; d.bgA = bgA; d.bgB = bgB;
         d.axes = showAxes; d.imageNames = showImageNames; d.rulers = showRulers;
@@ -166,24 +171,26 @@ void Editor::settingsDialog() {
     ImGui::BeginChild("##setpages", ImVec2(170 * u, -40 * u), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
     auto group = [&](const char* title) { ImGui::Dummy(ImVec2(0, 3 * u)); ImGui::TextUnformatted(title); };
+    bool toTop = false; // another page: start at its beginning
     auto entry = [&](const char* title, int p, float indent) {
-        ImGui::Indent(indent * u);
-        if (ImGui::Selectable(title, page == p)) page = p;
-        ImGui::Unindent(indent * u);
+        if (indent > 0) ImGui::Indent(indent * u); // 0 would mean ImGui's own step
+        if (ImGui::Selectable(title, page == p) && page != p) { page = p; toTop = true; }
+        if (indent > 0) ImGui::Unindent(indent * u);
     };
     group(tr("Application"));
     entry(tr("Files"), kFiles, 12); entry(tr("General"), kGeneral, 12); entry(tr("User interface"), kInterface, 12);
     entry(tr("Viewport"), kViewport, 0);
-    group(tr("Behavior"));
-    entry(tr("Dopesheet"), kDopesheet, 12);
+    entry(tr("Behavior"), kBehavior, 0);
+    entry(tr("Dopesheet"), kDopesheet, 12); entry(tr("Graph"), kGraph, 12);
     ImGui::EndChild();
     ImGui::SameLine();
 
     // ---- rows ----
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * u, 16 * u));
-    ImGui::BeginChild("##setrows", ImVec2(0, -40 * u), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("##setrows", ImVec2(0, -40 * u), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    static const char* titles[] = {"Files", "General", "User interface", "Viewport", "Dopesheet"};
+    if (toTop) ImGui::SetScrollY(0);
+    static const char* titles[] = {"Files", "General", "User interface", "Viewport", "Behavior", "Dopesheet", "Graph"};
     ImGui::TextColored(kTeal, "%s", tr(titles[page]));
     ImGui::Separator();
     const float controlX = std::max(180.0f * u, ImGui::GetContentRegionAvail().x - 228 * u);
@@ -204,6 +211,13 @@ void Editor::settingsDialog() {
         ImGui::Dummy(ImVec2(0, 2 * u));
     };
     auto check = [&](const char* id, bool& v) { ImGui::Checkbox(id, &v); };
+
+    auto yes = [&](const char* id, int& v) { bool on = v != 0; if (ImGui::Checkbox(id, &on)) v = on; };
+    auto choice = [&](const char* id, int& v, std::initializer_list<const char*> names) {
+        std::vector<const char*> shown;
+        for (const char* n : names) shown.push_back(tr(n));
+        ImGui::Combo(id, &v, shown.data(), (int)shown.size());
+    };
 
     switch (page) {
     case kFiles:
@@ -237,6 +251,7 @@ void Editor::settingsDialog() {
                 ImGui::EndCombo();
             }
         });
+        row(tr("Font size"), tr("The size of the text alone. UI scale changes everything."), [&] { choice("##fontsize", d.p.fontSize, {"Small", "Medium", "Large"}); });
         row(tr("Language"), tr("The language of menus, panels and this dialog. Text that is not translated yet stays in English. Hindi, Chinese and Japanese are drawn with Windows system fonts; Hindi is shown without text shaping."), [&] {
             if (ImGui::BeginCombo("##lang", langInfo((Lang)d.language).native)) {
                 for (int i = 0; i < (int)Lang::Count; i++) {
@@ -247,8 +262,12 @@ void Editor::settingsDialog() {
             }
         });
         row(tr("Default timeline FPS"), tr("The timeline frames per second to use for new projects."), [&] { sliderInt("##fps", &d.defaultFps, 1, 120, "%d"); });
+        row(tr("Fewer timeline ticks"), tr("The frame ruler counts in steps of 1, 2, 5 and 10. Off: in steps that divide a second evenly, with more numbers."), [&] { yes("##ticks", d.p.fewerTicks); });
         row(tr("Auto Key on by default"), tr("Whether Auto Key is on when a project is created or opened. Off by default; you can still switch it on or off any time from the timeline."), [&] { check("##autokeydef", d.autoKeyDefault); });
         row(tr("Tool panel size"), tr("The size of the tool panels at the bottom of the viewport (Pose, Rotate, Local...): 1 small, 2 medium, 3 large. 2 is the default."), [&] { sliderInt("##toolpanelsize", &d.toolPanelSize, 1, 3, "%d"); });
+        row(tr("Tool panels - Animate"), tr("Where the tool panels sit along the bottom of the viewport in Animate mode. Panels you dragged keep their own place."), [&] { choice("##tbanim", d.p.toolbarAnimate, {"Left", "Center", "Right"}); });
+        row(tr("Tool panels - Setup"), tr("The same, in Setup mode."), [&] { choice("##tbsetup", d.p.toolbarSetup, {"Left", "Center", "Right"}); });
+        row(tr("Tool panel names"), tr("The names on the tool buttons can be hidden to take less space. Automatic hides them when the panels no longer fit in one row."), [&] { choice("##tbnames", d.p.toolbarLabels, {"Automatic", "Always", "Never"}); });
         row(tr("Panel opacity"), tr("How opaque the floating toolbar at the bottom of the viewport is, in percent."), [&] { sliderInt("##panelop", &d.panelOpacity, 20, 100, "%d%%"); });
         row(tr("Mesh dots"), tr("The colour of a mesh's dots in the viewport."), [&] { ImGui::ColorEdit4("##meshdot", &d.meshDot.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf); });
         row(tr("Mesh vertices"), tr("The colour of the selected vertices while editing a mesh."), [&] { ImGui::ColorEdit4("##meshvtx", &d.meshVertex.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf); });
@@ -259,13 +278,35 @@ void Editor::settingsDialog() {
             if (ImGui::SmallButton(tr("Reset##bonecolor"))) d.boneColor = Color(0x98 / 255.0f, 0x98 / 255.0f, 0x98 / 255.0f, 1);
         });
         row(tr("Transform control size"), tr("The size of the transform controls (gizmos) in the viewport, from 1 (smallest) to 4 (largest). 2 is the default."), [&] { sliderInt("##gizmosize", &d.gizmoSize, 1, 4, "%d"); });
+        row(tr("Tree colors"), tr("Bones you gave a colour of their own have it in the tree too."), [&] { yes("##treecol", d.p.treeColors); });
         row(tr("Tree indentation"), tr("The amount in pixels to indent nodes in the tree view hierarchy."), [&] { sliderInt("##indent", &d.treeIndent, 4, 40, "%d"); });
         break;
     case kViewport:
+        row(tr("Background"), tr("What is drawn behind the character: checkers, one colour (A), or a gradient from A at the top to B at the bottom."), [&] { choice("##bgkind", d.p.background, {"Checkers", "One colour", "Gradient"}); });
+        row(tr("Checker size"), tr("The size of the checkers, in units."), [&] { ImGui::BeginDisabled(d.p.background != 0); sliderInt("##checker", &d.p.checkerSize, 5, 200, "%d"); ImGui::EndDisabled(); });
         row(tr("Background A"), tr("The first colour of the viewport checkerboard."), [&] { float c[3] = {d.bgA.r, d.bgA.g, d.bgA.b}; if (ImGui::ColorEdit3("##bga", c, ImGuiColorEditFlags_NoInputs)) d.bgA = Color(c[0], c[1], c[2], 1); });
         row(tr("Background B"), tr("The second colour of the viewport checkerboard."), [&] { float c[3] = {d.bgB.r, d.bgB.g, d.bgB.b}; if (ImGui::ColorEdit3("##bgb", c, ImGuiColorEditFlags_NoInputs)) d.bgB = Color(c[0], c[1], c[2], 1); });
         row(tr("Show axes"), tr("Draw the world axes through the origin."), [&] { check("##axes", d.axes); });
         row(tr("Rulers"), tr("Show rulers along the viewport edges (Views > Rulers)."), [&] { check("##rulers", d.rulers); });
+        row(tr("Backface culling"), tr("Image and mesh triangles that face away, so they show mirrored, are not drawn."), [&] { yes("##cull", d.p.backfaceCulling); });
+        row(tr("Bone scale"), tr("How thick bones are drawn, in percent, for very small or very large characters."), [&] { sliderInt("##bonescale", &d.p.boneScale, 25, 300, "%d%%"); });
+        row(tr("Breadcrumbs"), tr("How many parents are named above the tool panels for the selected item."), [&] { sliderInt("##crumbs", &d.p.breadcrumbs, 0, 20, "%d"); });
+        row(tr("Highlight images"), tr("Draw an outline round images when they are hovered or selected."), [&] { yes("##hilite", d.p.highlight); });
+        row(tr("Highlight smoothing"), tr("The outline is smooth when zoomed in. Off: it follows the image's own pixels."), [&] { ImGui::BeginDisabled(!d.p.highlight); yes("##hismooth", d.p.highlightSmooth); ImGui::EndDisabled(); });
+        row(tr("Missing images"), tr("Show a red box where an image file cannot be loaded."), [&] { yes("##missing", d.p.missingImages); });
+        row(tr("Anti-aliasing"), tr("Smooths the edges of images and meshes. The graphics card must support the choice, or a lower one is used."), [&] {
+            int i = d.p.msaa == 2 ? 1 : d.p.msaa == 4 ? 2 : d.p.msaa == 8 ? 3 : 0;
+            choice("##msaa", i, {"None", "2x", "4x", "8x"});
+            d.p.msaa = i ? 1 << i : 0;
+        });
+        row(tr("Pixel grid"), tr("Zoomed in, the character is drawn on a grid of one pixel per unit, to see how it looks as pixel art."), [&] { yes("##pixgrid", d.p.pixelGrid); });
+        row(tr("Smoothing"), tr("How much images are smoothed when they are drawn larger. Use 0 for pixel art."), [&] {
+            sliderInt("##smoothing", &d.p.smoothing, 0, 10, "%d");
+            const float x = ImGui::GetCursorPosX() + controlX;
+            ImGui::SetCursorPosX(x); bool a = d.p.anisotropic != 0; if (ImGui::Checkbox(tr("Sharper when small"), &a)) d.p.anisotropic = a;
+            ImGui::SetCursorPosX(x); bool k = d.p.keepEdges != 0; if (ImGui::Checkbox(tr("Keep edges"), &k)) d.p.keepEdges = k;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The see-through edges of images are not smoothed, so they stay crisp"));
+        });
         row(tr("Image names"), tr("Always draw the names of images in the viewport."), [&] { check("##imgnames", d.imageNames); });
         row(tr("Selectable bones"), tr("Bones can be picked by clicking them in the viewport."), [&] { check("##selb", d.selBones); });
         row(tr("Selectable images"), tr("Images can be picked by clicking them in the viewport."), [&] { check("##seli", d.selImages); });
@@ -286,11 +327,32 @@ void Editor::settingsDialog() {
             if (ImGui::ColorEdit3("##ghosta2", a, ImGuiColorEditFlags_NoInputs)) d.ghostAfter = Color(a[0], a[1], a[2], 1);
         });
         break;
+    case kBehavior:
+        row(tr("Delete confirmation"), tr("Ask before every delete of bones, images, animations and other items. Off: only when other items would go with them."), [&] { yes("##delask", d.p.deleteConfirm); });
+        row(tr("Double click shortcuts"), tr("A double click renames an animation, deselects in the viewport and deletes a key in the dopesheet. Turn it off if a pen tablet triggers it by accident."), [&] { yes("##dbl", d.p.doubleClick); });
+        row(tr("Interface animations"), tr("Panels slide open, and zoom to fit glides."), [&] { yes("##uianim", d.p.uiAnimations); });
+        row(tr("Middle mouse pans"), tr("The middle mouse button moves the view. Off: it draws a selection box."), [&] { yes("##midpan", d.p.middlePans); });
+        row(tr("Pan momentum"), tr("The canvas goes on moving for a moment after a fast pan."), [&] { yes("##momentum", d.p.panMomentum); });
+        row(tr("Smooth scrolling"), tr("Scrolling and zooming with the wheel glide instead of jumping."), [&] { yes("##smoothscroll", d.p.smoothScroll); });
+        row(tr("Tooltips"), tr("Explain a button after resting on it for a moment. F1 shows the tooltip at once, also when this is off."), [&] { yes("##tips", d.p.tooltips); });
+        row(tr("Zoom to mouse"), tr("The wheel zooms at the mouse pointer. Off: at the middle of the viewport."), [&] { yes("##zoommouse", d.p.zoomToMouse); });
+        break;
+    case kGraph:
+        row(tr("Box select pause"), tr("After drawing a selection box, clicks in empty space are ignored for a moment, so the selection is not lost by accident."), [&] { yes("##gpause", d.p.graphBoxPause); });
+        row(tr("Drag to edit"), tr("With keys selected, dragging in empty space moves them up and down. Ctrl or Shift draws a selection box. Off: a drag always draws a box."), [&] { yes("##gdrag", d.p.graphDragEdit); });
+        row(tr("Jump to frame"), tr("A click in empty space moves the playhead there."), [&] { yes("##gframe", d.p.graphJumpFrame); });
+        row(tr("Jump to key"), tr("A click on a key moves the playhead to it."), [&] { yes("##gkey", d.p.graphJumpKey); });
+        break;
     case kDopesheet:
-        row(tr("Row height"), tr("The height of each row in the dopesheet, in pixels."), [&] { sliderInt("##rowh", &d.dopeRow, 14, 60, "%d"); });
+        row(tr("Box select pause"), tr("After drawing a selection box, clicks in empty space are ignored for a moment, so the selection is not lost by accident."), [&] { yes("##dpause", d.p.dopeBoxPause); });
+        row(tr("Jump to frame"), tr("A click in empty space moves the playhead there."), [&] { yes("##dframe", d.p.dopeJumpFrame); });
+        row(tr("Jump to key"), tr("A click on a key moves the playhead to it."), [&] { yes("##dkey", d.p.dopeJumpKey); });
+        row(tr("Row height"), tr("The height of each row in the dopesheet and in the graph's list, in pixels."), [&] { sliderInt("##rowh", &d.dopeRow, 14, 60, "%d"); });
         row(tr("Curve of new keys"), tr("The curve a new key gets: how the motion runs from that key to the next. You can change any key's curve afterwards."), [&] {
-            const char* curves[] = {tr("Linear"), tr("Stepped"), tr("Smooth")};
-            ImGui::Combo("##newkeycurve", &d.newKeyCurve, curves, 3);
+            int i = d.p.curveLastChosen ? 3 : d.newKeyCurve;
+            choice("##newkeycurve", i, {"Linear", "Stepped", "Smooth", "Last chosen"}); // Last chosen: the curve last given to a key
+            d.p.curveLastChosen = i == 3;
+            if (i < 3) d.newKeyCurve = i;
         });
         break;
     default: break;
@@ -316,14 +378,15 @@ void Editor::settingsDialog() {
 
     if (!showSettings) cancel = true; // closing the window discards the edits
     if (save) {
-        const bool themeChanged = d.light != gLightUi;
+        const bool themeChanged = d.light != gLightUi, textChanged = d.p.fontSize != gPrefs.fontSize;
+        gPrefs = d.p;
         setLanguage((Lang)d.language);
         autosaveEnabled = d.autosave; autosaveSeconds = d.autosaveSeconds; audioEnabled = d.audio; splash.enabled = d.splash; homeOnStart = d.home; checkUpdates = d.updates; historyKeep = d.historyKeep;
         Document::defaultFps = d.defaultFps; dopeRowHeight = d.dopeRow; treeIndent = d.treeIndent; gizmoSize = d.gizmoSize; uiPercent = d.uiPercent;
         bgA = d.bgA; bgB = d.bgB;
         showAxes = d.axes; showRulers = d.rulers; showImageNames = d.imageNames;
         selectBones = d.selBones; selectImages = d.selImages; selectOthers = d.selOthers;
-        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; ghostAtKeys = d.ghostAtKeys; ghostSides = d.ghostSides; ghostBefore = d.ghostBefore; ghostAfter = d.ghostAfter; panelOpacity = d.panelOpacity; toolPanelSize = d.toolPanelSize; autoKeyDefault = d.autoKeyDefault; watchLayered = d.watchLayered; showStartHints = d.startHints; Document::newKeyCurve = (CurveType)d.newKeyCurve; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
+        ghosting = d.ghosting; ghostFrames = d.ghostFrames; ghostStep = d.ghostStep; ghostAlpha = d.ghostAlpha; ghostAtKeys = d.ghostAtKeys; ghostSides = d.ghostSides; ghostBefore = d.ghostBefore; ghostAfter = d.ghostAfter; panelOpacity = d.panelOpacity; toolPanelSize = d.toolPanelSize; autoKeyDefault = d.autoKeyDefault; watchLayered = d.watchLayered; showStartHints = d.startHints; if (!d.p.curveLastChosen) Document::newKeyCurve = (CurveType)d.newKeyCurve; doc.autoKey = autoKeyDefault; meshDotColor = d.meshDot; boneDefaultColor = d.boneColor; meshSelColor = d.meshVertex;
         if (themeChanged) {
             gLightUi = d.light;
             applyUiTheme(uiScale, gLightUi);
@@ -333,6 +396,7 @@ void Editor::settingsDialog() {
             }
             writeTextFile(joinPath(appDataDir(), "ui_theme.txt"), gLightUi ? "light" : "dark");
         }
+        if (textChanged) applyUiTheme(uiScale, gLightUi);
         applyTreeIndent();
         saveSettingsFile();
         setStatus("Settings saved");

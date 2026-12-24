@@ -177,6 +177,7 @@ struct Document {
     void deleteSlotAndItsBone();
     /** (child, parent) for every selected bone that has a parent: what the viewport's red dashed parent guide draws. A root bone gives none. */
     std::vector<std::pair<int, int>> selectedParentLinks() const;
+    std::vector<char> constrainedBones() const; // 1 for each bone that a constraint moves (not its target or source); shown hollow
     std::vector<int> selectedSlots() const;
     /** Slot index for a slot/attachment selection, else -1. */
     int selectionSlot() const;

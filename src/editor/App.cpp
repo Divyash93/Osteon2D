@@ -99,6 +99,7 @@ void Editor::init() {
     checkCrashReport();
     if (gLightUi) { bgA = Color(0.74f, 0.74f, 0.74f, 1); bgB = Color(0.79f, 0.79f, 0.79f, 1); } // the canvas checkerboard follows the theme
     loadSettingsFile();
+    if (gPrefs.fontSize != 1) applyUiTheme(uiScale, gLightUi); // the text size was just read
     doc.autoKey = autoKeyDefault;
     if (checkUpdates) updates.start();
     applyTreeIndent();
@@ -155,6 +156,9 @@ void Editor::beforeNewFrame() {
     if (doc.mode == layoutMode) return;
     endPanelSlide(); // the saved layout gets the full width
     int o = (int)layoutMode, n = (int)doc.mode;
+    panelsAwayIn[o] = !hiddenPanels.empty();
+    if (panelsAwayIn[o]) showHiddenPanels(); // the layout to save is the one with its panels
+    hideAgain = panelsAwayIn[n];
     layoutIni[o] = ImGui::SaveIniSettingsToMemory();
     // A tool panel docked in this mode comes up docked in the other mode too, even if that layout has no place for it yet.
     redock.clear();
@@ -184,6 +188,7 @@ void Editor::shutdown() {
     splash.release();
     releaseHomeThumbs();
     clearAutosave(); // a normal exit: nothing left to recover
+    if (gPrefs.curveLastChosen) saveSettingsFile(); // remembers the curve chosen last
     writeTextFile(joinPath(appDataDir(), "autosave_settings.txt"), std::to_string(autosaveEnabled ? 1 : 0) + " " + std::to_string(autosaveSeconds));
     layoutIni[(int)layoutMode] = ImGui::SaveIniSettingsToMemory();
     for (Mode m : {Mode::Setup, Mode::Animate})
@@ -200,6 +205,7 @@ void Editor::shutdown() {
         writeTextFile(joinPath(appDataDir(), "toolbar_layout.txt"), out.str());
     }
     viewRT.release();
+    pixelRT.release();
     previewRT.release();
     smRT.release();
     exportRT.release();
@@ -552,6 +558,7 @@ void Editor::showInView(float x0, float y0, float x1, float y1, bool glide) {
     viewTo.zoom = clampf(viewTo.zoom, kMinZoom, kMaxZoom);
     viewTo.x = (x0 + x1) / 2;
     viewTo.y = (y0 + y1) / 2 - (vpSize.y - room) / 2 / viewTo.zoom;
+    glide = glide && gPrefs.uiAnimations;
     viewTo.active = glide;
     if (!glide) { camX = viewTo.x; camY = viewTo.y; zoom = viewTo.zoom; }
 }
@@ -594,9 +601,12 @@ void Editor::zoom100() {
     stopGlides();
     viewTo.x = camX; viewTo.y = camY; viewTo.zoom = 1;
     viewTo.active = true;
+    if (!gPrefs.uiAnimations) { zoom = 1; viewTo.active = false; }
 }
 
 void Editor::wheelZoom(float steps, ImVec2 at) {
+    if (!gPrefs.zoomToMouse) at = ImVec2(vpOrigin.x + vpSize.x / 2, vpOrigin.y + vpSize.y / 2);
+    fling = ImVec2(0, 0);
     viewTo.active = false;
     const float to = clampf(zoom * std::exp(glideZoom.left + steps * std::log(1.15f)), kMinZoom, kMaxZoom);
     glideZoom.left = std::log(to / zoom);
@@ -615,6 +625,13 @@ void Editor::stepView() {
             camX = viewTo.x; camY = viewTo.y; zoom = viewTo.zoom;
             viewTo.active = false;
         }
+    }
+    if (flinging()) {
+        const float t = std::min(dt, 1 / 30.0f), slow = std::exp(-6 * t);
+        camX -= fling.x * t / zoom;
+        camY += fling.y * t / zoom;
+        fling = ImVec2(fling.x * slow, fling.y * slow);
+        if (std::hypot(fling.x, fling.y) < 25) fling = ImVec2(0, 0);
     }
     if (glideZoom.left != 0) {
         const Vec2 fixed = toWorld(glideAt); // stays under the pointer
@@ -650,11 +667,56 @@ void Editor::stepTimeline(bool graph, float frameZeroX) { // frameZeroX: where t
     if (glideRows.left != 0) tlRowScroll = std::max(0.0f, tlRowScroll + glideRows.take(dt, 0.5f));
 }
 
+// ImGui moves a panel in one jump when the wheel turns: it is sent there in a few short steps instead. Called right after
+// NewFrame, before the panels take their new place.
+void Editor::smoothPanelScroll() {
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!gPrefs.smoothScroll || ImGui::IsAnyMouseDown()) { scrollGoalWindow = 0; return; } // a scroll bar being dragged has the say
+    ImGuiWindow* w = g.WheelingWindow;
+    if (g.IO.MouseWheel != 0 && w && w->ScrollTarget.y < FLT_MAX) {
+        if (scrollGoalWindow != w->ID) scrollGoal = w->Scroll.y;
+        scrollGoalWindow = w->ID;
+        scrollGoal += w->ScrollTarget.y - w->Scroll.y;
+    }
+    if (!scrollGoalWindow) return;
+    w = ImGui::FindWindowByID(scrollGoalWindow);
+    if (!w || !w->WasActive) { scrollGoalWindow = 0; return; }
+    scrollGoal = clampf(scrollGoal, 0, w->ScrollMax.y);
+    const float d = scrollGoal - w->Scroll.y, part = d * (1 - std::exp(-22 * std::min(g.IO.DeltaTime, 1 / 30.0f)));
+    const float step = std::fabs(d) <= 1.5f ? d : std::fabs(part) < 1 ? (d > 0 ? 1.0f : -1.0f) : part; // scrolling is in whole pixels
+    ImGui::SetScrollY(w, w->Scroll.y + step);
+    if (step == d) scrollGoalWindow = 0;
+}
+
+// Tooltips come after a short rest on the item; the next one along comes at once. F1 shows one right away, also when they are
+// turned off. A tooltip that says something while a button is held (a value, what is being dragged) is always there.
+void Editor::tickTooltips() {
+    constexpr double kDelay = 0.4;
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    const double now = ImGui::GetTime();
+    bool any = false;
+    for (const ImGuiWindow* w : g.Windows) any |= w->Active && (w->Flags & ImGuiWindowFlags_Tooltip) && !w->Hidden;
+    if (any && !tipActive) tipSince = tipSeen >= 0 && now - tipSeen < 0.3 ? now - kDelay : now;
+    tipActive = any;
+    if (!any) tipNow = false;
+    const bool shown = tipNow || g.DragDropActive || ImGui::IsAnyMouseDown() || (gPrefs.tooltips && now - tipSince >= kDelay);
+    tipWaiting = any && !shown && gPrefs.tooltips;
+    if (any && shown) tipSeen = now;
+    if (any && !shown)
+        for (ImGuiWindow* w : g.Windows) if (w->Active && (w->Flags & ImGuiWindowFlags_Tooltip)) w->Hidden = true; // Render skips it
+}
+
 RenderOptions Editor::renderOptions() {
     RenderOptions o;
     o.bgA = bgA;
-    o.bgB = bgB;
-    o.checker = 50; // world units: the checkerboard zooms with the view
+    o.bgB = gPrefs.background == 1 ? bgA : bgB;
+    o.gradient = gPrefs.background == 2;
+    o.smoothing = gPrefs.smoothing / 10.0f;
+    o.anisotropic = gPrefs.anisotropic != 0;
+    o.keepEdges = gPrefs.keepEdges != 0;
+    o.cullBack = gPrefs.backfaceCulling != 0;
+    o.missing = gPrefs.missingImages != 0;
+    o.checker = (float)gPrefs.checkerSize; // world units: the checkerboard zooms with the view
     o.checkerWorld = true;
     o.slotVisible = [this](int s) { return slotVisible(s); };
     return o;
@@ -687,8 +749,7 @@ Attachment* Editor::selectedAttachment(int* slotOut) {
     return nullptr;
 }
 
-void Editor::beginRename() {
-    Sel p = doc.primary();
+std::string Editor::selectionName(const Sel& p) const {
     std::string n;
     switch (p.type) {
     case SelType::Bone: n = doc.data.bones[p.index].name; break;
@@ -702,8 +763,15 @@ void Editor::beginRename() {
     case SelType::Skin: n = doc.data.skins[p.index].name; break;
     case SelType::Animation: n = doc.data.animations[p.index].name; break;
     case SelType::Event: n = doc.data.events[p.index].name; break;
-    default: return;
+    default: break;
     }
+    return n;
+}
+
+void Editor::beginRename() {
+    const Sel p = doc.primary();
+    const std::string n = selectionName(p);
+    if (n.empty()) return;
     renameBuffer = n;
     renaming = true;
 }
@@ -885,6 +953,7 @@ void Editor::orderToolbarWindows() {
 }
 
 void Editor::frame(float dt) {
+    smoothPanelScroll();
     if (!doc.playing && wasPlaying) stopAllAudio();
     wasPlaying = doc.playing;
     if (gliding() && !viewTo.active && ImGui::GetTime() > glideEnd) stopGlides();
@@ -936,6 +1005,7 @@ void Editor::frame(float dt) {
     doc.updatePose(doc.playing ? dt * doc.speed : 0);
 
     // Any menu or panel can add or remove bones and slots; the ones drawn after it in this frame must find them posed.
+    tickHiddenPanels();
     menuBar();
     settlePose();
     // Panels never get squeezed to a sliver: the splitters stop at a readable size, and a saved layout that is too narrow is widened.
@@ -951,6 +1021,7 @@ void Editor::frame(float dt) {
     ImGui::PopStyleVar();
     mouse = mouseWas;
     static int focusDefaults = 0;
+    if (resetLayout && !hiddenPanels.empty()) showHiddenPanels();
     if (resetLayout || !ImGui::DockBuilderGetNode(dockId)->IsSplitNode()) {
         dockLayout(dockId);
         resetLayout = false;
@@ -978,6 +1049,7 @@ void Editor::frame(float dt) {
     if (showDopesheet) dopesheetView();
     settlePose();
     if (showGraph) graphView();
+    if (graphDrag > 0 && --graphDrag == 0) doc.commitEdit(); // the graph was closed in the middle of a drag
     settlePose();
     if (showAnimations) animationsView();
     settlePose();
@@ -1090,6 +1162,7 @@ void Editor::frame(float dt) {
     drawPanelEdges();
     finishExtrasEdit();
     homeWindow();
+    tickTooltips();
     // The start-up splash is drawn last so it sits over everything.
     splash.draw(gfx, uiScale, [](const char* url) { openUrl(url); });
 }
@@ -1267,13 +1340,16 @@ void Editor::menuBar() {
         else if (updates.newerAvailable()) setStatus(std::string(tr("A newer version is available:")) + " " + updates.latest());
         else setStatus(std::string(tr("You have the latest version:")) + " " + kOsteonVersion);
     }
+    const float headerLeft = ImGui::GetCursorPosX();
+    headerViewsMenu();
     // The project name, centred (empty space: part of the drag area).
     {
         std::string title = doc.projectPath.empty() ? "Untitled" : fileName(doc.projectPath);
         if (doc.dirty) title += " *";
         ImGuiViewport* vp = ImGui::GetMainViewport();
         ImVec2 ts = ImGui::CalcTextSize(title.c_str());
-        ImGui::GetWindowDrawList()->AddText(ImVec2(vp->Pos.x + vp->Size.x / 2 - ts.x / 2, vp->Pos.y + (headerHeight - ts.y) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), title.c_str());
+        const float x = std::min(vp->Size.x / 2 - ts.x / 2, headerRight - 12 * uiScale - ts.x); // makes room for the icons of hidden panels
+        if (x > headerLeft + 8 * uiScale) ImGui::GetWindowDrawList()->AddText(ImVec2(vp->Pos.x + x, vp->Pos.y + (headerHeight - ts.y) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), title.c_str());
     }
     headerWindowButtons();
     ImGui::EndMainMenuBar();
@@ -1296,7 +1372,7 @@ void Editor::shortcuts() {
     if (ctrl && pressed(ImGuiKey_E)) { showExport = true; return; }
     if (ctrl && pressed(ImGuiKey_P)) { showPacker = true; return; }
     if (pressed(ImGuiKey_F12)) { showSettings = true; return; }
-    if (pressed(ImGuiKey_F1)) { showHotkeys = true; return; }
+    if (pressed(ImGuiKey_F1)) { (tipActive && !tipNow && (tipWaiting || !gPrefs.tooltips) ? tipNow : showHotkeys) = true; return; } // a tooltip that is not showing yet, or the hotkeys
     if (ctrl && pressed(ImGuiKey_Tab)) { doc.setMode(doc.mode == Mode::Setup ? Mode::Animate : Mode::Setup); return; }
     if (ctrl && shift && pressed(ImGuiKey_F)) { zoomToFit(); return; }
     if (ctrl && !shift && pressed(ImGuiKey_F)) { zoom100(); return; }

@@ -399,6 +399,7 @@ void Editor::playbackBar() {
 // Sets curve type for a key; Bezier presets use handles at 1/3 and 2/3 of the segment.
 static void setCurve(Timeline& tl, int ki, CurveType type, float easeIn = 1.0f / 3, float easeOut = 2.0f / 3, bool flat = true) {
     Key& k = tl.keys[ki];
+    if (gPrefs.curveLastChosen) Document::newKeyCurve = type; // Settings > Behavior > Default curve
     k.curve = type;
     k.bezier.clear();
     if (type != CurveType::Bezier || ki + 1 >= (int)tl.keys.size()) {
@@ -415,6 +416,14 @@ static void setCurve(Timeline& tl, int ki, CurveType type, float easeIn = 1.0f /
         k.bezier.push_back(k.time + dt * easeOut);
         k.bezier.push_back(flat ? v1 : v0 + (v1 - v0) * easeOut);
     }
+}
+
+// Moves one value of a key, and the curve handles that hang on it.
+static void shiftKeyValue(Timeline& tl, int ki, int v, float by) {
+    if (ki < 0 || ki >= (int)tl.keys.size() || v >= (int)std::size(tl.keys[ki].v)) return;
+    tl.keys[ki].v[v] += by;
+    if ((int)tl.keys[ki].bezier.size() >= v * 4 + 4) tl.keys[ki].bezier[v * 4 + 1] += by;
+    if (ki > 0 && (int)tl.keys[ki - 1].bezier.size() >= v * 4 + 4) tl.keys[ki - 1].bezier[v * 4 + 3] += by;
 }
 
 // Zoom controls for the dopesheet and the graph: out / slider / in / fit, and in the graph a vertical pair for the values.
@@ -1020,8 +1029,7 @@ void Editor::dopesheetView() {
     // Background, ruler, loop range.
     dl->AddRectFilled(ImVec2(canvasX, origin.y), ImVec2(canvasX + canvasW, origin.y + avail.y), uiG(theme::hex(theme::kAppBg)));
     dl->AddRectFilled(ImVec2(canvasX, origin.y), ImVec2(canvasX + canvasW, origin.y + rulerH), uiG(theme::hex(theme::kPanel)));
-    int step = tlZoom >= 10 ? 1 : tlZoom >= 4 ? 5 : 10;
-    int labelStep = tlZoom >= 20 ? 5 : tlZoom >= 8 ? 10 : 20;
+    const auto [step, labelStep] = tickSteps(tlZoom, fps, gPrefs.fewerTicks != 0, uiScale);
     float durFrames = an->duration() * fps;
     for (int f = (int)std::max(0.0f, std::floor(tlScroll)); frameToX((float)f) < canvasX + canvasW; f++) {
         if (f % step) continue;
@@ -1067,6 +1075,9 @@ void Editor::dopesheetView() {
     static bool boxSel = false, boxAdditive = false, boxFromKey = false, dupKeys = false, panning = false, panMoved = false;
     static std::vector<KeyRef> boxRefs;
     static ImVec2 boxStart, panStart;
+    static int boxButton = ImGuiMouseButton_Left;
+    static double boxDone = -1; // when a selection box was finished: a click right after it does not undo the selection by accident
+    auto justBoxed = [&] { return gPrefs.dopeBoxPause && !selKeys.empty() && ImGui::GetTime() - boxDone < 0.6; };
     static float dragStartFrame = 0, scalePivot = 0, scaleOld = 0;
     static std::vector<std::pair<KeyRef, float>> dragOrig;
     static std::vector<std::pair<int, Key>> dupOrig;
@@ -1373,7 +1384,7 @@ void Editor::dopesheetView() {
             for (auto& k : selKeys) dragOrig.push_back({k, an->timelines[k.timeline].keys[k.key].time});
             dupKeys = false;
             doc.beginEdit("Scale keys");
-        } else if (hitKey >= 0 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { // double-click deletes a key
+        } else if (hitKey >= 0 && doubleClicked()) { // double-click deletes a key
             doc.checkpoint("Delete key");
             an = doc.currentAnimation();
             Timeline& tl = an->timelines[hitTimeline];
@@ -1393,17 +1404,23 @@ void Editor::dopesheetView() {
             } else {
                 if (io.KeyShift && !io.KeyCtrl) { for (auto& r : refs) if (std::find(selKeys.begin(), selKeys.end(), r) == selKeys.end()) selKeys.push_back(r); }
                 else if (!already) selKeys = refs;
-                doc.playing = false;
-                doc.setTime(t);
+                if (gPrefs.dopeJumpKey) { doc.playing = false; doc.setTime(t); }
                 dragMode = DragMove;
                 beginDrag(io.KeyCtrl && io.KeyShift); // Ctrl+Shift at the start of a drag duplicates the keys
                 (void)add;
             }
-        } else {
+        } else if (!justBoxed()) {
             if (!add) selKeys.clear();
             boxSel = true; boxFromKey = false; boxAdditive = add;
             boxStart = io.MousePos;
         }
+        boxButton = ImGuiMouseButton_Left;
+    }
+    if (!gPrefs.middlePans && canvasHovered && dragMode == DragNone && !boxSel && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) { // Settings > Behavior: it draws a box
+        if (!io.KeyCtrl && !io.KeyShift) selKeys.clear();
+        boxSel = true; boxFromKey = false; boxAdditive = io.KeyCtrl || io.KeyShift;
+        boxButton = ImGuiMouseButton_Middle;
+        boxStart = io.MousePos;
     }
 
     // Moving and scaling.
@@ -1479,8 +1496,9 @@ void Editor::dopesheetView() {
         ImVec2 a = boxStart, b = io.MousePos;
         bool dragged = std::fabs(a.x - b.x) >= 4 || std::fabs(a.y - b.y) >= 4;
         if (dragged) dl->AddRect(ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)), ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)), IM_COL32(90, 210, 255, 255));
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (!ImGui::IsMouseDown(boxButton)) {
             boxSel = false;
+            if (dragged) boxDone = ImGui::GetTime();
             float x0 = std::min(a.x, b.x), x1 = std::max(a.x, b.x), y0 = std::min(a.y, b.y), y1 = std::max(a.y, b.y);
             if (boxFromKey && !dragged) { // a Ctrl-click: toggle that key (or all the keys under a header key)
                 for (auto& r : boxRefs) {
@@ -1512,7 +1530,7 @@ void Editor::dopesheetView() {
                     }
                     ry += rowH;
                 }
-                if (!dragged) { doc.playing = false; doc.setTime(std::max(0.0f, std::round(xToFrame(a.x))) / fps); }
+                if (!dragged && gPrefs.dopeJumpFrame && boxButton == ImGuiMouseButton_Left) { doc.playing = false; doc.setTime(std::max(0.0f, std::round(xToFrame(a.x))) / fps); }
             }
             boxFromKey = false;
         }
@@ -1596,7 +1614,7 @@ void Editor::dopesheetView() {
         timelineWheel(false, io.KeyCtrl || overRuler, !io.KeyShift, rowH * 2);
     if ((canvasHovered || overRuler) && io.MouseWheelH != 0) tlScroll -= io.MouseWheelH * 40 * uiScale / tlZoom; // a touchpad or a tilting wheel
     stepTimeline(false, canvasX);
-    if (canvasHovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+    if (gPrefs.middlePans && canvasHovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
         tlScroll -= io.MouseDelta.x / tlZoom;
         tlRowScroll = std::max(0.0f, tlRowScroll - io.MouseDelta.y);
     }
@@ -1701,6 +1719,8 @@ void Editor::graphView() {
     if (tls.empty()) tls = visibleTimelines();
     tls.erase(std::remove_if(tls.begin(), tls.end(), [&](int t) { return t >= (int)an->timelines.size() || timelineValueCount(an->timelines[t].type) == 0; }), tls.end());
 
+    selKeys.erase(std::remove_if(selKeys.begin(), selKeys.end(), [&](const KeyRef& k) { // the dopesheet may not be open to do this
+        return k.timeline >= (int)an->timelines.size() || k.key >= (int)an->timelines[k.timeline].keys.size(); }), selKeys.end());
     // Curve presets for selected keys.
     static std::vector<int> hiddenCh; // ti * 8 + channel
     auto isHidden = [&](int ti, int v) { return std::find(hiddenCh.begin(), hiddenCh.end(), ti * 8 + v) != hiddenCh.end(); };
@@ -1753,7 +1773,7 @@ void Editor::graphView() {
             ImGui::PushID(ti * 8 + v);
             bool hid = isHidden(ti, v);
             ImVec2 p = ImGui::GetCursorScreenPos();
-            float h = ImGui::GetTextLineHeight();
+            const float h = std::max(ImGui::GetTextLineHeight() + 2, dopeRowHeight * uiScale - ImGui::GetStyle().ItemSpacing.y) - 2; // Row height, as in the dopesheet
             ImGui::InvisibleButton("##vis", ImVec2(listW - 16, h + 2));
             if (ImGui::IsItemClicked()) {
                 if (hid) hiddenCh.erase(std::find(hiddenCh.begin(), hiddenCh.end(), ti * 8 + v));
@@ -1767,7 +1787,7 @@ void Editor::graphView() {
             ImVec2 c(p.x + 8, p.y + h * 0.5f + 1);
             if (hid) ldl->AddCircle(c, 4, col); else ldl->AddCircleFilled(c, 4, col);
             const char* nm = vc == 2 ? names2[v] : vc == 4 ? names4[v] : "";
-            ldl->AddText(ImVec2(p.x + 20, p.y + 1), hid ? theme::hex(theme::kTextDisabled) : uiTextColor(), nm[0] ? nm : "Value");
+            ldl->AddText(ImVec2(p.x + 20, p.y + 1 + (h - ImGui::GetTextLineHeight()) / 2), hid ? theme::hex(theme::kTextDisabled) : uiTextColor(), nm[0] ? nm : "Value");
             ImGui::PopID();
         }
     }
@@ -1794,6 +1814,10 @@ void Editor::graphView() {
     if (vmax - vmin < 1e-3f) { vmin -= 1; vmax += 1; }
     float pad = (vmax - vmin) * 0.1f;
     vmin -= pad; vmax += pad;
+    static bool holdRange = false; // while keys are dragged the view stays as it was: refitting it under the mouse would change the values again
+    static float heldMin = 0, heldMax = 1;
+    if (holdRange) { vmin = heldMin; vmax = heldMax; }
+    heldMin = vmin; heldMax = vmax;
     { // vertical zoom and pan of the value range
         float mid = (vmin + vmax) * 0.5f + graphPanY, half = (vmax - vmin) * 0.5f / graphZoomY;
         vmin = mid - half; vmax = mid + half;
@@ -1814,7 +1838,7 @@ void Editor::graphView() {
         dl->AddText(ImVec2(origin.x + size.x - 48, Y(val) - 14), uiG(theme::hex(theme::kTextDisabled)), lbl);
     }
     // Frame ruler along the top.
-    int fStep = tlZoom >= 20 ? 5 : tlZoom >= 8 ? 10 : 20;
+    const int fStep = tickSteps(tlZoom, fps, gPrefs.fewerTicks != 0, uiScale).label;
     dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + 16), uiG(theme::hex(theme::kPanel)));
     for (int f = (int)(std::floor(tlScroll / fStep)) * fStep; X(f / fps) < origin.x + size.x; f += fStep) {
         if (f < 0) continue;
@@ -1834,6 +1858,7 @@ void Editor::graphView() {
     static int dragTl = -1, dragKey = -1, dragHandle = -1, dragVal = -1; // handle 0/1 = bezier handles, 2 = key value
     static ImVec2 dragMouse;
     static float dragStartValue = 0;
+    if (!graphDrag) dragTl = -1; // the graph was closed in the middle of a drag
     bool hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(origin, ImVec2(origin.x + size.x, origin.y + size.y));
     for (int ti : tls) {
         Timeline& tl = an->timelines[ti];
@@ -1874,6 +1899,7 @@ void Editor::graphView() {
                     dragTl = ti; dragKey = (int)k; dragHandle = 2; dragVal = v;
                     dragMouse = io.MousePos;
                     dragStartValue = key.v[v];
+                    if (gPrefs.graphJumpKey) { doc.playing = false; doc.setTime(key.time); }
                     doc.beginEdit("Edit key value");
                 }
             }
@@ -1886,7 +1912,10 @@ void Editor::graphView() {
             float t = Tinv(io.MousePos.x), v = Vinv(io.MousePos.y);
             // A click selects; only a real drag changes the value, by the mouse's relative motion.
             bool movedEnough = std::fabs(io.MousePos.y - dragMouse.y) > 2;
-            if (dragHandle == 2) { if (movedEnough) key.v[dragVal] = dragStartValue + (v - Vinv(dragMouse.y)); }
+            if (dragHandle == 2) { // its curve handles go along; back at the start it has its old value again
+                const float to = movedEnough ? dragStartValue + (v - Vinv(dragMouse.y)) : dragStartValue;
+                if (to != key.v[dragVal]) shiftKeyValue(tl, dragKey, dragVal, to - key.v[dragVal]);
+            }
             else if (dragKey + 1 < (int)tl.keys.size()) {
                 // Handles stay within the segment in time so the curve remains a function of time.
                 float a = key.time, b = tl.keys[dragKey + 1].time;
@@ -1900,13 +1929,75 @@ void Editor::graphView() {
             dragTl = -1;
         }
     }
+    // Empty space: a drag moves the selected keys up and down (Drag to edit) or draws a box round keys; a click lets go of them.
+    {
+        enum { None, Pressed, Box, Edit };
+        static int empty = None, button = ImGuiMouseButton_Left;
+        if (empty == Edit && !graphDrag) empty = None;
+        if (empty != None && !ImGui::IsMouseDown(button) && !ImGui::IsMouseReleased(button)) empty = None; // the graph was closed in the middle of a drag
+        static ImVec2 start;
+        static double boxDone = -1;
+        static std::vector<std::pair<int, Timeline>> before; // the curves as they were when the edit began
+        const bool middle = !gPrefs.middlePans && ImGui::IsMouseClicked(ImGuiMouseButton_Middle), add = io.KeyCtrl || io.KeyShift;
+        const bool boxed = gPrefs.graphBoxPause && !selKeys.empty() && ImGui::GetTime() - boxDone < 0.6;
+        if (empty == None && hovered && dragTl < 0 && (middle || (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !boxed)) && io.MousePos.y > origin.y + 16 * uiScale) {
+            empty = Pressed;
+            button = middle ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
+            start = io.MousePos;
+        }
+        const bool down = ImGui::IsMouseDown(button);
+        if (empty == Pressed && down && std::hypot(io.MousePos.x - start.x, io.MousePos.y - start.y) > 4) {
+            empty = gPrefs.graphDragEdit && button == ImGuiMouseButton_Left && !add && !selKeys.empty() ? Edit : Box;
+            if (empty == Edit) {
+                before.clear();
+                for (const KeyRef& k : selKeys)
+                    if (std::none_of(before.begin(), before.end(), [&](const auto& b) { return b.first == k.timeline; })) before.push_back({k.timeline, an->timelines[k.timeline]});
+                doc.beginEdit("Edit key value");
+            }
+        }
+        if (empty == Edit) {
+            const float by = Vinv(io.MousePos.y) - Vinv(start.y);
+            for (const auto& [ti, old] : before) {
+                if (ti >= (int)an->timelines.size() || an->timelines[ti].keys.size() != old.keys.size()) continue;
+                Timeline& tl = an->timelines[ti];
+                tl.keys = old.keys;
+                for (const KeyRef& k : selKeys)
+                    if (k.timeline == ti)
+                        for (int v = 0; v < timelineValueCount(tl.type); v++)
+                            if (!isHidden(ti, v)) shiftKeyValue(tl, k.key, v, by);
+            }
+            doc.dirty = true;
+            if (!down) { by != 0 ? doc.commitEdit() : doc.cancelEdit(); before.clear(); }
+        }
+        const ImVec2 a(std::min(start.x, io.MousePos.x), std::min(start.y, io.MousePos.y)), b(std::max(start.x, io.MousePos.x), std::max(start.y, io.MousePos.y));
+        if (empty == Box && down) dl->AddRect(a, b, IM_COL32(90, 210, 255, 255));
+        if (empty == Box && !down) {
+            if (!add) selKeys.clear();
+            for (int ti : tls)
+                for (int k = 0; k < (int)an->timelines[ti].keys.size(); k++)
+                    for (int v = 0; v < timelineValueCount(an->timelines[ti].type); v++) {
+                        const Key& key = an->timelines[ti].keys[k];
+                        const ImVec2 p(X(key.time), Y(key.v[v]));
+                        if (isHidden(ti, v) || p.x < a.x || p.x > b.x || p.y < a.y || p.y > b.y) continue;
+                        if (std::find(selKeys.begin(), selKeys.end(), KeyRef{ti, k}) == selKeys.end()) selKeys.push_back({ti, k});
+                    }
+            boxDone = ImGui::GetTime();
+        }
+        if (empty == Pressed && !down) {
+            if (!add) selKeys.clear();
+            if (gPrefs.graphJumpFrame && button == ImGuiMouseButton_Left) { doc.playing = false; doc.setTime(std::max(0.0f, std::round(Tinv(io.MousePos.x) * fps)) / fps); }
+        }
+        if (!down) empty = None;
+        holdRange = (dragTl >= 0 || empty == Edit) && ImGui::IsAnyMouseDown();
+        graphDrag = dragTl >= 0 || empty == Edit ? 2 : 0;
+    }
     if (hovered && io.MouseWheel != 0 && io.KeyCtrl) timelineWheel(true, true, false, 0); // about the pointer
     if (hovered && io.MouseWheel != 0 && io.KeyAlt) graphZoomY = clampf(graphZoomY * std::pow(1.2f, io.MouseWheel), 0.2f, 40);
     // Pan the frames: Shift+wheel, or drag with the middle button.
     if (hovered && io.MouseWheel != 0 && io.KeyShift && !io.KeyCtrl) timelineWheel(true, false, false, 0);
     if (hovered && io.MouseWheelH != 0) tlScroll = std::max(0.0f, tlScroll - io.MouseWheelH * 40 * uiScale / tlZoom);
     stepTimeline(true, origin.x + 10);
-    if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+    if (gPrefs.middlePans && hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
         tlScroll = std::max(0.0f, tlScroll - io.MouseDelta.x / tlZoom);
         graphPanY += io.MouseDelta.y * (vmax - vmin) / std::max(1.0f, size.y - 20); // and the values
     }

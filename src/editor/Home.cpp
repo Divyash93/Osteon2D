@@ -109,6 +109,7 @@ void Editor::releaseGpu() {
     homeDirty = true;
     if (headerLogo) { ((ID3D11ShaderResourceView*)headerLogo)->Release(); headerLogo = nullptr; }
     viewRT.release();
+    pixelRT.release();
     previewRT.release();
     smRT.release();
     exportRT.release();

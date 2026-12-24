@@ -305,7 +305,8 @@ void osteon::applyUiTheme(float scale, bool light) {
                                     &ImGuiStyle::SeparatorTextBorderSize, &ImGuiStyle::TabBarBorderSize, &ImGuiStyle::DockingSeparatorSize})
         if (plain.*line > 0) s.*line = std::max(1.0f, s.*line);
     s._MainScale = std::max(1.0f, s._MainScale); // ImGui only uses it for line widths: the close crosses vanished the same way
-    s.FontScaleDpi = scale / g_fontScale; // fonts were built at g_fontScale; ImGui renders new sizes on demand
+    static const float textSizes[3] = {0.9f, 1.0f, 1.1f}; // Settings > User interface > Font size
+    s.FontScaleDpi = scale / g_fontScale * textSizes[osteon::gPrefs.fontSize]; // fonts were built at g_fontScale; ImGui renders new sizes on demand
 }
 
 

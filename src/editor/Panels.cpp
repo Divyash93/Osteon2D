@@ -33,6 +33,14 @@ static const char* attIcon(AttachmentType t) {
 }
 
 // Tree row with a type icon: the label is padded so the icon fits in front of the name.
+// Settings > User interface > Tree colors: a bone that was given a colour of its own has it in the tree too.
+static ImVec4 boneRowColor(const Color& c, const ImVec4& plain) {
+    const float grey = 0x98 / 255.0f, e = 0.6f / 255.0f;
+    if (!gPrefs.treeColors || (std::fabs(c.r - grey) < e && std::fabs(c.g - grey) < e && std::fabs(c.b - grey) < e)) return plain;
+    const float lift = gLightUi ? 0 : std::max(0.0f, 0.45f - std::max({c.r, c.g, c.b})); // a very dark colour stays readable
+    return themed(ImVec4(c.r + lift, c.g + lift, c.b + lift, 1));
+}
+
 static float g_treeRowY = 0; // top of the tree row being drawn, used to place its eye in the left gutter
 
 // `boneIcon`: for a bone row, the bone's chosen icon replaces the ordinary bone symbol.
@@ -42,12 +50,15 @@ static bool treeRow(const void* id, ImGuiTreeNodeFlags fl, Icon ic, const std::s
     int pad = (int)std::ceil((isz + 6) / ImGui::CalcTextSize(" ").x);
     std::string label(pad, ' ');
     label += name;
+    const bool selected = fl & ImGuiTreeNodeFlags_Selected; // it stays blue under the pointer: else a row looks unselected right after the click
+    if (selected) ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGui::GetStyleColorVec4(ImGuiCol_Header));
     bool open = ImGui::TreeNodeEx(id, fl, "%s", label.c_str());
+    if (selected) ImGui::PopStyleColor();
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     float x = mn.x + ImGui::GetTreeNodeToLabelSpacing();
     ImVec2 c(x + isz / 2, (mn.y + mx.y) / 2);
     // The empty-bone crosshair fills its whole box and looks heavy next to the other icons, so it is drawn smaller (in the tree only).
-    if (ic == Icon::Bone && !isDefaultBoneIcon(boneIcon)) drawBoneIcon(ImGui::GetWindowDrawList(), boneIcon, c, boneIcon == "crosshair" ? isz * 0.72f : isz, ImGui::GetColorU32(ImGuiCol_Text));
+    if ((ic == Icon::Bone || ic == Icon::BoneHollow) && !isDefaultBoneIcon(boneIcon)) drawBoneIcon(ImGui::GetWindowDrawList(), boneIcon, c, boneIcon == "crosshair" ? isz * 0.72f : isz, ImGui::GetColorU32(ImGuiCol_Text));
     else drawIcon(ImGui::GetWindowDrawList(), ic, c, isz, ImGui::GetColorU32(ImGuiCol_Text));
     return open;
 }
@@ -324,6 +335,7 @@ void Editor::treeView() {
         ImGui::TreePop();
     };
 
+    const std::vector<char> constrained = doc.constrainedBones(); // these have a hollow icon
     boneNode = [&](int bi) {
         BoneData& b = d.bones[bi];
         std::vector<int> kids = d.childrenOf(bi);
@@ -337,8 +349,8 @@ void Editor::treeView() {
         bool open = true;
         if (showSelf) {
             bool pend = doc.pending.count(bi) > 0;
-            ImGui::PushStyleColor(ImGuiCol_Text, pend ? themed(ImVec4(1, 0.6f, 0.2f, 1)) : kBoneCol);
-            open = treeRow((void*)(intptr_t)(bi + 1), fl, Icon::Bone, b.name, (isDefaultBoneIcon(b.icon) && !(b.length > 0)) ? std::string("crosshair") : b.icon);
+            ImGui::PushStyleColor(ImGuiCol_Text, pend ? themed(ImVec4(1, 0.6f, 0.2f, 1)) : boneRowColor(b.color, kBoneCol));
+            open = treeRow((void*)(intptr_t)(bi + 1), fl, bi < (int)constrained.size() && constrained[bi] ? Icon::BoneHollow : Icon::Bone, b.name, (isDefaultBoneIcon(b.icon) && !(b.length > 0)) ? std::string("crosshair") : b.icon);
             ImGui::PopStyleColor();
             clickSelect(bs);
             if (bi > 0 && ImGui::BeginDragDropSource()) {
@@ -473,7 +485,7 @@ void Editor::treeView() {
                 treeRow((void*)(intptr_t)(0x500000 + i), leaf | (doc.isSelected(s) ? ImGuiTreeNodeFlags_Selected : 0), Icon::Animations, d.animations[i].name);
                 ImGui::PopStyleColor();
                 clickSelect(s);
-                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { // double-click: rename
+                if (ImGui::IsItemHovered() && doubleClicked()) { // double-click: rename
                     doc.selection = {s};
                     beginRename();
                 }
@@ -1942,7 +1954,7 @@ void Editor::propertiesView() {
     ImGui::PopItemWidth();
     ImGui::End();
     if (pendingDuplicate) doc.duplicateSelection();
-    if (pendingDelete) doc.deleteSelection();
+    if (pendingDelete) requestDelete();
 }
 
 // ---- small views ----
@@ -1957,7 +1969,7 @@ void Editor::animationsView() {
         ImGui::BeginDisabled(doc.animation < 0);
         if (iconButton("##animdup", Icon::Copy, tr("Duplicate"), false, ImVec2(92 * u, bh), "Duplicate the selected animation")) { doc.selection = {{SelType::Animation, doc.animation, ""}}; doc.duplicateSelection(); }
         ImGui::SameLine(0, 4 * u);
-        if (iconButton("##animdel", Icon::Delete, tr("Delete"), false, ImVec2(74 * u, bh), "Delete the selected animation", IM_COL32(236, 100, 100, 255))) { doc.selection = {{SelType::Animation, doc.animation, ""}}; doc.deleteSelection(); }
+        if (iconButton("##animdel", Icon::Delete, tr("Delete"), false, ImVec2(74 * u, bh), "Delete the selected animation", IM_COL32(236, 100, 100, 255))) { doc.selection = {{SelType::Animation, doc.animation, ""}}; requestDelete(); }
         ImGui::EndDisabled();
         if (iconButton("##animlib", Icon::Animations, tr("Motion Library"), false, ImVec2(-1, bh), "Ready-made idle, walk, run, jump... made for this rig")) showMotionLibrary = true;
     }
@@ -1990,7 +2002,7 @@ void Editor::animationsView() {
             doc.setMode(Mode::Animate);
             doc.selection = {{SelType::Animation, (int)i, ""}};
         }
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        if (ImGui::IsItemHovered() && doubleClicked()) {
             renamingAnim = (int)i;
             animFocusNext = true;
             animWasActive = false;
@@ -2140,7 +2152,7 @@ void Editor::hullStep() {
 }
 
 void Editor::undo() {
-    if (drag.active) return; // finish the drag first: it would go on changing what was just undone
+    if (drag.active || graphDrag > 0) return; // finish the drag first: it would go on changing what was just undone
     if (meshMode == MeshMode::New) {
         if (!hullUndo.empty()) {
             hullRedo.push_back(std::move(newHull));
@@ -2168,7 +2180,7 @@ void Editor::undo() {
 }
 
 void Editor::redo() {
-    if (drag.active) return;
+    if (drag.active || graphDrag > 0) return;
     if (meshMode == MeshMode::New && !hullRedo.empty()) {
         hullUndo.push_back(std::move(newHull));
         newHull = std::move(hullRedo.back());

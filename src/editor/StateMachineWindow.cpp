@@ -210,6 +210,11 @@ void Editor::stateMachinePreviewPane(float height) {
     const float z = std::min(size.x / std::max(1.0f, x1 - x0), size.y / std::max(1.0f, y1 - y0)) * 0.78f;
     RenderOptions opt = renderOptions();
     opt.slotVisible = nullptr;
+    // Settings > Viewport is about the viewport: this picture keeps its own plain look.
+    opt.bgA = bgA; opt.bgB = bgB;
+    opt.checker = 50;
+    opt.smoothing = 1;
+    opt.gradient = opt.anisotropic = opt.keepEdges = opt.cullBack = opt.missing = false;
     gfx.begin(smRT, (x0 + x1) / 2 + smCam.x, (y0 + y1) / 2 + smCam.y, z * smCam.zoom, opt);
     stateMachineGhosts(opt);
     gfx.drawSkeleton(smSk, [this](const Attachment& a, int seq) { return doc.imagePathFor(a, seq); }, opt);

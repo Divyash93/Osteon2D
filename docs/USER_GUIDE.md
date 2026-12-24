@@ -20,15 +20,19 @@ This guide takes you from a picture to an animated character playing in your gam
 
 | Part | What it is for |
 |---|---|
-| **Viewport** (middle) | Your character. Drag with the right or middle mouse button to pan, use the wheel to zoom. Ctrl+Shift+F zooms to fit, Ctrl+F shows 100%. After version 0.3.2 you can also hold Space and drag to pan, and press Alt+F to zoom to what is selected. |
-| **Tool bar** (left of the viewport) | Pose (B), Create (N), Weights (G); Rotate (C), Translate (V), Scale (X), Shear (Z). |
+| **Viewport** (middle) | Your character. Drag with the right or middle mouse button to pan, use the wheel to zoom. Ctrl+Shift+F zooms to fit, Ctrl+F shows 100%. After version 0.3.2 you can also hold Space and drag to pan, and press Alt+F to zoom to what is selected, and a fast pan glides on for a moment. |
+| **Tool panels** (bottom of the viewport) | Pose (B), Create (N), Weights (G); Rotate (C), Translate (V), Scale (X), Shear (Z). |
 | **Tree** (Alt+T) | Every bone, slot, attachment, constraint, skin, event and animation. Right-click an item for its menu. |
 | **Properties** | Values of the selected item, as sliders you can drag or double-click to type. |
-| **Dopesheet** (Alt+D) and **Graph** (Alt+G) | Keys over time, and their easing curves. The wheel scrolls the rows, Shift+wheel the frames, and Ctrl+wheel zooms. Drag with the middle mouse button to move the view. |
+| **Dopesheet** (Alt+D) and **Graph** (Alt+G) | Keys over time, and their easing curves. The wheel scrolls the rows, Shift+wheel the frames, and Ctrl+wheel zooms. Drag with the middle mouse button to move the view. (After version 0.3.2 the middle button can draw a selection box instead: **Settings > Behavior**.) |
 | **Animations** (Alt+A), **Skins** (Alt+S), **Events** | Lists you can add to, rename and delete. |
 | **Mesh Tools** (Alt+E), **Weights** (Alt+W) | Mesh editing and weight painting. |
 | **Preview** (Alt+R) | Plays any animation, or two mixed together, without touching your keys. |
 | **Problems** (Alt+B) | Anything in the project that would break an export or look wrong in a game. |
+
+The **Views** button at the right of the header, next to the window buttons, lists every panel with its icon and shortcut. Click a name to open the panel, and click it again to close it. A panel hidden behind another tab comes to the front instead. The **Window** menu has the same panels, plus the layouts and view options. (Version after 0.3.2.)
+
+The button just left of **Views** hides all panels, so only the viewport stays. The icons of the hidden panels appear in the header: click one to bring back that panel only, or click the button again to bring back all of them, each in its old place. Setup and Animate each remember whether their panels are hidden. (Version after 0.3.2.)
 
 All panels dock: drag a panel's title onto another to move it. **Animation Layers**, **Pose Library**, **Root Motion** and **Reference Layers** open docked in a column at the right of the viewport, as tabs when several are open. Drag a tab out to make it a floating window; the next time you open that panel it docks on the right again. The **State Machine** opens as its own window. Right-click a panel's dark header (or click the small triangle at its left) for **Close tab**, **Close other tabs** and **Hide tab bar**; a hidden bar comes back with a click on the small triangle in the panel's corner, or all at once with **Window > Show Hidden Tab Bars**. **Window > Layouts** saves and restores arrangements; **Window > Reset Layout** brings back the default. The top right switches between **Setup** and **Animate** mode (Ctrl+Tab).
 
@@ -84,6 +88,7 @@ Build one side, select its top bone (for example `upper_arm_l`) and choose **Edi
 4. F2 renames, Ctrl+D duplicates, Del deletes. **+** and **-** move a slot up or down in the draw order.
 5. H hides the selection, Ctrl+H shows everything. Ctrl+B and Ctrl+I show or hide all bones or all images.
 6. Hover an image and a white outline shows what a click would select. A selected image has a blue outline and a box with marked corners. The outline follows the picture itself: a thin line round a sharp edge, and a soft one round a glow. A click takes the picture you see there: where one picture is empty, you pick the one behind it. (Version after 0.3.2.)
+7. A bone is drawn as a slim blade that starts at its joint, a small ring, and points to its tip. It is solid as long as you move it yourself. A **hollow** bone, only an outline, is moved by a constraint (see [Constraints](#6-constraints-optional)). (Version after 0.3.2.)
 
 Always set up the skeleton in **Setup** mode: changes there are the rest pose that every animation starts from.
 
@@ -110,6 +115,8 @@ Right-click a bone in the Tree and choose **New Constraint**:
 - **Transform (selected bones -> this target)**: the selected bones copy the target's rotation, position, scale or shear.
 - **Physics (this bone)**: the bone swings and settles on its own (hair, tails, capes). **Simulate** and **Reset** are in Properties.
 
+Bones that a constraint moves (IK, transform, path or physics) turn hollow in the viewport, and so does their icon in the Tree. So you see at a glance why a bone does not follow your hand. The target stays solid: that is the one to drag. (Version after 0.3.2.)
+
 The tree's right-click menu also adds attachments such as **Bounding Box**, **Clipping**, **Path** and **Point**, plus new skins and slots.
 
 ## 7. Animate
@@ -121,6 +128,7 @@ The tree's right-click menu also adds attachments such as **Bounding Box**, **Cl
 5. Press **D** to play and **A** to play backward. **[** and **]** set the loop start and end at the playhead.
 6. In the dopesheet: drag keys to move them, box-select and drag the edges to scale a group, and right-click for **Copy**, **Paste at current frame**, **Delete** and easing (**Linear**, **Stepped**, **Ease In**, **Ease Out**, **Ease In-Out**). The **Filter** button (the funnel) opens a small panel with every kind of row: Rotate, Translate with X and Y, Scale, Shear, Inherit, colour, Attachment, Deform, Sequence, Event, Draw order and each kind of constraint. Click the ones you want to see; click one again to put it out. **Current tool** follows the tool you are using. The **Filter** button in the panel (or a right-click on the funnel) switches the filter off and on, and **Reset** shows everything again. The funnel is red while a filter is on.
 7. In the **Graph** (Alt+G), drag the Bezier handles for exact easing. **New keys** in the dopesheet toolbar sets the curve every new key gets: **Linear**, **Stepped** or **Smooth**. A curve keeps its shape when you change a key's value or add a key inside it.
+   - After version 0.3.2, drag in empty space to draw a box round keys and select them. With keys selected, a drag in empty space moves them up and down with their curve handles; hold **Ctrl** or **Shift** to draw another box instead. Click empty space to let go of them. A click on a key moves the playhead to it. **Settings > Graph** changes all of this.
 8. **Onion skin** (I, or the onion button in the dopesheet) shows the poses before and after as faint tinted copies. Right-click the button to pick ghosts every few frames or **at keys**, before and/or after, how many, the opacity and the two colours.
 9. **Simplify keys** (the wave button in the dopesheet) replaces dense keys, such as a key on every frame from a baked or generated motion, with the fewest smooth keys that follow the same motion. Pick the rows (selected keys, rows shown, or the whole animation) and a tolerance; it shows how many keys remain before you apply it. One undo step.
 10. **Ease presets** (the curve button in the dopesheet, or **Ease presets** in the key right-click menu) give the selected keys a ready-made curve: Sine, Quad, Cubic and Expo in / out / in-out, and Back curves that overshoot. To keep a curve you shaped in the Graph, select its key, type a name and click **Save the selected key's curve**. It then shows under **My presets**; right-click one of yours to delete it.
@@ -261,9 +269,62 @@ Copy the exported `.json`, `.atlas` and `.png` files into your game, then follow
 
 - **Files**: auto-save and its interval, project history (how many versions to keep), and the settings folder.
 - **General**: event audio, the splash screen, the Home window, update checks, and resetting the window layout.
-- **User interface**: theme (dark or light), language (English, Español, Français, Deutsch, Português (BR), हिन्दी, 简体中文, 日本語), default frames per second, Auto Key on by default, bone colour, gizmo size, mesh vertex display.
-- **Viewport**: the two background colours, axes, rulers, image names, which items can be clicked, and ghosting.
-- **Dopesheet**: row height.
+- **User interface**: theme (dark or light), UI scale, language (English, Español, Français, Deutsch, Português (BR), हिन्दी, 简体中文, 日本語), default frames per second, Auto Key on by default, tool panel size and opacity, bone colour, gizmo size, mesh vertex display and tree indentation.
+- **Viewport**: background, axes, rulers, image names, which items can be clicked, and ghosting.
+- **Behavior**: how the mouse, the wheel and the panels react.
+- **Dopesheet** and **Graph**: row height, the curve of new keys, and what a click or a drag does.
+
+The settings below come with the version after 0.3.2.
+
+**User interface**
+
+| Setting | What it does |
+|---|---|
+| **Font size** | Small, Medium or Large text. UI scale changes everything; this changes the text alone. |
+| **Fewer timeline ticks** | On: the frame ruler counts in steps of 1, 2, 5 and 10. Off: in steps that divide a second evenly, with more numbers. |
+| **Tool panels - Animate** and **- Setup** | Where the tool panels sit along the bottom of the viewport in each mode: left, center or right. |
+| **Tool panel names** | Show the names on the tool buttons always, never, or automatically: they hide when the panels no longer fit in one row. |
+| **Tree colors** | Bones you gave a colour of their own have it in the Tree too. |
+
+**Viewport**
+
+| Setting | What it does |
+|---|---|
+| **Background** and **Checker size** | Checkers, one colour (A), or a gradient from colour A at the top to colour B at the bottom. The size of the checkers is in units. |
+| **Backface culling** | Parts of an image or mesh that face away, so they show mirrored, are not drawn. |
+| **Bone scale** | How thick bones are drawn, from 25% to 300%, for very small or very large characters. |
+| **Breadcrumbs** | How many parents are named above the tool panels for the selected item. |
+| **Highlight images** and **Highlight smoothing** | The outline round images you hover or select. Without smoothing it follows the image's own pixels. |
+| **Missing images** | Shows a red box where an image file cannot be loaded. |
+| **Anti-aliasing** | Smooths the edges of images and meshes: none, 2x, 4x or 8x. |
+| **Pixel grid** | Zoomed in, the character is drawn with one pixel per unit, to see how it looks as pixel art. |
+| **Smoothing** | How much images are smoothed when they are drawn larger, from 0 to 10. Use 0 for pixel art. **Sharper when small** keeps images clear when you zoom out. **Keep edges** leaves the see-through edges of images crisp. |
+
+These change only what you see in the editor, not your exports.
+
+**Behavior**
+
+| Setting | What it does |
+|---|---|
+| **Delete confirmation** | Ask before every delete. Off: Osteon asks only when other items would go too. |
+| **Double click shortcuts** | Turn off what a double click does (rename an animation, deselect in the viewport, delete a key) if a pen tablet triggers it by accident. |
+| **Interface animations** | Panels slide open, and zoom to fit glides. |
+| **Middle mouse pans** | The middle mouse button moves the view. Off: it draws a selection box in the viewport, the dopesheet and the graph. |
+| **Pan momentum** | The canvas goes on moving for a moment after a fast pan. |
+| **Smooth scrolling** | Scrolling and zooming with the wheel glide instead of jumping. |
+| **Tooltips** | Explain a button after you rest on it for a moment. **F1** shows the tooltip at once, also when this is off. With no tooltip to show, F1 opens the hotkeys. |
+| **Zoom to mouse** | The wheel zooms at the mouse pointer. Off: at the middle of the viewport. |
+
+**Dopesheet and Graph**
+
+| Setting | What it does |
+|---|---|
+| **Box select pause** | After you draw a selection box, clicks in empty space are ignored for a moment, so you do not lose the selection by accident. |
+| **Jump to frame** | A click in empty space moves the playhead there. |
+| **Jump to key** | A click on a key moves the playhead to it. |
+| **Drag to edit** (Graph) | With keys selected, a drag in empty space moves them up and down. Off: a drag always draws a box. |
+| **Curve of new keys** (Dopesheet) | **Last chosen** gives new keys the curve you last gave to a key. |
+| **Row height** (Dopesheet) | Now also sets the rows of the graph's list. |
 
 **Defaults** at the bottom puts every setting back.
 

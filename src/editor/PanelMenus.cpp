@@ -150,6 +150,7 @@ bool Editor::timelinePopup(const char* id, bool atButton) {
     const ImGuiWindow* w = ImGui::FindWindowByName(name); // its size is known once it has been laid out, before it first shows
     ImVec2 pos;
     if (atButton) {
+        if (!gPrefs.uiAnimations) popupRise = 1;
         popupRise = std::min(1.0f, popupRise + std::min(ImGui::GetIO().DeltaTime, 0.03f) / 0.16f);
         const float left = (1 - popupRise) * (1 - popupRise) * (1 - popupRise); // slows down as it arrives
         const ImGuiViewport* mv = ImGui::GetMainViewport();
@@ -231,7 +232,7 @@ void Editor::slidePanelOpen(const bool* shown, const char* name, bool widen) {
     slideTime = 0;
     ImGuiDockNode* n = panelDockNode(name);
     const ImGuiDockNode* view = panelDockNode("Viewport");
-    if (!widen || !n || !view || !n->ParentNode || n->ParentNode->SplitAxis != ImGuiAxis_X || n->ParentNode->ChildNodes[1] != n || !rightOf(n, view)) return;
+    if (!gPrefs.uiAnimations || !widen || !n || !view || !n->ParentNode || n->ParentNode->SplitAxis != ImGuiAxis_X || n->ParentNode->ChildNodes[1] != n || !rightOf(n, view)) return;
     slideNode = n->ID;
     slideWidth = n->SizeRef.x;
     setColumnWidth(n, 32);
