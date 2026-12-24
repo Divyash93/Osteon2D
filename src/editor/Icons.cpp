@@ -535,6 +535,66 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         dl->AddTriangleFilled(ImVec2(e.x - s * 0.14f, e.y - s * 0.02f), ImVec2(e.x + s * 0.12f, e.y - s * 0.06f), ImVec2(e.x, e.y + s * 0.16f), col);
         break;
     }
+    case Icon::Cursor: { // the mouse pointer: the tool in use
+        const ImVec2 head[3] = {P(c, s, -0.24f, -0.42f), P(c, s, 0.3f, 0.12f), P(c, s, -0.24f, 0.28f)};
+        dl->AddTriangleFilled(head[0], head[1], head[2], col);
+        dl->AddLine(P(c, s, -0.02f, 0.08f), P(c, s, 0.13f, 0.4f), col, th * 1.8f);
+        break;
+    }
+    case Icon::TranslateX: case Icon::TranslateY: { // a two-way arrow along the axis
+        const ImU32 b = IM_COL32(90, 170, 240, 255);
+        const ImVec2 d = icon == Icon::TranslateX ? ImVec2(1, 0) : ImVec2(0, 1);
+        dl->AddLine(P(c, s, -0.28f * d.x, -0.28f * d.y), P(c, s, 0.28f * d.x, 0.28f * d.y), b, th * 1.4f);
+        arrowHead(dl, P(c, s, 0.46f * d.x, 0.46f * d.y), d, s * 0.26f, s * 0.2f, b);
+        arrowHead(dl, P(c, s, -0.46f * d.x, -0.46f * d.y), ImVec2(-d.x, -d.y), s * 0.26f, s * 0.2f, b);
+        break;
+    }
+    case Icon::ScaleX: case Icon::ScaleY: { // a small box that grows along the axis
+        const ImU32 r = IM_COL32(230, 90, 90, 255);
+        const bool x = icon == Icon::ScaleX;
+        const ImVec2 d = x ? ImVec2(1, 0) : ImVec2(0, 1);
+        dl->AddRectFilled(P(c, s, x ? -0.12f : -0.24f, x ? -0.24f : -0.12f), P(c, s, x ? 0.12f : 0.24f, x ? 0.24f : 0.12f), r);
+        arrowHead(dl, P(c, s, 0.46f * d.x, 0.46f * d.y), d, s * 0.22f, s * 0.18f, r);
+        arrowHead(dl, P(c, s, -0.46f * d.x, -0.46f * d.y), ImVec2(-d.x, -d.y), s * 0.22f, s * 0.18f, r);
+        break;
+    }
+    case Icon::ShearX: case Icon::ShearY: { // a square slanted along the axis
+        const ImU32 y = IM_COL32(240, 200, 70, 255);
+        const bool x = icon == Icon::ShearX;
+        ImVec2 pts[4] = {{-0.14f, -0.26f}, {0.42f, -0.26f}, {0.14f, 0.26f}, {-0.42f, 0.26f}};
+        for (ImVec2& p : pts) p = x ? P(c, s, p.x, p.y) : P(c, s, p.y, p.x);
+        dl->AddPolyline(pts, 4, y, ImDrawFlags_Closed, th * 1.2f);
+        break;
+    }
+    case Icon::Rgba: case Icon::Rgb: { // red, green and blue dots; with alpha a pale one too
+        const float r = s * 0.2f;
+        const ImU32 red = IM_COL32(235, 75, 75, 255), green = IM_COL32(85, 200, 95, 255), blue = IM_COL32(80, 135, 245, 255);
+        if (icon == Icon::Rgb) {
+            dl->AddCircleFilled(P(c, s, 0, -0.2f), r, red);
+            dl->AddCircleFilled(P(c, s, -0.23f, 0.2f), r, green);
+            dl->AddCircleFilled(P(c, s, 0.23f, 0.2f), r, blue);
+        } else {
+            dl->AddCircleFilled(P(c, s, -0.22f, -0.22f), r, red);
+            dl->AddCircleFilled(P(c, s, 0.22f, -0.22f), r, green);
+            dl->AddCircleFilled(P(c, s, -0.22f, 0.22f), r, blue);
+            dl->AddCircle(P(c, s, 0.22f, 0.22f), r * 0.85f, white, 14, th * 1.2f);
+        }
+        break;
+    }
+    case Icon::Alpha: // half see-through
+        dl->AddCircle(c, s * 0.36f, white, 20, th * 1.2f);
+        dl->PathArcTo(c, s * 0.36f, -1.5708f, 1.5708f, 14);
+        dl->PathFillConvex(white);
+        break;
+    case Icon::Sequence: { // frames one behind the other
+        const ImU32 b = IM_COL32(90, 200, 210, 255);
+        dl->AddLine(P(c, s, -0.1f, -0.36f), P(c, s, 0.42f, -0.36f), b, th);
+        dl->AddLine(P(c, s, 0.42f, -0.36f), P(c, s, 0.42f, 0.08f), b, th);
+        dl->AddLine(P(c, s, -0.24f, -0.21f), P(c, s, 0.28f, -0.21f), b, th);
+        dl->AddLine(P(c, s, 0.28f, -0.21f), P(c, s, 0.28f, 0.22f), b, th);
+        dl->AddRectFilled(P(c, s, -0.42f, -0.06f), P(c, s, 0.14f, 0.38f), b);
+        break;
+    }
     case Icon::Trash: { // a bin: lid with a handle, a tapered body with two ribs
         dl->AddLine(P(c, s, -0.38f, -0.26f), P(c, s, 0.38f, -0.26f), col, th * 1.3f);
         dl->AddRect(P(c, s, -0.12f, -0.4f), P(c, s, 0.12f, -0.26f), col, s * 0.04f, 0, th);
@@ -693,12 +753,12 @@ void drawBoneIcon(ImDrawList* dl, const std::string& name, ImVec2 c, float s, Im
 
 static const ImVec4 kAccent(0.071f, 0.302f, 0.678f, 1), kAccentHi(0.122f, 0.400f, 0.851f, 1);
 
-bool iconButton(const char* id, Icon icon, const char* label, bool active, ImVec2 size, const char* tooltip, ImU32 iconColor) {
-    ImGui::PushStyleColor(ImGuiCol_Button, active ? kAccent : uiRaised());
+bool iconButton(const char* id, Icon icon, const char* label, bool active, ImVec2 size, const char* tooltip, ImU32 iconColor, bool flat) {
+    ImGui::PushStyleColor(ImGuiCol_Button, active ? kAccent : flat ? ImVec4(0, 0, 0, 0) : uiRaised());
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? kAccentHi : uiRaisedHi());
-    if (active) ImGui::PushStyleColor(ImGuiCol_ButtonBorder, ImVec4(0, 0, 0, 0)); // the accent fill is the selection mark
+    if (active || flat) ImGui::PushStyleColor(ImGuiCol_ButtonBorder, ImVec4(0, 0, 0, 0)); // the accent fill is the selection mark
     bool clicked = ImGui::Button(id, size);
-    ImGui::PopStyleColor(active ? 3 : 2);
+    ImGui::PopStyleColor(active || flat ? 3 : 2);
     ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float is = (mx.y - mn.y) * 0.62f;

@@ -1,6 +1,7 @@
 // The editor application: owns the document, renderer and all views (Dear ImGui, docked).
 #pragma once
 #include "Document.h"
+#include "TimelineFilter.h"
 #include "RefTransform.h"
 #include "Ease.h"
 #include "MediaReader.h"
@@ -303,9 +304,7 @@ struct Editor {
     void loopPopup();
     bool dopeAdjust = false;            // Adjust: a transform tool shifts all the selected keys by the same amount
     bool dopeShowToolbar = true, dopeShowRows = true; // view settings
-    enum DopeFilter { FilterCurrentTool, FilterRotate, FilterTranslate, FilterScale, FilterShear, FilterAttachment, FilterColor, FilterDeform,
-                      FilterConstraints, FilterDrawOrder, FilterEvents, FilterCount };
-    static const char* dopeFilterName(int f);
+    void dopeFilterMenu(); // the grid of row kinds behind the Filter button
     bool dopeFilterAllows(const Timeline& t) const;
     float graphZoomY = 1, graphPanY = 0;
     int graphChannel = -1; // timeline index shown in the graph (-1 = selection)
@@ -549,7 +548,8 @@ struct Editor {
     void showHiddenTabBars();
     void panelHeaderMenu();
     bool placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVec2& pos) const;
-    bool timelinePopup(const char* id);
+    bool timelinePopup(const char* id, bool atButton = false); // atButton: rises right above its button, over the tool panels
+    float popupRise = 0; // how far such a popup has come up, 0 to 1
     void orderToolbarWindows(); // the viewport's tool panels stay above the viewport and below every floating window
     void redockLeftovers(); // panels the other mode's layout does not know stay docked
     enum class Redock { BesideViewport, WithProperties, Right, Forget };

@@ -142,13 +142,26 @@ bool Editor::placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVe
 }
 
 // BeginPopup() for a panel opened by the timeline button drawn just before.
-bool Editor::timelinePopup(const char* id) {
-    if (!ImGui::IsPopupOpen(id)) return false;
+bool Editor::timelinePopup(const char* id, bool atButton) {
+    if (!ImGui::IsPopupOpen(id)) { if (atButton) popupRise = 0; return false; }
     const ImRect button = ImGui::GetCurrentContext()->LastItemData.Rect;
     char name[24];
     ImFormatString(name, sizeof name, "##Popup_%08x", ImGui::GetID(id));
     const ImGuiWindow* w = ImGui::FindWindowByName(name); // its size is known once it has been laid out, before it first shows
     ImVec2 pos;
+    if (atButton) {
+        popupRise = std::min(1.0f, popupRise + std::min(ImGui::GetIO().DeltaTime, 0.03f) / 0.16f);
+        const float left = (1 - popupRise) * (1 - popupRise) * (1 - popupRise); // slows down as it arrives
+        const ImGuiViewport* mv = ImGui::GetMainViewport();
+        const ImVec2 size = w ? w->Size : ImVec2(0, 0);
+        const float gap = 2 * uiScale, right = mv->WorkPos.x + mv->WorkSize.x - size.x - gap;
+        pos = ImVec2(std::max(mv->WorkPos.x + gap, std::min(button.Min.x - 10 * uiScale, right)), button.Min.y - gap + std::round(10 * uiScale * left));
+        if (pos.y - size.y > mv->WorkPos.y) ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2(0, 1)); // its bottom left corner; no room above: ImGui finds a place
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(0.05f, 1 - left));
+        const bool open = ImGui::BeginPopup(id);
+        ImGui::PopStyleVar();
+        return open;
+    }
     if (placeOverViewport(w ? w->Size : ImVec2(200 * uiScale, 200 * uiScale), button.GetCenter().x, button.Min.y, pos)) ImGui::SetNextWindowPos(pos);
     return ImGui::BeginPopup(id);
 }

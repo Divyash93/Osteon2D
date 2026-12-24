@@ -16,7 +16,8 @@ enum class Icon {
     Eye, EyeOff, Dot, DotOff, Parent, New, Split, Delete, Key, Folder, Search, Fit, Zoom100, Image, Chevron,
     FirstKey, PrevKey, PrevFrame, PlayBack, Play, Pause, NextFrame, NextKey, LastKey, Loop, Sync, Filter, Lock, Shift, Adjust,
     GroupOpen, GroupClosed, Color, Deform, Copy, Cut, Paste, CurveLinear, CurveBezier, CurveStepped, Globe,
-    DocNew, Save, SaveAs, Import, Export, Psd, Atlas, Gear, Exit, Undo, Redo, Question, Pencil, ZoomIn, ZoomOut, Home, Simplify, Onion, Mirror, LoopTool, Ease, Trash
+    DocNew, Save, SaveAs, Import, Export, Psd, Atlas, Gear, Exit, Undo, Redo, Question, Pencil, ZoomIn, ZoomOut, Home, Simplify, Onion, Mirror, LoopTool, Ease, Trash,
+    Cursor, TranslateX, TranslateY, ScaleX, ScaleY, ShearX, ShearY, Rgba, Rgb, Alpha, Sequence // kinds of timeline rows (the Filter)
 };
 
 /** The user interface theme: false = Dark (Photoshop-style greys), true = Light. Set from Settings. */
@@ -54,7 +55,7 @@ void drawDoubleArrowIcon(ImDrawList* dl, ImVec2 o, float s, ImU32 fill, ImU32 li
 inline bool isDefaultBoneIcon(const std::string& name) { return name.empty() || name == "default"; }
 
 /** Spine-style toolbar button: icon at the left, label next to it. Returns true when clicked. */
-bool iconButton(const char* id, Icon icon, const char* label, bool active, ImVec2 size, const char* tooltip = nullptr, ImU32 iconColor = 0);
+bool iconButton(const char* id, Icon icon, const char* label, bool active, ImVec2 size, const char* tooltip = nullptr, ImU32 iconColor = 0, bool flat = false); // flat: no fill until hovered
 /** Small square button showing only an icon. */
 bool iconOnlyButton(const char* id, Icon icon, bool active, float size, const char* tooltip = nullptr, ImU32 iconColor = 0);
 

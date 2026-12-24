@@ -30,11 +30,18 @@ static ImU32 keyColor(TimelineType t) {
 static Icon timelineIcon(TimelineType t) {
     switch (t) {
     case TimelineType::Rotate: return Icon::Rotate;
-    case TimelineType::Translate: case TimelineType::TranslateX: case TimelineType::TranslateY: return Icon::Translate;
-    case TimelineType::Scale: case TimelineType::ScaleX: case TimelineType::ScaleY: return Icon::Scale;
-    case TimelineType::Shear: case TimelineType::ShearX: case TimelineType::ShearY: return Icon::Shear;
+    case TimelineType::Translate: return Icon::Translate;
+    case TimelineType::TranslateX: return Icon::TranslateX;
+    case TimelineType::TranslateY: return Icon::TranslateY;
+    case TimelineType::Scale: return Icon::Scale;
+    case TimelineType::ScaleX: return Icon::ScaleX;
+    case TimelineType::ScaleY: return Icon::ScaleY;
+    case TimelineType::Shear: return Icon::Shear;
+    case TimelineType::ShearX: return Icon::ShearX;
+    case TimelineType::ShearY: return Icon::ShearY;
     case TimelineType::Inherit: return Icon::AxisParent;
-    case TimelineType::Attachment: case TimelineType::Sequence: return Icon::Image;
+    case TimelineType::Attachment: return Icon::Image;
+    case TimelineType::Sequence: return Icon::Sequence;
     case TimelineType::RGBA: case TimelineType::RGB: case TimelineType::Alpha: case TimelineType::RGBA2: case TimelineType::RGB2: return Icon::Color;
     case TimelineType::Deform: return Icon::Deform;
     case TimelineType::DrawOrder: return Icon::DrawOrder;
@@ -68,40 +75,84 @@ static std::string timelineLabel(const SkeletonData& d, const Timeline& t) {
     return target + "  " + kind;
 }
 
-const char* Editor::dopeFilterName(int f) {
-    static const char* names[] = {"Current tool", "Rotate", "Translate", "Scale", "Shear", "Attachment", "Color", "Deform", "Constraints", "Draw order", "Events"};
-    return tr(names[f]);
-}
+bool Editor::dopeFilterAllows(const Timeline& t) const { return dopeFiltersOff || timelineFilterAllows(dopeFilters, t.type, doc.tool); }
 
-// Which rows the Filter button lets through (empty set = everything). "Current tool" limits bone transform rows to the active tool's property.
-bool Editor::dopeFilterAllows(const Timeline& t) const {
-    if (dopeFilters.empty() || dopeFiltersOff) return true;
-    auto has = [&](int f) { return dopeFilters.count(f) > 0; };
-    bool others = false;
-    for (int f : dopeFilters) if (f != FilterCurrentTool) others = true;
-    int spec = -1;
-    Tool tool = Tool::Pose;
-    switch (t.type) {
-    case TimelineType::Rotate: spec = FilterRotate; tool = Tool::Rotate; break;
-    case TimelineType::Translate: case TimelineType::TranslateX: case TimelineType::TranslateY: spec = FilterTranslate; tool = Tool::Translate; break;
-    case TimelineType::Scale: case TimelineType::ScaleX: case TimelineType::ScaleY: spec = FilterScale; tool = Tool::Scale; break;
-    case TimelineType::Shear: case TimelineType::ShearX: case TimelineType::ShearY: spec = FilterShear; tool = Tool::Shear; break;
-    case TimelineType::Attachment: case TimelineType::Sequence: spec = FilterAttachment; break;
-    case TimelineType::RGBA: case TimelineType::RGB: case TimelineType::Alpha: case TimelineType::RGBA2: case TimelineType::RGB2: spec = FilterColor; break;
-    case TimelineType::Deform: spec = FilterDeform; break;
-    case TimelineType::Ik: case TimelineType::Transform: case TimelineType::Path: case TimelineType::PathMix: case TimelineType::SliderTime: case TimelineType::SliderMix: spec = FilterConstraints; break;
-    case TimelineType::PhysicsInertia: case TimelineType::PhysicsStrength: case TimelineType::PhysicsDamping: case TimelineType::PhysicsMass:
-    case TimelineType::PhysicsWind: case TimelineType::PhysicsGravity: case TimelineType::PhysicsMix: case TimelineType::PhysicsReset: spec = FilterConstraints; break;
-    case TimelineType::DrawOrder: spec = FilterDrawOrder; break;
-    case TimelineType::Event: spec = FilterEvents; break;
-    default: return true;
-    }
-    if (has(spec)) return true;
-    if (tool != Tool::Pose) { // a bone transform row
-        if (has(FilterCurrentTool) && doc.tool == tool) return true;
-        return !others && !has(FilterCurrentTool);
-    }
-    return !others;
+// The Filter button's panel: every kind of row as a small button. A click lights it or puts it out; with none lit all rows show.
+void Editor::dopeFilterMenu() {
+    enum Column { Left, Right, Half };
+    struct Cell { int f; Icon icon; const char* name; Column col; };
+    static const Cell cells[FilterCount] = {
+        {FilterRotate, Icon::Rotate, "Rotate", Left}, {FilterCurrentTool, Icon::Cursor, "Current tool", Right},
+        {FilterTranslate, Icon::Translate, "Translate", Left}, {FilterTranslateX, Icon::TranslateX, "X", Half}, {FilterTranslateY, Icon::TranslateY, "Y", Half},
+        {FilterScale, Icon::Scale, "Scale", Left}, {FilterScaleX, Icon::ScaleX, "X", Half}, {FilterScaleY, Icon::ScaleY, "Y", Half},
+        {FilterShear, Icon::Shear, "Shear", Left}, {FilterShearX, Icon::ShearX, "X", Half}, {FilterShearY, Icon::ShearY, "Y", Half},
+        {FilterInherit, Icon::AxisParent, "Inherit", Left},
+        {FilterRgba, Icon::Rgba, "RGBA", Left}, {FilterRgb, Icon::Rgb, "RGB", Half}, {FilterAlpha, Icon::Alpha, "Alpha", Half},
+        {FilterAttachment, Icon::Image, "Attachment", Left}, {FilterIk, Icon::Ik, "IK", Right},
+        {FilterDeform, Icon::Deform, "Deform", Left}, {FilterTransform, Icon::TransformCon, "Transform", Right},
+        {FilterSequence, Icon::Sequence, "Sequence", Left}, {FilterPath, Icon::PathCon, "Path", Right},
+        {FilterEvents, Icon::Events, "Event", Left}, {FilterPhysics, Icon::PhysicsCon, "Physics", Right},
+        {FilterDrawOrder, Icon::DrawOrder, "Draw order", Left}, {FilterSlider, Icon::Adjust, "Slider", Right}};
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.93f); // a little smaller than the rest
+    const float fade = 1 - (1 - popupRise) * (1 - popupRise) * (1 - popupRise);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(0.05f, fade));
+    const float u = uiScale, h = 20 * u, seam = 1 * u, gap = 6 * u, iconW = 21 * u;
+    float widths[3] = {}; // the widths the names need, in any language
+    for (const Cell& c : cells) widths[c.col] = std::max(widths[c.col], iconW + ImGui::CalcTextSize(tr(c.name)).x + 8 * u);
+    const float left = widths[Left], right = std::max(widths[Right], 2 * widths[Half] + seam), half = (right - seam) / 2;
+    const ImVec2 o = ImGui::GetCursorPos();
+    float y = o.y;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    auto cell = [&](int f, float x, float w) {
+        const Cell& c = cells[f];
+        const bool on = dopeFilters.count(f) > 0;
+        ImGui::SetCursorPos(ImVec2(x, y));
+        ImGui::PushID(f);
+        if (iconButton("##f", c.icon, tr(c.name), on, ImVec2(w, h), nullptr, 0, true)) {
+            if (on) dopeFilters.erase(f); else dopeFilters.insert(f);
+            dopeFiltersOff = false;
+        }
+        ImGui::PopID();
+    };
+    const float x2 = o.x + left + gap;
+    auto row = [&](int a, std::initializer_list<int> rest) {
+        cell(a, o.x, left);
+        if (rest.size() == 1) cell(*rest.begin(), x2, right);
+        else { float x = x2; for (int f : rest) { cell(f, x, half); x += half + seam; } }
+        y += h + seam;
+    };
+    auto line = [&] {
+        ImGui::SetCursorPos(ImVec2(o.x, y + 3 * u));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        dl->AddLine(p, ImVec2(p.x + left + gap + right, p.y), ImGui::GetColorU32(ImGuiCol_Separator));
+        y += 7 * u;
+    };
+    row(FilterRotate, {FilterCurrentTool});
+    row(FilterTranslate, {FilterTranslateX, FilterTranslateY});
+    row(FilterScale, {FilterScaleX, FilterScaleY});
+    row(FilterShear, {FilterShearX, FilterShearY});
+    row(FilterInherit, {});
+    line();
+    row(FilterRgba, {FilterRgb, FilterAlpha});
+    line();
+    row(FilterAttachment, {FilterIk});
+    row(FilterDeform, {FilterTransform});
+    row(FilterSequence, {FilterPath});
+    row(FilterEvents, {FilterPhysics});
+    row(FilterDrawOrder, {FilterSlider});
+    line();
+    // Filter switches the lit kinds off and on without forgetting them; Reset forgets them.
+    y += 2 * u;
+    auto width = [&](const char* name) { return iconW + ImGui::CalcTextSize(tr(name)).x + 10 * u; };
+    const float wf = width("Filter"), wr = width("Reset");
+    ImGui::SetCursorPos(ImVec2(o.x + (left + gap + right - wf - wr - gap) / 2, y));
+    ImGui::BeginDisabled(dopeFilters.empty());
+    if (iconButton("##on", Icon::Filter, tr("Filter"), !dopeFilters.empty() && !dopeFiltersOff, ImVec2(wf, h), tr("Switches the filter off and on"))) dopeFiltersOff = !dopeFiltersOff;
+    ImGui::SameLine(0, gap);
+    if (iconButton("##reset", Icon::Undo, tr("Reset"), false, ImVec2(wr, h), tr("Shows every kind of row again"))) { dopeFilters.clear(); dopeFiltersOff = false; }
+    ImGui::EndDisabled();
+    ImGui::PopStyleVar();
+    ImGui::PopFont();
 }
 
 std::vector<int> Editor::visibleTimelines() {
@@ -448,27 +499,15 @@ void Editor::dopesheetTools(DopeTools group, float h) {
         ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + dopesheetToolWidth(group, h), p.y + h), uiG(theme::hex(theme::kField)), ImGui::GetStyle().FrameRounding);
     }
     if (group == DopeTools::View) {
-    ImGuiIO& tio = ImGui::GetIO();
     if (tool("##sync", Icon::Sync, "Sync: show the rows of the curves in the Graph (hides Lock and Filter)", dopeSync)) dopeSync = !dopeSync;
     if (!dopeSync) {
         bool filtersOn = !dopeFilters.empty() && !dopeFiltersOff;
-        if (iconOnlyButton("##filter", Icon::Filter, false, h, "Filter: choose the kinds of rows shown (right-click switches the filters on and off). Red when a filter is on",
+        if (iconOnlyButton("##filter", Icon::Filter, ImGui::IsPopupOpen("##dopefilter"), h, "Filter: choose the kinds of rows shown (right-click switches the filter off and on). Red when a filter is on",
                            filtersOn ? IM_COL32(240, 84, 84, 255) : 0)) ImGui::OpenPopup("##dopefilter");
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) dopeFiltersOff = !dopeFiltersOff;
         ImGui::SameLine(0, 1 * uiScale);
-        if (timelinePopup("##dopefilter")) {
-            for (int f = 0; f < FilterCount; f++) {
-                bool on = dopeFilters.count(f) > 0;
-                if (ImGui::Selectable(dopeFilterName(f), on, ImGuiSelectableFlags_NoAutoClosePopups)) {
-                    dopeFiltersOff = false;
-                    if (tio.KeyCtrl || tio.KeyShift) { if (on) dopeFilters.erase(f); else dopeFilters.insert(f); }
-                    else if (on && dopeFilters.size() == 1) dopeFilters.clear();
-                    else dopeFilters = {f};
-                }
-            }
-            ImGui::Separator();
-            if (ImGui::Selectable(tr("Reset (show all)"))) { dopeFilters.clear(); dopeFiltersOff = false; }
-            ImGui::TextDisabled(tr("Ctrl or Shift selects several"));
+        if (timelinePopup("##dopefilter", true)) {
+            dopeFilterMenu();
             ImGui::EndPopup();
         }
         if (tool("##lock", Icon::Lock, "Lock: keep these rows while the selection changes", dopeLocked)) {
@@ -1262,7 +1301,8 @@ void Editor::dopesheetView() {
     }
     if (rows.empty())
         dl->AddText(ImVec2(origin.x + 8, y + 6), uiG(theme::hex(theme::kTextSecondary)),
-                    doc.selection.empty() ? "No keys yet. Pose bones with Auto Key on, or press K/L to key." : "No keys for the selection.");
+                    !doc.currentAnimation()->timelines.empty() && !dopeFilters.empty() && !dopeFiltersOff && !dopeSync ? tr("No keys of the kinds chosen in the Filter.")
+                    : doc.selection.empty() ? "No keys yet. Pose bones with Auto Key on, or press K/L to key." : "No keys for the selection.");
 
     // The box around the selected keys: its left and right edges scale their timing.
     float selMin = 1e9f, selMax = -1e9f, boxTop = 1e9f, boxBot = -1e9f;
