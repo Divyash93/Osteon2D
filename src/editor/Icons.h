@@ -17,7 +17,7 @@ enum class Icon {
     FirstKey, PrevKey, PrevFrame, PlayBack, Play, Pause, NextFrame, NextKey, LastKey, Loop, Sync, Filter, Lock, Shift, Adjust,
     GroupOpen, GroupClosed, Color, Deform, Copy, Cut, Paste, CurveLinear, CurveBezier, CurveStepped, Globe,
     DocNew, Save, SaveAs, Import, Export, Psd, Atlas, Gear, Exit, Undo, Redo, Question, Pencil, ZoomIn, ZoomOut, Home, Simplify, Onion, Mirror, LoopTool, Ease, Trash,
-    Cursor, TranslateX, TranslateY, ScaleX, ScaleY, ShearX, ShearY, Rgba, Rgb, Alpha, Sequence, Views, PanelsAway, Problems, Metrics // kinds of timeline rows (the Filter)
+    Cursor, TranslateX, TranslateY, ScaleX, ScaleY, ShearX, ShearY, Rgba, Rgb, Alpha, Sequence, Views, PanelsAway, Star, Problems, Metrics // kinds of timeline rows (the Filter)
 };
 
 /** The user interface theme: false = Dark (Photoshop-style greys), true = Light. Set from Settings. */

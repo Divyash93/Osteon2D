@@ -98,7 +98,9 @@ public:
     void drawOutline(const Skeleton& sk, const std::vector<int>& slots, const std::function<std::string(const Attachment&, int)>& imagePath,
                      const Color& color, float width, bool smooth = true);
     /** One textured quad (corners in world units: bottom-left, top-left, top-right, bottom-right) at `alpha`. */
-    void drawImage(ID3D11ShaderResourceView* srv, const float world[8], float alpha);
+    void drawImage(ID3D11ShaderResourceView* srv, const float world[8], float alpha, const Color& tint = {1, 1, 1, 1});
+    /** A straight line across the whole target, `pixels` wide and exactly on the pixels: at this height, or upright at this x. */
+    void drawAxis(bool upright, float at, int pixels, const Color& color);
     void end();
     /** Reads the target back as straight-alpha RGBA. */
     std::vector<uint8_t> readback(RenderTarget& rt);
@@ -132,7 +134,7 @@ private:
     ID3D11BlendState* noColorWrite = nullptr;
     ID3D11BlendState* blendMax = nullptr;
     RenderTarget maskRT;   // drawOutline: where the edges of the outlined images are
-    float viewZoom = 1;
+    float viewZoom = 1, viewX = 0, viewY = 0;
     ID3D11RasterizerState* raster = nullptr;
     ID3D11SamplerState* sampler = nullptr;
     ID3D11SamplerState* samplerPoint = nullptr, *samplerAniso = nullptr;

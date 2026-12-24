@@ -21,7 +21,7 @@ This guide takes you from a picture to an animated character playing in your gam
 | Part | What it is for |
 |---|---|
 | **Viewport** (middle) | Your character. Drag with the right or middle mouse button to pan, use the wheel to zoom. Ctrl+Shift+F zooms to fit, Ctrl+F shows 100%. After version 0.3.2 you can also hold Space and drag to pan, and press Alt+F to zoom to what is selected, and a fast pan glides on for a moment. |
-| **Tool panels** (bottom of the viewport) | Pose (B), Create (N), Weights (G); Rotate (C), Translate (V), Scale (X), Shear (Z). |
+| **Tool panels** (bottom of the viewport, or stacked at its left or right: Settings > User interface) | Pose (B), Create (N), Weights (G); Rotate (C), Translate (V), Scale (X), Shear (Z). |
 | **Tree** (Alt+T) | Every bone, slot, attachment, constraint, skin, event and animation. Right-click an item for its menu. |
 | **Properties** | Values of the selected item, as sliders you can drag or double-click to type. |
 | **Dopesheet** (Alt+D) and **Graph** (Alt+G) | Keys over time, and their easing curves. The wheel scrolls the rows, Shift+wheel the frames, and Ctrl+wheel zooms. Drag with the middle mouse button to move the view. (After version 0.3.2 the middle button can draw a selection box instead: **Settings > Behavior**.) |
@@ -199,6 +199,7 @@ A **hitbox** deals damage and a **hurtbox** takes it. Both are bounding boxes wi
 
 ## 9. Save and stay safe
 
+- **Ctrl+O** opens the **Open Project** window: your recent projects on the left, their folders on the right. The star keeps a project or folder at the top, **+** adds a folder, and a click on a folder looks for a project in it. Type to filter, pick with the arrow keys, Enter opens; you can also paste a path. Right-click a row to show it in Explorer or take it off the list. **Browse**, or **Ctrl+Shift+O** from the editor, goes straight to the Windows file window.
 - **Ctrl+S** saves an `.ost` project, **Ctrl+Shift+S** saves a copy under a new name.
 - **UI scale** (Settings > User interface) makes text, buttons and panels smaller or larger, from 75% to 150%. **Tool panel size**, on the same page, sets only the tool panels at the bottom of the viewport: 1 small, 2 medium (the default), 3 large.
 - **Auto-save** writes a recovery copy every 30 seconds while there are unsaved changes (Settings > Files). If Osteon closes unexpectedly, it offers that copy the next time it starts, and writes a crash report you can attach to a bug report.
@@ -282,7 +283,7 @@ The settings below come with the version after 0.3.2.
 |---|---|
 | **Font size** | Small, Medium or Large text. UI scale changes everything; this changes the text alone. |
 | **Fewer timeline ticks** | On: the frame ruler counts in steps of 1, 2, 5 and 10. Off: in steps that divide a second evenly, with more numbers. |
-| **Tool panels - Animate** and **- Setup** | Where the tool panels sit along the bottom of the viewport in each mode: left, center or right. |
+| **Tool panels - Animate** and **- Setup** | Where the tool panels sit in each mode. **Left** or **Right**: stacked at that side of the viewport, with the zoom slider on the free side. **Bottom**: in a row along the bottom. Changing this also puts panels you dragged back in line. |
 | **Tool panel names** | Show the names on the tool buttons always, never, or automatically: they hide when the panels no longer fit in one row. |
 | **Tree colors** | Bones you gave a colour of their own have it in the Tree too. |
 

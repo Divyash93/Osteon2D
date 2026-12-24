@@ -34,6 +34,8 @@ std::string projectKey(const std::string& projectPath);
 
 // Native dialogs; return empty string on cancel. Filter like L"Osteon project\0*.osteon\0All\0*.*\0".
 std::string openFileDialog(HWND owner, const wchar_t* filter, const wchar_t* title);
+/** Asks for a project file, starting in this folder. */
+std::string openFileDialogIn(HWND owner, const std::string& folder, const wchar_t* title);
 // Like openFileDialog but lets the user pick several files; returns them all (empty when cancelled).
 std::vector<std::string> openFilesDialog(HWND owner, const wchar_t* filter, const wchar_t* title);
 std::string saveFileDialog(HWND owner, const wchar_t* filter, const wchar_t* defExt, const std::string& suggested, const wchar_t* title);

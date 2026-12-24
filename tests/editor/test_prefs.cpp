@@ -107,3 +107,27 @@ TEST(viewport_settings_change_the_picture) {
     const auto g = picture(o, 1, true);
     CHECK(!g.empty() && g[4] > 240 && g[(99 * 100 + 1) * 4] < 15);
 }
+
+TEST(axis_lines_lie_under_the_images_one_pixel_wide) {
+    Device d;
+    CHECK(d.ok);
+    if (!d.ok) return;
+    RenderOptions o;
+    o.gradient = true;
+    o.bgA = o.bgB = Color(1, 1, 1, 1);
+    for (float zoom : {0.3f, 1.0f, 7.7f})
+        for (float cam : {0.0f, 3.3f}) {
+            RenderTarget rt;
+            CHECK(d.gfx.ensureTarget(rt, 100, 100));
+            d.gfx.begin(rt, cam, cam, zoom, o);
+            d.gfx.drawAxis(false, 0, 1, Color(0, 0, 0, 1));
+            d.gfx.drawAxis(true, 0, 1, Color(0, 0, 0, 1));
+            d.gfx.end();
+            const auto p = d.gfx.readback(rt);
+            const int x = (int)std::floor(50 - cam * zoom), y = (int)std::floor(50 + cam * zoom);
+            int dark = 0;
+            for (size_t i = 0; i < p.size(); i += 4) dark += p[i] < 128;
+            CHECK(dark == 199); // one row and one column, sharp
+            CHECK(p[((size_t)3 * 100 + x) * 4] < 10 && p[((size_t)y * 100 + 97) * 4] < 10);
+        }
+}

@@ -210,6 +210,33 @@ std::string saveFileDialog(HWND owner, const wchar_t* filter, const wchar_t* def
     return GetSaveFileNameW(&ofn) ? normalizePath(narrow(buf)) : std::string();
 }
 
+std::string openFileDialogIn(HWND owner, const std::string& folder, const wchar_t* title) {
+    IFileOpenDialog* dlg = nullptr;
+    std::string out;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dlg)))) return out;
+    const COMDLG_FILTERSPEC types[] = {{L"Osteon / Spine JSON", L"*.ost;*.osteon;*.json"}, {L"All files", L"*.*"}};
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR);
+    dlg->SetFileTypes(2, types);
+    dlg->SetTitle(title);
+    std::wstring dir = widen(folder);
+    std::replace(dir.begin(), dir.end(), L'/', L'\\');
+    if (dir.size() == 2 && dir[1] == L':') dir += L'\\'; // a whole drive
+    IShellItem* start = nullptr;
+    if (SUCCEEDED(SHCreateItemFromParsingName(dir.c_str(), nullptr, IID_PPV_ARGS(&start)))) { dlg->SetFolder(start); start->Release(); }
+    if (SUCCEEDED(dlg->Show(owner))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) out = normalizePath(narrow(p));
+            CoTaskMemFree(p);
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return out;
+}
 std::string pickFolderDialog(HWND owner, const wchar_t* title) {
     IFileOpenDialog* dlg = nullptr;
     std::string out;

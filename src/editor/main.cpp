@@ -292,6 +292,7 @@ void osteon::applyUiTheme(float scale, bool light) {
     c[ImGuiCol_SeparatorHovered] = accent; c[ImGuiCol_SeparatorActive] = accentHi;
     c[ImGuiCol_TableBorderStrong] = border; c[ImGuiCol_TableBorderLight] = border;
     if (!light) c[ImGuiCol_PopupBg] = popup; // opaque, like the panels
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, light ? 0.3f : 0.5f); // the editor steps back behind a dialog
     c[ImGuiCol_TableHeaderBg] = strip;
     c[ImGuiCol_ResizeGrip] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_TextSelectedBg] = ImVec4(accent.x, accent.y, accent.z, 0.45f);

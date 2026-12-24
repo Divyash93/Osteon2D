@@ -264,11 +264,11 @@ void Editor::settingsDialog() {
         row(tr("Default timeline FPS"), tr("The timeline frames per second to use for new projects."), [&] { sliderInt("##fps", &d.defaultFps, 1, 120, "%d"); });
         row(tr("Fewer timeline ticks"), tr("The frame ruler counts in steps of 1, 2, 5 and 10. Off: in steps that divide a second evenly, with more numbers."), [&] { yes("##ticks", d.p.fewerTicks); });
         row(tr("Auto Key on by default"), tr("Whether Auto Key is on when a project is created or opened. Off by default; you can still switch it on or off any time from the timeline."), [&] { check("##autokeydef", d.autoKeyDefault); });
-        row(tr("Tool panel size"), tr("The size of the tool panels at the bottom of the viewport (Pose, Rotate, Local...): 1 small, 2 medium, 3 large. 2 is the default."), [&] { sliderInt("##toolpanelsize", &d.toolPanelSize, 1, 3, "%d"); });
-        row(tr("Tool panels - Animate"), tr("Where the tool panels sit along the bottom of the viewport in Animate mode. Panels you dragged keep their own place."), [&] { choice("##tbanim", d.p.toolbarAnimate, {"Left", "Center", "Right"}); });
-        row(tr("Tool panels - Setup"), tr("The same, in Setup mode."), [&] { choice("##tbsetup", d.p.toolbarSetup, {"Left", "Center", "Right"}); });
+        row(tr("Tool panel size"), tr("The size of the tool panels in the viewport (Pose, Rotate, Local...): 1 small, 2 medium, 3 large. 2 is the default."), [&] { sliderInt("##toolpanelsize", &d.toolPanelSize, 1, 3, "%d"); });
+        row(tr("Tool panels - Animate"), tr("Where the tool panels sit in Animate mode: stacked at the left or right side of the viewport, or in a row along the bottom."), [&] { choice("##tbanim", d.p.toolbarAnimate, {"Left", "Bottom", "Right"}); });
+        row(tr("Tool panels - Setup"), tr("The same, in Setup mode."), [&] { choice("##tbsetup", d.p.toolbarSetup, {"Left", "Bottom", "Right"}); });
         row(tr("Tool panel names"), tr("The names on the tool buttons can be hidden to take less space. Automatic hides them when the panels no longer fit in one row."), [&] { choice("##tbnames", d.p.toolbarLabels, {"Automatic", "Always", "Never"}); });
-        row(tr("Panel opacity"), tr("How opaque the floating toolbar at the bottom of the viewport is, in percent."), [&] { sliderInt("##panelop", &d.panelOpacity, 20, 100, "%d%%"); });
+        row(tr("Panel opacity"), tr("How opaque the tool panels in the viewport are, in percent."), [&] { sliderInt("##panelop", &d.panelOpacity, 20, 100, "%d%%"); });
         row(tr("Mesh dots"), tr("The colour of a mesh's dots in the viewport."), [&] { ImGui::ColorEdit4("##meshdot", &d.meshDot.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf); });
         row(tr("Mesh vertices"), tr("The colour of the selected vertices while editing a mesh."), [&] { ImGui::ColorEdit4("##meshvtx", &d.meshVertex.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf); });
         row(tr("Bone color"), tr("The colour bones are drawn with when they still have the default grey. A bone given its own colour in its properties keeps it. This only changes the display, not exported files."), [&] {
@@ -379,6 +379,7 @@ void Editor::settingsDialog() {
     if (!showSettings) cancel = true; // closing the window discards the edits
     if (save) {
         const bool themeChanged = d.light != gLightUi, textChanged = d.p.fontSize != gPrefs.fontSize;
+        if (d.p.toolbarAnimate != gPrefs.toolbarAnimate || d.p.toolbarSetup != gPrefs.toolbarSetup) tbCustom[0] = tbCustom[1] = false; // panels moved by hand would hide the choice
         gPrefs = d.p;
         setLanguage((Lang)d.language);
         autosaveEnabled = d.autosave; autosaveSeconds = d.autosaveSeconds; audioEnabled = d.audio; splash.enabled = d.splash; homeOnStart = d.home; checkUpdates = d.updates; historyKeep = d.historyKeep;

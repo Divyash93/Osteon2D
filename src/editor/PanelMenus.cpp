@@ -113,8 +113,9 @@ bool Editor::placeOverViewport(ImVec2 size, float centreX, float timelineY, ImVe
     const float u = uiScale, gap = 8 * u;
     const ImRect vp(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y));
     if (!vw || !vw->Active || vw->Hidden || vp.Max.y > timelineY || size.x + 2 * gap > vp.GetWidth() || size.y + 2 * gap > vp.GetHeight()) return false;
-    std::vector<ImRect> keep{ImRect(vp.Min.x, vp.Max.y - std::min(vp.GetHeight(), 240 * u), vp.Min.x + 70 * u, vp.Max.y)};
-    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView"})
+    const bool zoomRight = toolsSide() == 0;
+    std::vector<ImRect> keep{ImRect(zoomRight ? vp.Max.x - 70 * u : vp.Min.x, vp.Max.y - std::min(vp.GetHeight(), 240 * u), zoomRight ? vp.Max.x : vp.Min.x + 70 * u, vp.Max.y)};
+    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView", "##tbOptions"})
         if (const ImGuiWindow* w = ImGui::FindWindowByName(name); w && w->WasActive) keep.push_back(w->Rect());
     const float lo = vp.Min.x + gap, hi = vp.Max.x - gap - size.x, want = std::clamp(centreX - size.x / 2, lo, hi);
     auto best = [&](float y, float& x) {

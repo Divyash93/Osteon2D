@@ -125,7 +125,11 @@ void Editor::init() {
         // "v2": positions saved only for panels moved by hand. Older files held stale default positions, so they are ignored.
         if ((in >> ver) && ver == "v2" && (in >> locked)) {
             toolbarLocked = locked != 0;
-            for (ImVec2& p : tbPos) { float x, y; if (in >> x >> y) { p = ImVec2(x, y); if (x >= 0) tbCustom = true; } }
+            auto read = [&](bool stack, int count) {
+                for (int i = 0; i < count; i++) { float x, y; if (in >> x >> y) { tbPos[stack][i] = ImVec2(x, y); if (x >= 0) tbCustom[stack] = true; } }
+            };
+            read(false, 4);
+            if ((in >> ver) && ver == "stack") read(true, 5);
         }
     }
 }
@@ -201,7 +205,10 @@ void Editor::shutdown() {
     {
         std::ostringstream out;
         out << "v2 " << (toolbarLocked ? 1 : 0);
-        for (const ImVec2& p : tbPos) out << ' ' << (tbCustom ? p.x : -1.0f) << ' ' << (tbCustom ? p.y : -1.0f);
+        for (int stack = 0; stack < 2; stack++) {
+            if (stack) out << " stack";
+            for (int i = 0; i < 4 + stack; i++) out << ' ' << (tbCustom[stack] ? tbPos[stack][i].x : -1.0f) << ' ' << (tbCustom[stack] ? tbPos[stack][i].y : -1.0f);
+        }
         writeTextFile(joinPath(appDataDir(), "toolbar_layout.txt"), out.str());
     }
     viewRT.release();
@@ -347,6 +354,7 @@ void Editor::openPath(const std::string& path) {
     if (!confirmDiscard()) return;
     std::string err;
     if (doc.openFile(path, err)) {
+        openedProject = true;
         gfx.reloadImages();
         preloadImages();
         previewState = AnimationState(&doc.data);
@@ -369,11 +377,6 @@ void Editor::cmdNew() {
     camX = camY = 0;
     zoom = 1;
     setStatus("New project");
-}
-
-void Editor::cmdOpen() {
-    std::string p = openFileDialog(hwnd, L"Osteon / Spine JSON\0*.ost;*.osteon;*.json\0All files\0*.*\0", L"Open Project");
-    if (!p.empty()) openPath(p);
 }
 
 bool Editor::cmdSave() {
@@ -552,11 +555,13 @@ void Editor::zoomToFit(bool glide) {
 void Editor::showInView(float x0, float y0, float x1, float y1, bool glide) {
     stopGlides();
     const float room = roomAboveTools(vpSize.y);
+    float left, right;
+    roomBesideTools(vpSize.x, left, right);
     const float w = std::max(1.0f, x1 - x0), h = std::max(1.0f, y1 - y0);
     viewTo.zoom = zoom;
-    if (vpSize.x > 10 && vpSize.y > 10) viewTo.zoom = std::min(vpSize.x / w * 0.85f, room / h * (room < vpSize.y ? 0.92f : 0.85f));
+    if (vpSize.x > 10 && vpSize.y > 10) viewTo.zoom = std::min((right - left) / w * 0.85f, room / h * (room < vpSize.y ? 0.92f : 0.85f));
     viewTo.zoom = clampf(viewTo.zoom, kMinZoom, kMaxZoom);
-    viewTo.x = (x0 + x1) / 2;
+    viewTo.x = (x0 + x1) / 2 - ((left + right) / 2 - vpSize.x / 2) / viewTo.zoom;
     viewTo.y = (y0 + y1) / 2 - (vpSize.y - room) / 2 / viewTo.zoom;
     glide = glide && gPrefs.uiAnimations;
     viewTo.active = glide;
@@ -565,7 +570,14 @@ void Editor::showInView(float x0, float y0, float x1, float y1, bool glide) {
 
 // Above the tool panels when they are along the bottom and leave enough room.
 float Editor::roomAboveTools(float height) const {
-    return !tbCustom && toolbarTop - vpOrigin.y > height * 0.5f ? std::min(height, toolbarTop - vpOrigin.y) : height;
+    return !toolsStacked() && !tbCustom[0] && toolbarTop - vpOrigin.y > height * 0.5f ? std::min(height, toolbarTop - vpOrigin.y) : height;
+}
+
+// Beside the tool panels when they are stacked at a side and leave enough room.
+void Editor::roomBesideTools(float width, float& left, float& right) const {
+    left = 0;
+    right = width;
+    if (width - toolsLeft - toolsRight > width * 0.5f) { left = toolsLeft; right = width - toolsRight; }
 }
 
 bool Editor::wholeInView(ImVec2 size) const {
@@ -573,7 +585,9 @@ bool Editor::wholeInView(ImVec2 size) const {
     if (!doc.sk.bounds(x0, y0, x1, y1)) return false;
     const float left = size.x / 2 + (x0 - camX) * zoom, right = size.x / 2 + (x1 - camX) * zoom;
     const float top = size.y / 2 - (y1 - camY) * zoom, bottom = size.y / 2 - (y0 - camY) * zoom;
-    return left >= 0 && right <= size.x && top >= 0 && bottom <= roomAboveTools(size.y);
+    float from, to;
+    roomBesideTools(size.x, from, to);
+    return left >= from && right <= to && top >= 0 && bottom <= roomAboveTools(size.y);
 }
 
 void Editor::zoomToSelection() {
@@ -938,7 +952,7 @@ void Editor::orderToolbarWindows() {
     ImGuiWindow* host = vw->RootWindowDockTree;
     const ImVector<ImGuiWindow*>& all = ImGui::GetCurrentContext()->Windows;
     auto isTool = [](const ImGuiWindow* w) { return std::strncmp(w->Name, "##tb", 4) == 0; };
-    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView", "##tbStartHints", "##tbNextHint"}) {
+    for (const char* name : {"##tbTools", "##tbTransform", "##tbAxes", "##tbView", "##tbOptions", "##tbStartHints", "##tbNextHint"}) {
         ImGuiWindow* tool = ImGui::FindWindowByName(name);
         if (!tool || !tool->Active) continue;
         if (ImGui::FindWindowDisplayIndex(tool) < ImGui::FindWindowDisplayIndex(host)) ImGui::BringWindowToDisplayFront(tool);
@@ -1120,6 +1134,8 @@ void Editor::frame(float dt) {
     if (showAbout) aboutDialog();
     if (showHistory) historyDialog();
     if (showHotkeys) hotkeysDialog();
+    openProjectDialog();
+    settlePose();
     panelHeaderMenu();
     if (focusDefaults > 0 && --focusDefaults == 0) { // bring the primary tab of each dock area to the front
         ImGui::SetWindowFocus(trWindow("Tree"));

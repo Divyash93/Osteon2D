@@ -123,6 +123,15 @@ static void drawIconImpl(ImDrawList* dl, Icon icon, ImVec2 c, float size, ImU32 
         dl->AddLine(P(c, s, -0.08f, 0), P(c, s, 0.42f, 0), col, th);
         break;
     }
+    case Icon::Star: {
+        ImVec2 pts[10];
+        for (int i = 0; i < 10; i++) {
+            const float a = -1.5708f + i * 0.62832f, r = (i % 2) ? 0.2f : 0.48f;
+            pts[i] = P(c, s, std::cos(a) * r, std::sin(a) * r + 0.03f);
+        }
+        dl->AddConcavePolyFilled(pts, 10, col);
+        break;
+    }
     case Icon::PanelsAway: { // one panel behind another
         dl->AddLine(P(c, s, -0.16f, -0.36f), P(c, s, 0.42f, -0.36f), col, th);
         dl->AddLine(P(c, s, 0.42f, -0.36f), P(c, s, 0.42f, 0.08f), col, th);

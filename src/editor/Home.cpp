@@ -108,6 +108,7 @@ void Editor::releaseGpu() {
     releaseHomeThumbs();
     homeDirty = true;
     if (headerLogo) { ((ID3D11ShaderResourceView*)headerLogo)->Release(); headerLogo = nullptr; }
+    if (projectIcon) { ((ID3D11ShaderResourceView*)projectIcon)->Release(); projectIcon = nullptr; }
     viewRT.release();
     pixelRT.release();
     previewRT.release();
@@ -191,7 +192,8 @@ void Editor::homeWindow() {
     if (recovery.pending) { showHome = false; return; }
     // A start-up question (the crash report, or any other modal dialog) comes first: Home waits until it is answered.
     // Drawn over a modal, Home would take focus every frame, the hidden modal would take it back, and no click would land.
-    if (crashReport.pending || ImGui::GetTopMostPopupModal()) return;
+    // The Open Project window is the exception: Home stays in view behind it.
+    if (crashReport.pending || (ImGui::GetTopMostPopupModal() && openState != 2)) return;
     if (homeDirty) refreshHome();
     if (homeOpenedAt < 0) homeOpenedAt = ImGui::GetTime();
 
@@ -202,7 +204,7 @@ void Editor::homeWindow() {
 
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
-    ImGui::SetNextWindowFocus();
+    if (openState == 0) ImGui::SetNextWindowFocus();
     ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
                           ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -265,7 +267,7 @@ void Editor::homeWindow() {
     };
     std::vector<std::string> before = {doc.projectPath, std::to_string(doc.data.bones.size()), std::to_string(doc.data.slots.size())};
     auto changed = [&] { return before != std::vector<std::string>{doc.projectPath, std::to_string(doc.data.bones.size()), std::to_string(doc.data.slots.size())}; };
-    if (sideRow("##homeopen", Icon::Folder, tr("Open project..."), false)) { showHome = false; cmdOpen(); if (!changed()) openHome(); }
+    if (sideRow("##homeopen", Icon::Folder, tr("Open project..."), false)) cmdOpen();
     if (sideRow("##homepsd", Icon::Psd, tr("Import PSD..."), false)) { showHome = false; cmdImportPsd(); if (!changed()) openHome(); }
     if (sideRow("##homesample", Icon::Skeleton, tr("Open sample character"), false)) {
         std::string path = unpackSample();
@@ -320,7 +322,7 @@ void Editor::homeWindow() {
         if (hv) ImGui::SetTooltip("%s", tr("Close Home (Esc)"));
         if (c) showHome = false;
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive()) showHome = false;
+    if (openState == 0 && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive()) showHome = false;
 
     float ry = my + 96 * u;
     text(18 * u, ImVec2(mx, ry), colText, tr("Recent"));

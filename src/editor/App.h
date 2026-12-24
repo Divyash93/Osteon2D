@@ -20,6 +20,7 @@
 #include "Update.h"
 #include "History.h"
 #include "ExportJob.h"
+#include "OpenList.h"
 #include "imgui.h"
 
 namespace osteon {
@@ -265,9 +266,13 @@ struct Editor {
         return isDefault ? boneDefaultColor : c;
     }
     bool toolbarLocked = true;    // the toolbar panels move only when unlocked (the lock button)
-    bool tbCustom = false;           // the panels were moved by hand: otherwise they follow the default row along the bottom
+    // The tool panels lie in a row along the bottom, or stacked at the left or right side (Settings). Each of the two keeps its own places.
+    bool toolsStacked() const { return toolsSide() != 1; }
+    int toolsSide() const { return doc.mode == Mode::Setup ? gPrefs.toolbarSetup : gPrefs.toolbarAnimate; } // 0 left, 1 a row, 2 right
+    float toolsLeft = 0, toolsRight = 0; // how much of the viewport's sides a stack covers
+    bool tbCustom[2] = {};           // [stacked] the panels were moved by hand: otherwise they follow their default places
     bool resetToolbarPanels = false; // Reset Layout also puts the toolbar panels back
-    ImVec2 tbPos[4] = {ImVec2(-1, -1), ImVec2(-1, -1), ImVec2(-1, -1), ImVec2(-1, -1)}; // the four toolbar panels, from the viewport's corner (-1: default place)
+    ImVec2 tbPos[2][5]; // [stacked] the toolbar panels, from the viewport's corner; the fifth is only in the stack
     struct GizmoTarget { bool valid = false; Vec2 origin; Vec2 x{1, 0}, y{0, 1}; };
     GizmoTarget gizmoTarget();
     int gizmoHit(ImVec2 mouse);
@@ -416,6 +421,21 @@ struct Editor {
     void historyDialog();
     void openHistory();
     void snapshotHistory(const std::string& path);
+    // File > Open Project (OpenDialog.cpp): recent projects and folders, the starred ones first.
+    OpenList openList;
+    std::vector<OpenEntry> openFiles, openFolders;
+    int openState = 0;              // 1 about to open, 2 open
+    int openPick = 0;               // the entry Enter opens, counted through both lists
+    float openShown = 0;            // how far it has faded in
+    bool openFocus = false, openedProject = false;
+    bool openMenuShown = false;     // the menu of a row was open in the last frame: Esc closes only that
+    char openFilter[512] = "";
+    void openProjectDialog();
+    void refreshOpenDialog();
+    void saveOpenList() const;
+    void openChosen(const std::string& path);
+    void* projectIcon = nullptr;    // the picture Windows shows on .ost files
+    void loadProjectIcon();
     double homeOpenedAt = -1;
     char homeFilter[96] = "";
     std::vector<HomeItem> homeItems;
@@ -469,6 +489,7 @@ struct Editor {
     void preloadImages();   // those the skeleton shows now
     bool wholeInView(ImVec2 size) const; // the figure is, in a view of this size and above the tool panels
     float roomAboveTools(float height) const;
+    void roomBesideTools(float width, float& left, float& right) const;
     void zoomToSelection(); // the selected bones and images; everything when nothing is selected
     void showInView(float x0, float y0, float x1, float y1, bool glide);
     static bool panKeyHeld() { return ImGui::IsKeyDown(ImGuiKey_Space) || ImGui::IsKeyDown(ImGuiKey_J); } // + left drag moves the view

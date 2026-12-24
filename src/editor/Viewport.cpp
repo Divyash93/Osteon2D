@@ -158,6 +158,13 @@ void Editor::viewport() {
     }
     gfx.ensureTarget(viewRT, (int)vpSize.x, (int)vpSize.y, gPrefs.msaa);
     gfx.begin(viewRT, camX, camY, zoom, opt);
+    if (showAxes) { // under everything: the images cover the lines
+        const float light = (opt.bgA.r + opt.bgA.g + opt.bgA.b) / 3;
+        const Color line = light > 0.1f ? Color(0, 0, 0, 0.8f) : Color(1, 1, 1, 0.3f); // black would not show on a black background
+        const int wide = std::max(1, (int)uiScale);
+        gfx.drawAxis(false, 0, wide, line);
+        gfx.drawAxis(true, 0, wide, line);
+    }
     drawReferences(false);
     if (ghosting && doc.mode == Mode::Animate && doc.currentAnimation()) {
         Skeleton ghost(doc.data);
@@ -279,10 +286,6 @@ void Editor::drawOverlay(ImDrawList* dl) {
     const SkeletonData& d = doc.data;
     const Skeleton& sk = doc.sk;
     ImVec2 o = toScreen({0, 0});
-    if (showAxes) {
-        dl->AddLine(ImVec2(vpOrigin.x, o.y), ImVec2(vpOrigin.x + vpSize.x, o.y), uiG(IM_COL32(255, 255, 255, 40)));
-        dl->AddLine(ImVec2(o.x, vpOrigin.y), ImVec2(o.x, vpOrigin.y + vpSize.y), uiG(IM_COL32(255, 255, 255, 40)));
-    }
     if (showRulers) {
         // Rulers along the top and left edges, in world units, with the mouse position marked in red.
         const float u = uiScale, rw = 18 * u;
@@ -2247,7 +2250,9 @@ void Editor::drawHoverChip(ImDrawList* dl) {
     float w = pad * 2;
     for (size_t i = 0; i < items.size(); i++) w += isz + 4 * u + ImGui::CalcTextSize(items[i].text.c_str()).x + (i ? sep : 0);
     float h = 24 * u;
-    ImVec2 mn(vpOrigin.x + (vpSize.x - w) / 2, toolbarTop - h - 6 * u);
+    float from, to;
+    roomBesideTools(vpSize.x, from, to);
+    ImVec2 mn(vpOrigin.x + std::max(from, (from + to - w) / 2), toolbarTop - h - 6 * u);
     ImVec2 mx(mn.x + w, mn.y + h);
     dl->AddRectFilled(mn, mx, hovering ? uiG(theme::hex(theme::kHover)) : uiG(theme::hex(theme::kPanel)), 4);
     float x = mn.x + pad;
@@ -2327,10 +2332,16 @@ void Editor::viewportToolbar() { viewportToolbarImpl(); }
 void Editor::viewportToolbarImpl() {
     const float full = uiScale;
     float shrink = toolPanelSize <= 1 ? 0.74f : toolPanelSize == 2 ? 0.86f : 1.0f; // Settings > User interface > Tool panel size
+    const bool stacked = toolsStacked();
+    const int side = toolsSide(), panels = stacked ? 5 : 4;
+    bool& custom = tbCustom[stacked];
+    ImVec2* const tbPos = this->tbPos[stacked];
     // Names on the tool buttons: Automatic drops them when the panels would not fit in one row even at their smallest.
     const float wide = gPrefs.toolbarLabels == 2 ? 574.0f : 710.0f;
-    const bool names = gPrefs.toolbarLabels == 1 || (gPrefs.toolbarLabels == 0 && (tbCustom || vpSize.x - 70 * full >= 710 * full * 0.74f));
-    if (!tbCustom) shrink = std::min(shrink, std::max(0.74f, (vpSize.x - 70 * full) / ((names ? wide : 574.0f) * full))); // a narrow viewport: a little smaller, to stay one row
+    const bool names = gPrefs.toolbarLabels == 1 || (gPrefs.toolbarLabels == 0 && (stacked ? vpSize.x >= 420 * full : custom || vpSize.x - 70 * full >= 710 * full * 0.74f));
+    const float stackTop = 66 * full; // the stack stays below the mode and animation names
+    if (stacked && !custom) shrink = std::min(shrink, std::max(0.74f, (vpSize.y - stackTop - 8 * full) / (538 * full))); // a low viewport: a little smaller, to stay one column
+    else if (!custom) shrink = std::min(shrink, std::max(0.74f, (vpSize.x - 70 * full) / ((names ? wide : 574.0f) * full))); // a narrow viewport: a little smaller, to stay one row
     const float u = full * shrink;
     if (ImGui::GetTime() < weightsNoticeUntil) { // the Weights view is in the way of Edit Mesh
         const char* msg = "Leave the Weights view to edit the mesh: click Apply in Weights, or double-click empty space";
@@ -2344,68 +2355,85 @@ void Editor::viewportToolbarImpl() {
     ImGuiStyle& st = ImGui::GetStyle();
     auto scaled = [&](const ImVec2& v) { return ImVec2(std::round(v.x * shrink), std::round(v.y * shrink)); };
     ImGui::PushFont(nullptr, st.FontSizeBase * shrink);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, scaled(st.ItemSpacing));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, scaled(stacked ? ImVec2(st.ItemSpacing.x, 3 * full) : st.ItemSpacing));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, scaled(st.ItemInnerSpacing));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled(st.WindowPadding));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled(stacked ? ImVec2(5 * full, 5 * full) : st.WindowPadding));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, scaled(st.FramePadding));
     const float rowH = std::round(24 * u);
-    // Four separate panels (tools, transform fields, axes, visibility), each its own window. Locked they stay put; unlocked,
-    // drag the background of any of them anywhere over the viewport (they snap to its edges). Right-click the lock to reset.
-    const float fw = 62 * u, toolsW = (names ? 92 : 52) * u, tw = (names ? 100 : 30) * u, axesW = (names ? 82 : 56) * u, labelW = 52 * u, cellW = 24 * u;
+    // Separate panels (tools, transform fields, axes, visibility; in the stack also options), each its own window. Locked they stay
+    // put; unlocked, drag the background of any of them anywhere over the viewport (they snap to its edges). Right-click the lock to reset.
+    const float fw = 62 * u, toolsW = (names ? 92 : stacked ? 30 : 52) * u, tw = (names ? 100 : 30) * u, axesW = stacked ? toolsW : (names ? 82 : 56) * u, labelW = 52 * u, cellW = 24 * u;
     const float panelPadX = 2 * st.WindowPadding.x;
-    const float panelH = 4 * rowH + 3 * st.ItemSpacing.y + 2 * st.WindowPadding.y;
-    const float panelW[4] = {toolsW + panelPadX, tw + 4 * u + fw * 2 + st.ItemSpacing.x + 4 * u + 20 * u + panelPadX, axesW + panelPadX, labelW + 3 * (2 * u + cellW) + 2 * u + 46 * u + panelPadX}; // 46: the Boxes toggle
+    const int panelRows[5] = {stacked ? 3 : 4, 4, stacked ? 3 : 4, 4, doc.mode == Mode::Setup ? 2 : 3};
+    float panelH[5];
+    for (int i = 0; i < 5; i++) panelH[i] = panelRows[i] * rowH + (panelRows[i] - 1) * st.ItemSpacing.y + 2 * st.WindowPadding.y;
+    const float panelW[5] = {toolsW + panelPadX, tw + 4 * u + fw * 2 + st.ItemSpacing.x + 4 * u + 20 * u + panelPadX, axesW + panelPadX, labelW + 3 * (2 * u + cellW) + 2 * u + 46 * u + panelPadX, toolsW + panelPadX}; // 46: the Boxes toggle
     const float gap = 8 * u;
-    static float lastPanelH = 0, lastPanelW[4] = {};
-    if (tbCustom && lastPanelH > 0 && (lastPanelH != panelH || !std::equal(panelW, panelW + 4, lastPanelW))) // another size: panels the user placed keep to the edge they were nearest
-        for (int i = 0; i < 4; i++) {
-            if (tbPos[i].y + lastPanelH / 2 > vpSize.y / 2) tbPos[i].y += lastPanelH - panelH;
-            if (tbPos[i].x + lastPanelW[i] / 2 > vpSize.x / 2) tbPos[i].x += lastPanelW[i] - panelW[i];
+    static float lastRows[2] = {}, lastHeights[2][5] = {}, lastWidths[2][5] = {};
+    float (&lastH)[5] = lastHeights[stacked], (&lastW)[5] = lastWidths[stacked];
+    if (custom && lastRows[stacked] > 0 && (lastRows[stacked] != rowH || !std::equal(panelW, panelW + 5, lastW))) // another size: panels the user placed keep to the edge they were nearest
+        for (int i = 0; i < panels; i++) {
+            if (tbPos[i].y + lastH[i] / 2 > vpSize.y / 2) tbPos[i].y += lastH[i] - panelH[i];
+            if (tbPos[i].x + lastW[i] / 2 > vpSize.x / 2) tbPos[i].x += lastW[i] - panelW[i];
         }
-    lastPanelH = panelH;
-    std::copy(panelW, panelW + 4, lastPanelW);
-    if (resetToolbarPanels) { resetToolbarPanels = false; toolbarLocked = true; tbCustom = false; }
+    lastRows[stacked] = rowH;
+    std::copy(panelH, panelH + 5, lastH);
+    std::copy(panelW, panelW + 5, lastW);
+    if (resetToolbarPanels) { resetToolbarPanels = false; toolbarLocked = true; tbCustom[0] = tbCustom[1] = false; }
     static int dragPanel = -1;
-    const ImVec2 zoomSize(70 * full, std::min(vpSize.y, 240 * full)); // the zoom controls, bottom-left
-    if (!tbCustom) { // no places of the user's own: centred along the bottom, worked out every frame. Too narrow for one row: several, beside the zoom controls.
+    const ImVec2 zoomSize(70 * full, std::min(vpSize.y, 240 * full)); // the zoom controls, bottom-left; bottom-right when the stack is at the left
+    const float zoomX = side == 0 ? vpSize.x - zoomSize.x : 0;
+    const float rulers = showRulers ? 18 * full : 0;
+    toolsLeft = toolsRight = 0;
+    if (!custom && stacked) { // no places of the user's own: one column from the bottom up, at the chosen side. Too low for one: the rest beside it.
+        const float base = vpSize.y - 8 * full;
+        float in = 8 * full + (side == 0 ? rulers : 0), y = base, wide = 0;
+        for (int i : {1, 3, 0, 2, 4}) {
+            if (wide > 0 && y - panelH[i] < stackTop) { in += wide + gap; y = base; wide = 0; }
+            y -= panelH[i];
+            tbPos[i] = ImVec2(std::round(side == 0 ? in : vpSize.x - in - panelW[i]), std::round(y));
+            y -= gap;
+            wide = std::max(wide, panelW[i]);
+        }
+        (side == 0 ? toolsLeft : toolsRight) = in + wide + gap;
+    } else if (!custom) { // centred along the bottom, worked out every frame. Too narrow for one row: several, beside the zoom controls.
         auto rowWidth = [&](int from, int to) { float w = -gap; for (int k = from; k < to; k++) w += panelW[k] + gap; return w; };
-        const int side = doc.mode == Mode::Setup ? gPrefs.toolbarSetup : gPrefs.toolbarAnimate; // 0 left, 1 centre, 2 right
-        const float left = side != 0 && (vpSize.x - rowWidth(0, 4)) / 2 >= zoomSize.x ? 0 : zoomSize.x, room = vpSize.x - left;
+        const float left = (vpSize.x - rowWidth(0, 4)) / 2 >= zoomSize.x ? 0 : zoomSize.x, room = vpSize.x - left;
         int first[5] = {0}, rows = 0;
         for (int i = 1; i <= 4; i++)
             if (i == 4 || rowWidth(first[rows], i + 1) > room) first[++rows] = i;
         for (int r = 0; r < rows; r++)
             for (int i = first[r]; i < first[r + 1]; i++)
-                tbPos[i] = ImVec2(left + std::max(0.0f, (room - rowWidth(first[r], first[r + 1])) * side / 2) + rowWidth(first[r], i) + gap, vpSize.y - (panelH + gap) * (rows - r) + gap - 8);
+                tbPos[i] = ImVec2(left + std::max(0.0f, (room - rowWidth(first[r], first[r + 1])) / 2) + rowWidth(first[r], i) + gap, vpSize.y - (panelH[i] + gap) * (rows - r) + gap - 8);
     }
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < panels; i++) {
         tbPos[i].x = clampf(tbPos[i].x, 0, std::max(0.0f, vpSize.x - panelW[i]));
-        tbPos[i].y = clampf(tbPos[i].y, 0, std::max(0.0f, vpSize.y - panelH));
+        tbPos[i].y = clampf(tbPos[i].y, 0, std::max(0.0f, vpSize.y - panelH[i]));
     }
-    // The panels never overlap each other or the zoom controls (bottom-left): a panel that would is pushed out to the nearest side.
+    // The panels never overlap each other or the zoom controls: a panel that would is pushed out to the nearest side.
     auto pushOut = [&](int i, const ImVec2& op, const ImVec2& os) {
         ImVec2& p = tbPos[i];
-        float l = op.x - panelW[i], r = op.x + os.x, t = op.y - panelH, b = op.y + os.y; // the positions that just clear it
+        float l = op.x - panelW[i], r = op.x + os.x, t = op.y - panelH[i], b = op.y + os.y; // the positions that just clear it
         if (p.x <= l || p.x >= r || p.y <= t || p.y >= b) return; // not overlapping
         float dl = p.x - l, dr = r - p.x, dt = p.y - t, db = b - p.y;
         float m = std::min(std::min(dl, dr), std::min(dt, db));
         if (m == dl) p.x = l; else if (m == dr) p.x = r; else if (m == dt) p.y = t; else p.y = b;
         p.x = clampf(p.x, 0, std::max(0.0f, vpSize.x - panelW[i]));
-        p.y = clampf(p.y, 0, std::max(0.0f, vpSize.y - panelH));
+        p.y = clampf(p.y, 0, std::max(0.0f, vpSize.y - panelH[i]));
     };
     auto clearOthers = [&](int i, bool all) {
-        pushOut(i, ImVec2(0, vpSize.y - zoomSize.y), zoomSize);
-        for (int j = 0; j < (all ? 4 : i); j++) if (j != i) pushOut(i, tbPos[j], ImVec2(panelW[j], panelH));
+        pushOut(i, ImVec2(zoomX, vpSize.y - zoomSize.y), zoomSize);
+        for (int j = 0; j < (all ? panels : i); j++) if (j != i) pushOut(i, tbPos[j], ImVec2(panelW[j], panelH[j]));
     };
     for (int pass = 0; pass < 2; pass++)
-        for (int i = 0; i < 4; i++) if (i != dragPanel) clearOthers(i, false);
-    toolbarTop = std::max(vpOrigin.y + 40 * full, vpOrigin.y + tbPos[1].y);
+        for (int i = 0; i < panels; i++) if (i != dragPanel) clearOthers(i, false);
+    toolbarTop = stacked ? vpOrigin.y + vpSize.y - 2 * full : std::max(vpOrigin.y + 40 * full, vpOrigin.y + tbPos[1].y);
     ImDrawList* cdl = nullptr;
     bool panelDimmed = false; // unlocked: the buttons are off, so the whole panel is a handle to drag
     static ImVec2 dragRaw;
     auto beginPanel = [&](int i, const char* name) {
         ImGui::SetNextWindowPos(ImVec2(vpOrigin.x + tbPos[i].x, vpOrigin.y + tbPos[i].y), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(panelW[i], panelH), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(panelW[i], panelH[i]), ImGuiCond_Always);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, gLightUi ? ImVec4(0.97f, 0.97f, 0.97f, panelOpacity / 100.0f) : ImVec4(theme::vec(theme::hex(theme::kPanel)).x, theme::vec(theme::hex(theme::kPanel)).y, theme::vec(theme::hex(theme::kPanel)).z, panelOpacity / 100.0f));
         ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
@@ -2418,15 +2446,15 @@ void Editor::viewportToolbarImpl() {
         if (!toolbarLocked) {
             ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
             cdl->AddRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(60, 170, 255, 200), 4 * u, 0, 1.4f);
-            bool over = ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered();
+            bool over = ImGui::IsWindowHovered() && (!ImGui::IsAnyItemHovered() || ImGui::GetCurrentContext()->HoveredIdIsDisabled); // the buttons that are off are part of the handle
             if (over) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-            if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { dragPanel = i; dragRaw = tbPos[i]; tbCustom = true; }
+            if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { dragPanel = i; dragRaw = tbPos[i]; custom = true; }
         }
         if (dragPanel == i) {
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && !toolbarLocked) {
                 dragRaw.x += ImGui::GetIO().MouseDelta.x;
                 dragRaw.y += ImGui::GetIO().MouseDelta.y;
-                float maxX = std::max(0.0f, vpSize.x - panelW[i]), maxY = std::max(0.0f, vpSize.y - panelH), snap = 12 * u;
+                float maxX = std::max(0.0f, vpSize.x - panelW[i]), maxY = std::max(0.0f, vpSize.y - panelH[i]), snap = 12 * u;
                 float x = clampf(dragRaw.x, 0, maxX), y = clampf(dragRaw.y, 0, maxY);
                 if (x < snap) x = 0; else if (maxX - x < snap) x = maxX;
                 if (y < snap) y = 0; else if (maxY - y < snap) y = maxY;
@@ -2449,40 +2477,47 @@ void Editor::viewportToolbarImpl() {
         }
         ImGui::EndDisabled();
     };
+    // The lock, and the arrow that moves all panels together: under the tools, or in the free cells of the visibility grid in the stack.
+    auto lockButton = [&] {
+        if (panelDimmed) ImGui::EndDisabled(); // the lock stays usable
+        if (iconOnlyButton("##tbLock", Icon::Lock, !toolbarLocked, rowH,
+                           toolbarLocked ? "Unlock the panels to drag them anywhere over the viewport (right-click: reset their places)" : "Lock the panels in place (right-click: reset their places)"))
+            toolbarLocked = !toolbarLocked;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) custom = false;
+        if (panelDimmed) ImGui::BeginDisabled();
+    };
+    auto moveButton = [&] {
+        if (panelDimmed) ImGui::EndDisabled();
+        // Move all: drag this arrow left or right to slide the whole set of panels together (unlocked only).
+        ImGui::BeginDisabled(toolbarLocked);
+        ImGui::Button("##tbMove", ImVec2(rowH, rowH));
+        ImGui::EndDisabled();
+        {
+            ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax(), c((mn.x + mx.x) / 2, (mn.y + mx.y) / 2);
+            ImU32 ac = uiG(toolbarLocked ? IM_COL32(150, 150, 150, 110) : IM_COL32(230, 230, 230, 255));
+            float a = 7 * u, hd = 3.5f * u;
+            cdl->AddLine(ImVec2(c.x - a, c.y), ImVec2(c.x + a, c.y), ac, 1.8f);
+            cdl->AddTriangleFilled(ImVec2(c.x - a - 2 * u, c.y), ImVec2(c.x - a + hd, c.y - hd), ImVec2(c.x - a + hd, c.y + hd), ac);
+            cdl->AddTriangleFilled(ImVec2(c.x + a + 2 * u, c.y), ImVec2(c.x + a - hd, c.y - hd), ImVec2(c.x + a - hd, c.y + hd), ac);
+            if (!toolbarLocked && (ImGui::IsItemHovered() || ImGui::IsItemActive())) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(toolbarLocked ? "Unlock to slide all the panels left or right" : "Drag to slide all the panels left or right");
+            if (!toolbarLocked && ImGui::IsItemActive()) {
+                custom = true;
+                float lo = -1e9f, hi = 1e9f;
+                for (int k = 0; k < panels; k++) { lo = std::max(lo, -tbPos[k].x); hi = std::min(hi, vpSize.x - panelW[k] - tbPos[k].x); }
+                float dx = clampf(ImGui::GetIO().MouseDelta.x, std::min(lo, 0.0f), std::max(hi, 0.0f));
+                for (int k = 0; k < panels; k++) tbPos[k].x += dx;
+            }
+        }
+        if (panelDimmed) ImGui::BeginDisabled();
+    };
     // Tools column.
     beginPanel(0, "##tbTools");
     ImGui::BeginGroup();
     toolBtn("##pose", Icon::Pose, tr("Pose"), Tool::Pose, toolsW, true, "Pose (B): pose the skeleton by dragging bones");
     toolBtn("##weights", Icon::Weights, tr("Weights"), Tool::Weights, toolsW, true, "Weights (G): paint mesh weights");
     toolBtn("##create", Icon::Create, tr("Create"), Tool::Create, toolsW, doc.mode == Mode::Setup, "Create (N): drag to create bones");
-    if (panelDimmed) ImGui::EndDisabled(); // the lock stays usable
-    if (iconOnlyButton("##tbLock", Icon::Lock, !toolbarLocked, rowH,
-                       toolbarLocked ? "Unlock the panels to drag them anywhere over the viewport (right-click: reset their places)" : "Lock the panels in place (right-click: reset their places)"))
-        toolbarLocked = !toolbarLocked;
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) tbCustom = false;
-    // Move all: drag this arrow left or right to slide the whole set of panels together (unlocked only).
-    ImGui::SameLine(0, 4 * u);
-    ImGui::BeginDisabled(toolbarLocked);
-    ImGui::Button("##tbMove", ImVec2(rowH, rowH));
-    ImGui::EndDisabled();
-    {
-        ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax(), c((mn.x + mx.x) / 2, (mn.y + mx.y) / 2);
-        ImU32 ac = uiG(toolbarLocked ? IM_COL32(150, 150, 150, 110) : IM_COL32(230, 230, 230, 255));
-        float a = 7 * u, hd = 3.5f * u;
-        cdl->AddLine(ImVec2(c.x - a, c.y), ImVec2(c.x + a, c.y), ac, 1.8f);
-        cdl->AddTriangleFilled(ImVec2(c.x - a - 2 * u, c.y), ImVec2(c.x - a + hd, c.y - hd), ImVec2(c.x - a + hd, c.y + hd), ac);
-        cdl->AddTriangleFilled(ImVec2(c.x + a + 2 * u, c.y), ImVec2(c.x + a - hd, c.y - hd), ImVec2(c.x + a - hd, c.y + hd), ac);
-        if (!toolbarLocked && (ImGui::IsItemHovered() || ImGui::IsItemActive())) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(toolbarLocked ? "Unlock to slide all the panels left or right" : "Drag to slide all the panels left or right");
-        if (!toolbarLocked && ImGui::IsItemActive()) {
-            tbCustom = true;
-            float lo = -1e9f, hi = 1e9f;
-            for (int k = 0; k < 4; k++) { lo = std::max(lo, -tbPos[k].x); hi = std::min(hi, vpSize.x - panelW[k] - tbPos[k].x); }
-            float dx = clampf(ImGui::GetIO().MouseDelta.x, std::min(lo, 0.0f), std::max(hi, 0.0f));
-            for (ImVec2& tp : tbPos) tp.x += dx;
-        }
-    }
-    if (panelDimmed) ImGui::BeginDisabled();
+    if (!stacked) { lockButton(); ImGui::SameLine(0, 4 * u); moveButton(); }
     ImGui::EndGroup();
     endPanel(0);
 
@@ -2569,7 +2604,8 @@ void Editor::viewportToolbarImpl() {
     axisBtn("##aL", Icon::AxisLocal, tr("Local"), Axes::Local, "Local axes: gizmo follows the bone");
     axisBtn("##aP", Icon::AxisParent, tr("Parent"), Axes::Parent, "Parent axes: translate along the parent's axes");
     axisBtn("##aW", Icon::AxisWorld, tr("World"), Axes::World, "World axes: translate along the screen axes");
-    if (doc.mode == Mode::Animate) {
+    if (stacked) { // its last row is a panel of its own there
+    } else if (doc.mode == Mode::Animate) {
         ImGui::PushStyleColor(ImGuiCol_Button, doc.autoKey ? ImVec4(0.75f, 0.22f, 0.22f, 1) : uiRaised());
         if (ImGui::Button(names ? tr("Auto Key") : "##autokey", ImVec2(axesW, rowH))) doc.autoKey = !doc.autoKey;
         if (!names) {
@@ -2596,6 +2632,18 @@ void Editor::viewportToolbarImpl() {
     }
     ImGui::EndGroup();
     endPanel(2);
+
+    if (stacked) {
+        beginPanel(4, "##tbOptions");
+        ImGui::BeginGroup();
+        ImGui::BeginDisabled(doc.mode != Mode::Setup);
+        if (tbButton("##bc", Icon::Bone, tr("Bones"), doc.boneCompensation && doc.mode == Mode::Setup, toolsW, "Bone compensation (Setup mode): child bones keep their place while this bone is transformed")) doc.boneCompensation = !doc.boneCompensation;
+        if (tbButton("##ic", Icon::Image, tr("Images"), doc.imageCompensation && doc.mode == Mode::Setup, toolsW, "Image compensation (Setup mode): this bone's images keep their place while it is transformed")) doc.imageCompensation = !doc.imageCompensation;
+        ImGui::EndDisabled();
+        if (doc.mode == Mode::Animate && tbButton("##autokey", Icon::Key, tr("Auto Key"), doc.autoKey, toolsW, tr("Auto Key (Ctrl+Shift+A): record changes as keys"))) doc.autoKey = !doc.autoKey;
+        ImGui::EndGroup();
+        endPanel(4);
+    }
 
     // Visibility grid: select / visible / names for bones, images and others.
     beginPanel(3, "##tbView");
@@ -2648,8 +2696,10 @@ void Editor::viewportToolbarImpl() {
     }
     gridLabel(tr("Bones"));
     cell("##bs", selectBones, "Select bones"); cell("##bv", showBones, "Show bones"); cell("##bn", showBoneNames, "Bone names");
+    if (stacked) { ImGui::SameLine(0, 13 * u); lockButton(); }
     gridLabel(tr("Images"));
     cell("##is", selectImages, "Select images"); cell("##iv", showImages, "Show images"); cell("##in", showImageNames, "Image names");
+    if (stacked) { ImGui::SameLine(0, 13 * u); moveButton(); }
     gridLabel(tr("Others"));
     cell("##os", selectOthers, "Select others"); cell("##ov", showOthers, "Show others"); cell("##on", showOtherNames, "Other names");
     ImGui::EndGroup();
@@ -2657,11 +2707,11 @@ void Editor::viewportToolbarImpl() {
     ImGui::PopStyleVar(4);
     ImGui::PopFont();
 
-    // Zoom controls, bottom-left, as in Spine: + / a zoom slider / - / 100% / fit, with the zoom readout.
+    // Zoom controls, bottom-left (bottom-right when the tool panels are stacked at the left): + / a zoom slider / - / 100% / fit, with the zoom readout.
     {
         const float u = full;
         const float rw = showRulers ? 18 * u : 0;
-        const float x0 = vpOrigin.x + rw + 8 * u, bottom = vpOrigin.y + vpSize.y - 8 * u;
+        const float x0 = side == 0 ? vpOrigin.x + vpSize.x - 32 * u : vpOrigin.x + rw + 8 * u, bottom = vpOrigin.y + vpSize.y - 8 * u;
         ImDrawList* zl = ImGui::GetWindowDrawList();
         const float minZ = kMinZoom, maxZ = kMaxZoom;
         const ImVec2 centre(vpOrigin.x + vpSize.x / 2, vpOrigin.y + vpSize.y / 2); // stays put
@@ -2670,8 +2720,10 @@ void Editor::viewportToolbarImpl() {
         if (iconOnlyButton("##fit", Icon::Fit, false, 24 * u, "Zoom to fit (Ctrl+Shift+F)")) zoomToFit();
         ImGui::SetCursorScreenPos(ImVec2(x0, bottom - 52 * u));
         if (iconOnlyButton("##z100", Icon::Zoom100, false, 24 * u, "Zoom to 100% (Ctrl+F)")) zoom100();
-        ImGui::SetCursorScreenPos(ImVec2(x0 + 30 * u, bottom - 46 * u));
-        ImGui::TextColored(gLightUi ? ImVec4(0.25f, 0.25f, 0.25f, 1) : theme::vec(theme::hex(theme::kTextSecondary)), "%.0f%%", zoom * 100);
+        char percent[16];
+        ImFormatString(percent, sizeof percent, "%.0f%%", zoom * 100);
+        ImGui::SetCursorScreenPos(ImVec2(side == 0 ? x0 - 6 * u - ImGui::CalcTextSize(percent).x : x0 + 30 * u, bottom - 46 * u));
+        ImGui::TextColored(gLightUi ? ImVec4(0.25f, 0.25f, 0.25f, 1) : theme::vec(theme::hex(theme::kTextSecondary)), "%s", percent);
         // "-", the slider (log scale), "+".
         float trackH = std::min(96 * u, std::max(40 * u, vpSize.y - 230 * u));
         float yMinus = bottom - 74 * u, yTrackBottom = yMinus - 8 * u, yTrackTop = yTrackBottom - trackH, yPlus = yTrackTop - 22 * u;

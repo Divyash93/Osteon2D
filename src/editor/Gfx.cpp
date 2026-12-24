@@ -615,7 +615,7 @@ bool Gfx::ensureTarget(RenderTarget& rt, int w, int h, int samples) {
 
 void Gfx::begin(RenderTarget& rt, float camX, float camY, float zoom, const RenderOptions& opt) {
     current = &rt;
-    viewZoom = zoom;
+    viewZoom = zoom; viewX = camX; viewY = camY;
     float clear[4] = {0, 0, 0, 0};
     if (!rt.rtv || !rt.dsv) { current = nullptr; return; } // the target could not be made: draw nothing
     ID3D11RenderTargetView* target = rt.drawTo();
@@ -903,14 +903,26 @@ void Gfx::drawSkeleton(const Skeleton& sk, const std::function<std::string(const
     if (clipping) endClip();
 }
 
-void Gfx::drawImage(ID3D11ShaderResourceView* srv, const float world[8], float alpha) {
+void Gfx::drawAxis(bool upright, float at, int pixels, const Color& color) {
+    if (!current) return;
+    // The pixel the line starts in, back in world units (px = (x - camX) * zoom + w/2, py = h/2 - (y - camY) * zoom).
+    const float w = (float)current->w, h = (float)current->h;
+    const float px = std::floor(upright ? (at - viewX) * viewZoom + w / 2 : h / 2 - (at - viewY) * viewZoom) - (pixels - 1) / 2;
+    if (px < -pixels || px > (upright ? w : h)) return;
+    const float x0 = upright ? (px - w / 2) / viewZoom + viewX : viewX - w / 2 / viewZoom, x1 = upright ? x0 + pixels / viewZoom : viewX + w / 2 / viewZoom;
+    const float y1 = upright ? viewY + h / 2 / viewZoom : (h / 2 - px) / viewZoom + viewY, y0 = upright ? viewY - h / 2 / viewZoom : y1 - pixels / viewZoom;
+    const float quad[8] = {x0, y0, x0, y1, x1, y1, x1, y0};
+    drawImage(whiteSrv, quad, color.a, color);
+}
+
+void Gfx::drawImage(ID3D11ShaderResourceView* srv, const float world[8], float alpha, const Color& tint) {
     if (!srv || !current) return;
     if (srv != batchTex || batchBlend != BlendMode::Normal) {
         flush();
         batchTex = srv;
         if (batchBlend != BlendMode::Normal) { batchBlend = BlendMode::Normal; setBlend(BlendMode::Normal); }
     }
-    const uint32_t lc = Color(1, 1, 1, std::clamp(alpha, 0.0f, 1.0f)).toABGR();
+    const uint32_t lc = Color(tint.r, tint.g, tint.b, std::clamp(alpha, 0.0f, 1.0f)).toABGR();
     const float uv[8] = {0, 1, 0, 0, 1, 0, 1, 1};
     const uint32_t base = (uint32_t)verts.size();
     for (int i = 0; i < 4; i++) verts.push_back({world[i * 2], world[i * 2 + 1], uv[i * 2], uv[i * 2 + 1], lc, 0});

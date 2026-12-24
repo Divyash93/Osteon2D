@@ -73,7 +73,7 @@ if(EDITOR_SRC)
 
   # Editor-layer tests (document model, undo, keying) without the UI.
   file(GLOB EDITOR_TEST_SRC CONFIGURE_DEPENDS tests/editor/*.cpp)
-  add_executable(osteon_editor_tests ${EDITOR_TEST_SRC} tests/main.cpp src/editor/RootMotionDoc.cpp src/editor/StateMachineDoc.cpp src/editor/HitboxOps.cpp src/editor/Document.cpp src/editor/DocumentObjects.cpp src/editor/Util.cpp src/editor/Gfx.cpp src/editor/VideoWriter.cpp src/editor/SplashData.cpp src/editor/Layouts.cpp src/editor/Update.cpp src/editor/CrashReport.cpp src/editor/History.cpp src/editor/WebExport.cpp src/editor/ExportJob.cpp src/editor/ShareLink.cpp src/editor/AnimExport.cpp src/editor/LottieExport.cpp src/editor/MediaReader.cpp src/editor/Mp4Writer.cpp src/editor/GameExport.cpp)
+  add_executable(osteon_editor_tests ${EDITOR_TEST_SRC} tests/main.cpp src/editor/RootMotionDoc.cpp src/editor/StateMachineDoc.cpp src/editor/HitboxOps.cpp src/editor/Document.cpp src/editor/DocumentObjects.cpp src/editor/Util.cpp src/editor/Gfx.cpp src/editor/VideoWriter.cpp src/editor/SplashData.cpp src/editor/Layouts.cpp src/editor/Update.cpp src/editor/CrashReport.cpp src/editor/History.cpp src/editor/OpenList.cpp src/editor/WebExport.cpp src/editor/ExportJob.cpp src/editor/ShareLink.cpp src/editor/AnimExport.cpp src/editor/LottieExport.cpp src/editor/MediaReader.cpp src/editor/Mp4Writer.cpp src/editor/GameExport.cpp)
   target_link_libraries(osteon_editor_tests PRIVATE osteon_engine d3d11 d3dcompiler windowscodecs ole32 shell32 comdlg32 winhttp winmm mfplat mfreadwrite mfuuid propsys)
   target_include_directories(osteon_editor_tests PRIVATE src/editor tests)
   target_include_directories(osteon_editor_tests SYSTEM PRIVATE third_party/imgui)
