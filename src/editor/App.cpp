@@ -1473,13 +1473,7 @@ void Editor::shortcuts() {
         if (pressed(ImGuiKey_S, true)) { auto t = keyTimes(); for (auto it = t.rbegin(); it != t.rend(); ++it) if (*it < doc.time - 1e-4f) { doc.setTime(*it); break; } }
         if (pressed(ImGuiKey_LeftBracket)) doc.loopStart = doc.time;
         if (pressed(ImGuiKey_RightBracket)) doc.loopEnd = doc.time;
-        if (pressed(ImGuiKey_K)) { // key edited (pending) values
-            doc.checkpoint("Key");
-            auto pend = doc.pending;
-            for (auto& [b, p] : pend) doc.keyBone(b, p.channels);
-            auto deforms = doc.pendingDeform;
-            for (auto& [at, p] : deforms) doc.keyDeform(at.first, at.second);
-        }
+        if (pressed(ImGuiKey_K)) doc.keyPending(); // key edited (pending) values
         if (pressed(ImGuiKey_L)) { // key active tool channel for selected bones
             int ch = doc.tool == Tool::Translate ? (int)Channel::Translate : doc.tool == Tool::Scale ? (int)Channel::Scale
                    : doc.tool == Tool::Shear ? (int)Channel::Shear : (int)Channel::Rotate;

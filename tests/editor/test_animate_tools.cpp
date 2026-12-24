@@ -200,6 +200,20 @@ TEST(pose_library_saves_applies_and_undoes) {
     doc.select({SelType::Bone, head, ""});
     CHECK(doc.applySavedPose(0, 1, true) == 1);
     CHECK_NEAR(doc.sk.bones[head].rotation, h0 + 20, 1e-2);
+    // Without Auto Key the pose is only shown, until it is keyed: one undo step, and it stays when the time changes.
+    doc.autoKey = false;
+    doc.animation = doc.createAnimation("by hand");
+    doc.setTime(0.5f);
+    doc.updatePose();
+    CHECK(!doc.keyPending());
+    CHECK(doc.applySavedPose(0, 1, false) > 0 && !doc.pending.empty() && doc.currentAnimation()->timelines.empty());
+    CHECK(doc.keyPending() && doc.pending.empty());
+    doc.setTime(0);
+    doc.setTime(0.5f);
+    doc.updatePose();
+    CHECK_NEAR(doc.sk.bones[head].rotation, h0 + 20, 1e-2);
+    doc.undo();
+    CHECK(doc.currentAnimation()->timelines.empty());
     // Saved with the project; a renamed bone stays in the pose and a deleted one is left out.
     CHECK(doc.renameSelection("skull"));
     Document back;

@@ -445,7 +445,12 @@ void Editor::poseLibraryWindow() {
     const bool ready = doc.mode == Mode::Animate && doc.currentAnimation();
     const bool noBones = poseSelectedOnly && doc.selectedBones().empty();
     const float sp = ImGui::GetStyle().ItemSpacing.x, fh = ImGui::GetFrameHeight();
-    if (!ready) ImGui::TextWrapped("%s", tr("Choose an animation first (Animate mode)."));
+    if (!ready) { // say why nothing can be saved, with the button that gets there
+        const bool setup = doc.mode != Mode::Animate;
+        ImGui::TextWrapped("%s", tr(setup ? "Poses are saved and used in Animate mode." : "No animation. Create one to start keying."));
+        if (ImGui::Button(tr(setup ? "Animate mode" : "New animation"))) { if (setup) doc.setMode(Mode::Animate); else newAnimation(); }
+        ImGui::Separator();
+    }
     // Save: a name and one button.
     const float saveW = ImGui::CalcTextSize(tr("Save Pose")).x + 2 * ImGui::GetStyle().FramePadding.x;
     ImGui::SetNextItemWidth(std::max(60 * u, ImGui::GetContentRegionAvail().x - saveW - sp));
@@ -457,6 +462,7 @@ void Editor::poseLibraryWindow() {
         if (i >= 0) { setStatus(std::string(tr("Pose saved:")) + " " + doc.poses[i].name); poseName[0] = 0; }
     }
     ImGui::EndDisabled();
+    if (ready && noBones && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Select the bones first"));
     ImGui::Checkbox(tr("Selected bones only"), &poseSelectedOnly);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Saves and applies only the selected bones, a hand or a face for example"));
     ImGui::AlignTextToFramePadding();
@@ -468,7 +474,11 @@ void Editor::poseLibraryWindow() {
     if (sliderHovered()) ImGui::SetTooltip("%s", tr("How far the character moves towards the pose: 50% is halfway"));
     ImGui::Separator();
 
-    ImGui::BeginChild("##poselist");
+    // A pose that is not keyed is lost when the time changes: said here, under the list so that the list stays in place.
+    const bool unkeyed = ready && !doc.pending.empty();
+    const char* warn = tr("Not keyed yet: it goes away when you move the playhead.");
+    const float warnH = unkeyed ? ImGui::CalcTextSize(warn, nullptr, false, ImGui::GetContentRegionAvail().x).y + fh + 5 * ImGui::GetStyle().ItemSpacing.y : 0;
+    ImGui::BeginChild("##poselist", ImVec2(0, unkeyed ? std::max(fh, ImGui::GetContentRegionAvail().y - warnH) : 0));
     if (doc.poses.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s", tr("No poses yet. Pose the character, type a name and press Save Pose. Click a pose to use it at the current frame."));
@@ -513,6 +523,12 @@ void Editor::poseLibraryWindow() {
     }
     if (remove >= 0) doc.deletePose(remove);
     ImGui::EndChild();
+    if (unkeyed) {
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", warn);
+        if (ImGui::Button(tr("Key Pose"), ImVec2(-1, 0)) && doc.keyPending()) setStatus(tr("Pose keyed at this frame"));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Keeps the pose at this frame (K)"));
+    }
     ImGui::End();
 }
 

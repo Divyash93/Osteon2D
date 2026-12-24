@@ -1375,6 +1375,16 @@ void Document::applyLayered(Skeleton& s, float t) {
     if (anim) applyAnimation(*anim, s, t, t, false, nullptr, 1, layered ? MixBlend::Replace : MixBlend::Setup);
 }
 
+bool Document::keyPending() {
+    if (!currentAnimation() || (pending.empty() && pendingDeform.empty())) return false;
+    checkpoint("Key");
+    const auto bones = pending; // keying takes them out of the lists
+    for (const auto& [b, p] : bones) keyBone(b, p.channels);
+    const auto deforms = pendingDeform;
+    for (const auto& [at, p] : deforms) keyDeform(at.first, at.second);
+    return true;
+}
+
 int Document::savePose(const std::string& name, bool selectedOnly) {
     if (mode != Mode::Animate || !currentAnimation() || name.empty() || sk.bones.size() != data.bones.size()) return -1;
     std::vector<int> bones;

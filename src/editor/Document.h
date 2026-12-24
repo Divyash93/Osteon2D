@@ -193,6 +193,8 @@ struct Document {
      *  `start` is the bone's pose and `startOrigin` its world origin when the drag began. */
     void poseDrag(int bone, const LocalPose& start, Vec2 startOrigin, Vec2 grab, Vec2 mouse);
     void keyBone(int bone, int channels);           // writes keys from the current pose
+    /** Keys every pose and vertex change that is not keyed yet, as one undo step. False when there is none. */
+    bool keyPending();
     void keyBoneIfAuto(int bone, int channels);
     bool hasKey(int bone, TimelineType t) const;    // key exists at current time
     /** Keyframe state of a bone (slot = false) or slot (slot = true) in the current animation:
