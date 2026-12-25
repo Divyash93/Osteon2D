@@ -1487,6 +1487,7 @@ void Editor::shortcuts() {
         else if (meshMode != MeshMode::Off) { meshMode = MeshMode::Off; meshSelection.clear(); } // leave Edit Mesh
         else if (bindMode) finishBind();                                                         // Bind: finish and apply
         else if (doc.tool == Tool::Weights && !meshSelection.empty()) meshSelection.clear();     // Weights: deselect vertices first
+        else if (doc.tool == Tool::Create && !createPicks.empty()) createPicks.clear();          // Create: let the picked images go first
         else { doc.clearSelection(); meshSelection.clear(); pickParent = false; pickConstraint = 0; }
         if (escape) return; // (a key pressed as Space is let go still counts)
     }

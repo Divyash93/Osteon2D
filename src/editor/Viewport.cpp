@@ -858,6 +858,7 @@ std::vector<float> Editor::softFactors(const std::vector<float>& w, const std::v
 }
 
 void Editor::viewportInput() {
+    if (doc.tool != Tool::Create || doc.mode != Mode::Setup) createPicks.clear();
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 mouse = io.MousePos;
     Vec2 mw = toWorld(mouse);
@@ -1344,6 +1345,8 @@ void Editor::viewportInput() {
         }
 
         if (doc.tool == Tool::Create && doc.mode == Mode::Setup) {
+            const int image = io.KeyCtrl ? pickSlot(mouse) : -1; // Ctrl: the image under the press goes with the new bone
+            drag.createImage = image >= 0 ? doc.data.slots[image].name : std::string();
             int hitBone = pickBone(mouse);
             if (hitBone >= 0 && !add) { doc.select({SelType::Bone, hitBone, ""}); }
             drag.active = true;
@@ -1450,7 +1453,8 @@ void Editor::viewportInput() {
         if (vpHovered && !meshEditing && doc.tool != Tool::Weights) {
             hoverHandle = picking() ? 0 : gizmoHit(mouse);
             if (!hoverHandle) {
-                hoverBone = pickBone(mouse);
+                const bool images = doc.tool == Tool::Create && io.KeyCtrl; // Ctrl picks images, also under a bone
+                hoverBone = images ? -1 : pickBone(mouse);
                 if (hoverBone < 0 && !picking()) hoverSlot = pickSlot(mouse);
             }
             if (hoverHandle || hoverBone >= 0 || hoverSlot >= 0) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -1772,11 +1776,19 @@ void Editor::viewportInput() {
             if (drag.moved) {
                 int parent = drag.createParent;
                 doc.updatePose();
-                doc.createBone(parent, drag.startWorld, mw);
-                // Selected images become children of the new bone, as in Spine.
-            } else {
+                std::vector<int> slots;
+                for (const std::string& name : createPicks) slots.push_back(doc.data.findSlot(name));
+                if (!drag.createImage.empty()) slots.push_back(doc.data.findSlot(drag.createImage));
+                doc.createBoneForSlots(parent, drag.startWorld, mw, slots);
+                createPicks.clear();
+            } else if (!drag.createImage.empty()) { // Ctrl+click: pick the image, or let it go again
+                auto it = std::find(createPicks.begin(), createPicks.end(), drag.createImage);
+                if (it != createPicks.end()) createPicks.erase(it);
+                else createPicks.push_back(drag.createImage);
+                if (!createPicks.empty()) setStatus(createPicks.size() == 1 ? "1 image picked: drag to draw its bone" : std::to_string(createPicks.size()) + " images picked: drag to draw their bone");
+            } else if (!io.KeyCtrl) {
                 int b = pickBone(mouse);
-                if (b < 0) doc.clearSelection();
+                if (b < 0) { doc.clearSelection(); createPicks.clear(); }
             }
             drag.active = false;
         }
@@ -2122,6 +2134,7 @@ bool Editor::slotSelected(int si) {
     int selSlot = -1;
     const Attachment* sel = selectedAttachment(&selSlot);
     const Attachment* a = doc.sk.attachmentFor(doc.sk.slots[si]);
+    if (a && std::find(createPicks.begin(), createPicks.end(), doc.data.slots[si].name) != createPicks.end()) return true;
     return a && (doc.isSelected({SelType::Slot, si, ""}) || (selSlot == si && sel && sel->name == a->name) || doc.isSelected({SelType::Attachment, si, a->name}));
 }
 
@@ -2517,7 +2530,7 @@ void Editor::viewportToolbarImpl() {
     ImGui::BeginGroup();
     toolBtn("##pose", Icon::Pose, tr("Pose"), Tool::Pose, toolsW, true, "Pose (B): pose the skeleton by dragging bones");
     toolBtn("##weights", Icon::Weights, tr("Weights"), Tool::Weights, toolsW, true, "Weights (G): paint mesh weights");
-    toolBtn("##create", Icon::Create, tr("Create"), Tool::Create, toolsW, doc.mode == Mode::Setup, "Create (N): drag to create bones");
+    toolBtn("##create", Icon::Create, tr("Create"), Tool::Create, toolsW, doc.mode == Mode::Setup, "Create (N): drag to create bones. Ctrl+click images first, or Ctrl+drag on one, to put them on the new bone");
     if (!stacked) { lockButton(); ImGui::SameLine(0, 4 * u); moveButton(); }
     ImGui::EndGroup();
     endPanel(0);

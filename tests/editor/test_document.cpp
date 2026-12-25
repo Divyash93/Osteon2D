@@ -214,6 +214,40 @@ TEST(doc_create_bone_from_world_points) {
     CHECK(doc.isSelected({SelType::Bone, b, ""}));
 }
 
+TEST(doc_create_bone_takes_picked_images_along) {
+    Document doc = makeDoc();
+    SlotData second = doc.data.slots[0]; // a second image, on the root bone
+    second.name = "second";
+    second.bone = 0;
+    doc.data.slots.push_back(second);
+    for (Skin& skin : doc.data.skins)
+        if (skin.attachments.count(0)) { auto copy = skin.attachments[0]; skin.attachments[1] = copy; }
+    doc.sk = Skeleton();
+    doc.updatePose();
+    std::vector<float> before[2], after;
+    for (int i = 0; i < 2; i++) CHECK(doc.sk.worldVertices(doc.sk.slots[i], *doc.sk.attachmentFor(doc.sk.slots[i]), before[i]));
+    const size_t bones = doc.data.bones.size();
+    const int oldBone = doc.data.slots[0].bone;
+    const std::string name = doc.data.slots[0].name;
+
+    // The first image names the bone; one picked twice and one that is gone do no harm.
+    const int b = doc.createBoneForSlots(1, {10, 5}, {40, 60}, {0, 1, 0, -1, 99});
+    CHECK(doc.data.bones.size() == bones + 1 && doc.data.bones[b].parent == 1);
+    CHECK(doc.data.bones[b].name == name || doc.data.bones[b].name.rfind(name, 0) == 0);
+    CHECK(doc.data.slots[0].bone == b && doc.data.slots[1].bone == b);
+    CHECK(doc.isSelected({SelType::Bone, b, ""}));
+    for (int i = 0; i < 2; i++) { // the images stay where they were
+        CHECK(doc.sk.worldVertices(doc.sk.slots[i], *doc.sk.attachmentFor(doc.sk.slots[i]), after) && after.size() == before[i].size());
+        for (size_t k = 0; k < after.size() && k < before[i].size(); k++) CHECK_NEAR(after[k], before[i][k], 1e-3);
+    }
+    doc.undo(); // one step
+    CHECK(doc.data.bones.size() == bones && doc.data.slots[0].bone == oldBone && doc.data.slots[1].bone == 0);
+
+    // With nothing picked it is a plain new bone.
+    const int plain = doc.createBoneForSlots(0, {0, 0}, {20, 0}, {});
+    CHECK(doc.data.bones[plain].name.rfind("bone", 0) == 0 && doc.data.slots[0].bone != plain);
+}
+
 TEST(doc_delete_bone_and_undo) {
     Document doc = makeDoc();
     doc.data.slots[0].bone = 1;

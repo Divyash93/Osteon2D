@@ -231,6 +231,7 @@ struct Editor {
         Sel attachment; // when dragging an attachment
         Attachment startAtt;
         int createParent = -1;
+        std::string createImage; // Create tool, Ctrl held: the slot under the press
         int handle = 0; // gizmo handle grabbed: 1 = X axis, 2 = Y axis, 3 = center/ring, 0 = free drag
         Vec2 axX{1, 0}, axY{0, 1};
         Vec2 pivot{0, 0}; // centre of a multi-object group: Rotate and Scale turn about it
@@ -259,6 +260,8 @@ struct Editor {
 
     // Hover feedback (what the mouse is over) and gizmo state.
     int hoverBone = -1, hoverSlot = -1, hoverHandle = 0;
+    // Create tool: the slots Ctrl+click picked, by name; the next bone takes them. Emptied when the tool is left.
+    std::vector<std::string> createPicks;
     float toolbarTop = 0;
     bool showStartHints = true;   // Settings > General; the x on a hint turns them off
     int lastSlotClick = -1;       // Animate mode selects the bone of a clicked image; this is the image's slot

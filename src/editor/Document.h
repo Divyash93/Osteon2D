@@ -230,6 +230,9 @@ struct Document {
     bool subdivideMesh(int slot, const std::string& attachment);
     bool deleteMeshVertices(int slot, const std::string& attachment, std::vector<int> vertices);
     int createBone(int parent, Vec2 worldStart, Vec2 worldEnd, const std::string& name = "bone");
+    /** A new bone that takes `slots` with it: named after the first one, and their images keep their place. One undo
+     *  step. With no valid slot it is a plain new bone. */
+    int createBoneForSlots(int parent, Vec2 worldStart, Vec2 worldEnd, const std::vector<int>& slots);
     /** Adds rig template `which` (rigTemplates()) under the root, `height` tall with its feet centred on `base`, with
      *  IK on the legs and/or arms. One undo step; the new bones are selected. Returns how many bones were added. */
     int addRigTemplate(int which, Vec2 base, float height, bool legIk, bool armIk);
@@ -262,6 +265,7 @@ struct Document {
     void duplicateSelection();
     bool renameSelection(const std::string& newName);
     void reparentBones(const std::vector<int>& bones, int newParent); // keeps world pose
+    void moveSlotToBone(int slot, int newBone);                      // reparentSlot without the undo step
     void reparentSlot(int slot, int newBone);                        // keeps world placement
     int createAnimation(const std::string& name);
     /** Mirror (Mirror.h). what: 0 the pose at the current time, 1 the current animation as a new copy (which becomes

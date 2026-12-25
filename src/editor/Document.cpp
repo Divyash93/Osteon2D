@@ -884,6 +884,17 @@ int Document::createBone(int parent, Vec2 ws, Vec2 we, const std::string& name) 
     return idx;
 }
 
+int Document::createBoneForSlots(int parent, Vec2 ws, Vec2 we, const std::vector<int>& slots) {
+    std::vector<int> valid;
+    for (int si : slots)
+        if (si >= 0 && si < (int)data.slots.size() && std::find(valid.begin(), valid.end(), si) == valid.end()) valid.push_back(si);
+    if (valid.empty()) return createBone(parent, ws, we);
+    const int bi = createBone(parent, ws, we, data.slots[valid[0]].name); // its undo step covers the slots too
+    for (int si : valid) moveSlotToBone(si, bi);
+    updatePose();
+    return bi;
+}
+
 int Document::splitBone(int bi, int parts, bool nested, bool fibonacci) {
     if (bi < 0 || bi >= (int)data.bones.size() || !(data.bones[bi].length > 0)) return -1;
     parts = std::max(2, std::min(parts, 32));
@@ -1247,6 +1258,11 @@ void Document::reparentBones(const std::vector<int>& bones, int newParent) {
 void Document::reparentSlot(int si, int newBone) {
     if (si < 0 || newBone < 0 || data.slots[si].bone == newBone) return;
     checkpoint("Set slot bone");
+    moveSlotToBone(si, newBone);
+}
+
+void Document::moveSlotToBone(int si, int newBone) {
+    if (si < 0 || newBone < 0 || data.slots[si].bone == newBone) return;
     Skeleton setupSk(data);
     setupSk.updateWorldTransform(Physics::None);
     const Bone& ob = setupSk.bones[data.slots[si].bone];

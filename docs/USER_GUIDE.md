@@ -83,6 +83,7 @@ Build one side, select its top bone (for example `upper_arm_l`) and choose **Edi
 ### By hand
 
 1. Press **N** (Create) and drag in the viewport from the joint outward. The new bone becomes a child of the selected bone, so select the parent first.
+   To put images on the bone at the same time, hold **Ctrl** and click them first: they get a blue outline, and a second click lets one go. Then drag the bone. It is named after the first image and takes all of them along, and they stay where they are. For a single image it is even quicker: hold **Ctrl** and draw the bone right on it. **Esc** lets the picked images go. (After version 0.3.3, not in the download yet.)
 2. To attach an image to a bone, select the image, press **P** and click the bone. **P** also re-parents bones.
 3. Move bones with Rotate (C), Translate (V), Scale (X) and Shear (Z); drag in the viewport or on the gizmo. With any of these tools, **Alt+drag** moves the bone, so you can rotate and move without switching. The arrow keys nudge by 10 px, Shift+arrows by 1 px.
 4. F2 renames, Ctrl+D duplicates, Del deletes. **+** and **-** move a slot up or down in the draw order.
