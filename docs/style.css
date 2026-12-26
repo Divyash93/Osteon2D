@@ -29,3 +29,10 @@ footer{margin:64px 0 32px;padding-top:20px;border-top:1px solid var(--line);colo
 .included span{display:inline-block;margin-right:8px;padding:1px 9px;border-radius:99px;background:var(--acc);color:#fff;font-size:12px;font-weight:600}
 .toc{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:15px}
 hr{border:0;border-top:1px solid var(--line);margin:40px 0}
+/* What's new: the newest cards take the full width, the others are packed so that no card has empty space */
+.card.wide{margin-bottom:14px}.card.wide ul{columns:2;column-gap:36px}.card.wide li{break-inside:avoid;margin-bottom:6px}
+.card details{margin-top:8px}.card summary{cursor:pointer;color:var(--acc);font-size:15px;width:max-content}.card details ul{margin-top:10px}
+.pack{columns:2;column-gap:14px}.pack .card{break-inside:avoid;margin-bottom:14px}
+@media(max-width:700px){.card.wide ul,.pack{columns:1}}
+@media(min-width:700px){.grid.two{grid-template-columns:1fr 1fr}}
+h2,h3{scroll-margin-top:72px} /* a linked heading stops below the menu bar */
