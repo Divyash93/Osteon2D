@@ -713,3 +713,138 @@ TEST(doc_bones_a_constraint_moves_are_marked) {
     doc.data.ik.clear();
     CHECK(doc.constrainedBones()[1] == 0);
 }
+
+// ---- placing images: the transform tools and fields on a picked image ----
+
+static std::vector<float> drawnImage(Document& doc) {
+    doc.updatePose();
+    std::vector<float> v;
+    doc.sk.worldVertices(doc.sk.slots[0], *doc.data.defaultSkin().get(0, "img"), v);
+    return v;
+}
+static bool place(Document& doc, const Document::ImagePlace& to) {
+    Attachment* a = doc.data.defaultSkin().get(0, "img");
+    const Attachment from = *a;
+    if (!doc.placeImage(0, *a, from, to)) return false;
+    doc.placeDeformKeys(0, from, *a);
+    return true;
+}
+
+TEST(doc_shearing_an_image_leans_it_and_makes_it_a_mesh) {
+    Document doc = makeDoc();
+    Document::ImagePlace to = Document::imagePlace(*doc.data.defaultSkin().get(0, "img"));
+    CHECK(place(doc, to));
+    CHECK(doc.data.defaultSkin().get(0, "img")->type == AttachmentType::Region); // nothing leans yet: it stays a plain image
+    to.shearY = -45;                                                             // the upright sides lean to the right
+    CHECK(place(doc, to));
+    const Attachment* a = doc.data.defaultSkin().get(0, "img");
+    CHECK(a->type == AttachmentType::Mesh);
+    const std::vector<float> v = drawnImage(doc); // BL, TL, TR, BR round the middle 30, 5; the image is 20 x 10
+    const float h = 5 * std::sqrt(0.5f);
+    const float want[8] = {30 - 10 - h, 5 - h, 30 - 10 + h, 5 + h, 30 + 10 + h, 5 + h, 30 + 10 - h, 5 - h};
+    CHECK(v.size() == 8);
+    for (int i = 0; i < 8 && i < (int)v.size(); i++) CHECK_NEAR(v[i], want[i], 1e-3);
+    CHECK_NEAR(a->shearY, -45, 1e-5);
+}
+
+TEST(doc_image_place_edits_go_there_and_back) {
+    Document doc = makeDoc();
+    doc.convertToMesh(0, "img");
+    const std::vector<float> before = drawnImage(doc);
+    const Document::ImagePlace start = Document::imagePlace(*doc.data.defaultSkin().get(0, "img"));
+    CHECK(place(doc, {12, -8, 33, 1.7f, -0.4f, 20, -35}));
+    CHECK(place(doc, {1, 2, -120, 2, 3, 0, 0}));
+    CHECK(place(doc, start));
+    const std::vector<float> after = drawnImage(doc);
+    for (size_t i = 0; i < before.size(); i++) CHECK_NEAR(after[i], before[i], 0.02);
+    CHECK_NEAR(doc.data.defaultSkin().get(0, "img")->width, 20, 1e-3);
+}
+
+TEST(doc_typing_an_image_place_through_zero_loses_nothing) {
+    Document doc = makeDoc();
+    doc.convertToMesh(0, "img");
+    const std::vector<float> before = drawnImage(doc);
+    Attachment* a = doc.data.defaultSkin().get(0, "img");
+    const Document::ImagePlace start = Document::imagePlace(*a);
+    Document::ImagePlace to = start;
+    doc.beginEdit("Scale attachment");
+    to.scaleX = 0; to.shearY = 90;                 // flat both ways: it stops just short
+    CHECK(doc.typeImagePlace(0, *a, to));
+    CHECK(a->scaleX != 0 && a->width > 0);
+    CHECK(doc.typeImagePlace(0, *a, start));
+    const std::vector<float> after = drawnImage(doc);
+    for (size_t i = 0; i < before.size(); i++) CHECK_NEAR(after[i], before[i], 1e-4);
+    to = start; to.shearX = 30;
+    CHECK(doc.typeImagePlace(0, *a, to));
+    doc.commitEdit();
+    doc.undo();                                    // one step back, whatever was typed on the way
+    CHECK_NEAR(doc.data.defaultSkin().get(0, "img")->shearX, 0, 1e-6);
+}
+
+TEST(doc_image_place_moves_a_weighted_mesh_the_same_way) {
+    Document plain = makeDoc(), bound = makeDoc();
+    for (Document* d : {&plain, &bound}) { d->data.bones[1].rotation = 40; d->convertToMesh(0, "img"); d->updatePose(); }
+    Attachment& a = *bound.data.defaultSkin().get(0, "img");
+    const std::vector<float> v = drawnImage(bound); // half on each bone
+    std::vector<int> bones; std::vector<float> verts;
+    for (size_t i = 0; i < v.size(); i += 2) {
+        bones.push_back(2);
+        for (int b : {0, 1}) { const Vec2 l = bound.sk.bones[b].worldToLocal({v[i], v[i + 1]}); bones.push_back(b); verts.insert(verts.end(), {l.x, l.y, 0.5f}); }
+    }
+    a.bones = bones; a.vertices = verts;
+    const Document::ImagePlace to{25, 9, 15, 1.5f, 0.8f, 10, -25};
+    CHECK(place(plain, to));
+    CHECK(place(bound, to));
+    const std::vector<float> p = drawnImage(plain), q = drawnImage(bound);
+    CHECK(p.size() == q.size());
+    for (size_t i = 0; i < p.size() && i < q.size(); i++) CHECK_NEAR(q[i], p[i], 1e-2);
+}
+
+TEST(doc_image_place_turns_deform_keys_and_survives_a_save) {
+    Document doc = makeDoc();
+    doc.convertToMesh(0, "img");
+    doc.createAnimation("wave");
+    Timeline& tl = doc.data.animations[0].get(TimelineType::Deform, 0, "default", "img");
+    Key k; k.deform = {4, 0, 0, 0, 0, 0, 0, 0};
+    tl.keys.push_back(k);
+    Document::ImagePlace to = Document::imagePlace(*doc.data.defaultSkin().get(0, "img"));
+    to.rotation = 90;
+    CHECK(place(doc, to));
+    CHECK_NEAR(doc.data.animations[0].timelines[0].keys[0].deform[0], 0, 1e-4);
+    CHECK_NEAR(doc.data.animations[0].timelines[0].keys[0].deform[1], 4, 1e-4);
+    to.shearX = 12;
+    CHECK(place(doc, to));
+    JsonWriteOptions forProject, forGame;
+    forProject.editorBlock = "{}"; // what marks a project file
+    SkeletonData project, game;
+    readSkeletonJson(writeSkeletonJson(doc.data, forProject), project);
+    readSkeletonJson(writeSkeletonJson(doc.data, forGame), game);
+    const Attachment *kept = project.findAttachment(0, 0, "img"), *plain = game.findAttachment(0, 0, "img");
+    CHECK(kept && plain);
+    if (kept && plain) {
+        CHECK_NEAR(kept->shearX, 12, 1e-4); CHECK_NEAR(kept->rotation, 90, 1e-4); CHECK_NEAR(kept->x, 30, 1e-4);
+        CHECK(plain->shearX == 0 && plain->rotation == 0 && plain->x == 0); // games get the vertices only
+    }
+}
+
+TEST(doc_a_value_written_just_after_its_field_closes_is_one_undo_step) {
+    Document doc = makeDoc();
+    doc.beginEdit("Rotate");
+    doc.commitEditSoon();               // the field closed
+    doc.data.bones[1].rotation = 30;    // and its value is written
+    doc.finishEdit();                   // next frame
+    CHECK(doc.undoStack.size() == 1);
+    doc.beginEdit("Rotate");
+    doc.commitEditSoon();
+    doc.data.bones[1].rotation = 60;
+    doc.beginEdit("Scale");             // the next field opens at once: still two steps
+    doc.data.bones[1].scaleX = 2;
+    doc.commitEdit();
+    CHECK(doc.undoStack.size() == 3);
+    doc.undo(); doc.undo();
+    CHECK_NEAR(doc.data.bones[1].rotation, 30, 1e-6);
+    doc.beginEdit("Rotate");
+    doc.commitEditSoon();
+    doc.finishEdit();                   // nothing typed: no step
+    CHECK(doc.undoStack.size() == 1);
+}

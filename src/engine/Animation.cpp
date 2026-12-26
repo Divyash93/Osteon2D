@@ -478,7 +478,7 @@ void applySlider(Skeleton& sk, int index) {
     // The animation changed these bones' local pose: bring their world transforms up to date, parents first.
     for (int b : animatedBones(a, (int)sk.bones.size())) {
         Bone& bone = sk.bones[b];
-        if (!bone.active) continue;
+        if (!bone.active || sk.overridden(b)) continue;
         bone.ax = bone.x; bone.ay = bone.y; bone.arotation = bone.rotation;
         bone.ascaleX = bone.scaleX; bone.ascaleY = bone.scaleY; bone.ashearX = bone.shearX; bone.ashearY = bone.shearY;
         bone.update(sk);

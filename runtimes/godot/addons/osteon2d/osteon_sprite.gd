@@ -23,6 +23,9 @@ signal world_updated
 ## Emitted after the animations were applied, before the world transforms: change local bone transforms here
 ## (OsteonRootMotion does).
 signal local_updated
+## Emitted when a fallen body lies still, and when the ragdoll is over and the animation has the body back.
+signal ragdoll_rested
+signal ragdoll_ended
 ## Emitted after the skeleton was (re)loaded.
 signal skeleton_loaded
 
@@ -43,6 +46,14 @@ signal skeleton_loaded
 		states_path = v
 		if is_inside_tree():
 			reload()
+## Optional: the ragdoll made in Osteon2D (name.ragdoll.json). Start it with start_ragdoll() or hit().
+@export_file("*.ragdoll.json") var ragdoll_path := "":
+	set(v):
+		ragdoll_path = v
+		if is_inside_tree():
+			reload()
+## What a falling body lands on. The physics bodies this node sits under (the player's own body) are left out.
+@export_flags_2d_physics var ragdoll_collision_mask := 1
 @export var skin := "default":
 	set(v):
 		skin = v
@@ -79,6 +90,12 @@ var _materials := {}
 var _overrides := {}
 var _ended: Array = []  # [track, entry] of animations that ended in this update
 var _machine: OsteonStateMachineRunner = null
+var _ragdoll: OsteonRagdoll = null
+var _ragdoll_was_resting := false
+var _circle: CircleShape2D = null
+var _query: PhysicsShapeQueryParameters2D = null
+var _to_skeleton := Transform2D()  # global to skeleton space (y up), while a ragdoll asks for surfaces
+var _to_global := Transform2D()
 var _last_position := Vector2.ZERO
 var _has_last_position := false
 
@@ -96,6 +113,7 @@ func reload() -> void:
 	_state = null
 	_ended.clear()
 	_machine = null
+	_ragdoll = null
 	_has_last_position = false
 	_clear_batches()
 	if skeleton_path == "" or atlas_path == "":
@@ -121,6 +139,11 @@ func reload() -> void:
 			_machine = OsteonStateMachineRunner.new(machine)
 			_machine.entered.connect(func(n: String) -> void: state_entered.emit(n))
 			_machine.exited.connect(func(n: String) -> void: state_exited.emit(n))
+	if ragdoll_path != "":
+		var settings := OsteonRagdoll.load_settings(ragdoll_path)
+		if not settings.is_empty():
+			_ragdoll = OsteonRagdoll.new(data, settings)
+			_ragdoll.collide = _surface_near
 	_builder = OsteonMeshBuilder.new(atlas)
 	if _machine == null and animation != "" and data.find_animation(animation) >= 0:
 		_state.set_animation_by_name(0, animation, loop)
@@ -146,15 +169,20 @@ func _physics_process(delta: float) -> void:
 func advance(delta: float) -> void:
 	if _skeleton == null:
 		return
-	if _machine != null:
+	var falling := _ragdoll != null and _ragdoll.active()
+	if falling and _ragdoll.limp():
+		pass  # nobody sees the animation: it waits, and no footsteps are heard
+	elif _machine != null:
 		_machine.update(delta * speed_scale, _state)
 	else:
 		_state.update(delta * speed_scale)
 	_skeleton.update(delta * speed_scale)
-	if not data.physics.is_empty() and is_inside_tree():
-		if _has_last_position and movement_physics > 0.0:
-			var step := global_transform.affine_inverse().basis_xform(global_position - _last_position) * _flip_scale() * movement_physics
-			_skeleton.physics_translate(step.x, -step.y)
+	if (falling or not data.physics.is_empty()) and is_inside_tree():
+		if _has_last_position:
+			var step := global_transform.affine_inverse().basis_xform(global_position - _last_position) * _flip_scale()
+			if falling:
+				_ragdoll.translate(step.x, -step.y)
+			_skeleton.physics_translate(step.x * movement_physics, -step.y * movement_physics)
 		_last_position = global_position
 		_has_last_position = true
 	_skeleton.set_bones_to_setup_pose()
@@ -163,6 +191,8 @@ func advance(delta: float) -> void:
 	local_updated.emit()
 	for slot_index in _overrides:
 		_skeleton.slots[slot_index].attachment = _overrides[slot_index]
+	if _ragdoll != null:
+		_update_ragdoll(delta * speed_scale)
 	_skeleton.update_world_transform()
 	_check_completed()
 	world_updated.emit()
@@ -255,6 +285,134 @@ func reset_physics() -> void:
 	_has_last_position = false
 	if _skeleton != null:
 		_skeleton.reset_physics()
+
+# ---- ragdoll (velocities and points are global, in pixels) ----
+
+## The ragdoll itself, or null (see ragdoll_path): its strength, gravity_scale and colliders can be changed while it runs.
+func get_ragdoll() -> OsteonRagdoll:
+	return _ragdoll
+
+func is_ragdoll_active() -> bool:
+	return _ragdoll != null and _ragdoll.active()
+
+## The whole body goes limp and falls, moving at `velocity`. Pass the character's own velocity so it keeps its speed.
+## The animation waits until get_up() or stop_ragdoll().
+func start_ragdoll(velocity := Vector2.ZERO) -> void:
+	if _has_ragdoll():
+		var v := _velocity_to_skeleton(velocity)
+		_ragdoll.start(_skeleton, v.x, v.y)
+		_watch_position()
+
+## One part and everything below it goes limp (a broken arm); the rest stays animated.
+func start_ragdoll_part(bone_name: String) -> void:
+	if _has_ragdoll():
+		_ragdoll.start_part(_skeleton, bone_name)
+		_watch_position()
+
+## Hit reaction: the part is knocked and the body springs back into the animation. In a fall it is only the knock.
+func hit(bone_name: String, velocity: Vector2, duration := 0.25, blend := 0.35, stiffness := 0.3) -> void:
+	if _has_ragdoll():
+		var v := _velocity_to_skeleton(velocity)
+		_ragdoll.hit(_skeleton, bone_name, v.x, v.y, duration, blend, stiffness)
+		_watch_position()
+
+## Blends the fallen pose into the animation. To get up where the body lies, first move the character there: see
+## get_ragdoll_position().
+func get_up(duration := 0.4) -> void:
+	if _ragdoll != null:
+		_ragdoll.get_up(duration)
+
+## Ends the ragdoll; with a duration the body keeps moving while it blends into the animation.
+func stop_ragdoll(duration := 0.0) -> void:
+	if _ragdoll != null:
+		_ragdoll.stop(duration)
+
+## Where the fallen body is (the part that carries the others, usually the hips), global.
+func get_ragdoll_position() -> Vector2:
+	if _ragdoll == null or _ragdoll.body_count() == 0:
+		return global_position
+	var b := _skeleton.bones[_ragdoll.body_bone(0)]
+	return to_global(Vector2(b.world_x, -b.world_y) * _flip_scale())
+
+## Takes hold of the body part at a point, for example the mouse. False when nothing loose is there.
+func grab_ragdoll(point: Vector2, slop := 8.0) -> bool:
+	if not is_ragdoll_active():
+		return false
+	var p := _point_to_skeleton(point)
+	_ragdoll.grab(_ragdoll.body_at(p.x, p.y, slop), p.x, p.y)
+	return _ragdoll.grabbed() >= 0
+
+func move_ragdoll_grab(point: Vector2) -> void:
+	if _ragdoll != null:
+		var p := _point_to_skeleton(point)
+		_ragdoll.move_grab(p.x, p.y)
+
+func release_ragdoll() -> void:
+	if _ragdoll != null:
+		_ragdoll.release()
+
+func _has_ragdoll() -> bool:
+	if _ragdoll == null:
+		push_warning("Osteon2D: %s has no ragdoll (set its Ragdoll Path)" % name)
+	return _ragdoll != null and _skeleton != null
+
+func _watch_position() -> void:
+	_ragdoll_was_resting = false
+	if is_inside_tree():
+		_last_position = global_position
+		_has_last_position = true
+
+func _point_to_skeleton(point: Vector2) -> Vector2:
+	var p := to_local(point) * _flip_scale()
+	return Vector2(p.x, -p.y)
+
+func _velocity_to_skeleton(velocity: Vector2) -> Vector2:
+	var v := global_transform.affine_inverse().basis_xform(velocity) * _flip_scale()
+	return Vector2(v.x, -v.y)
+
+
+func _update_ragdoll(delta: float) -> void:
+	var was := _ragdoll.active()
+	if was and is_inside_tree():
+		var f := _flip_scale()
+		_to_global = global_transform * Transform2D(Vector2(f.x, 0), Vector2(0, -f.y), Vector2.ZERO)
+		_to_skeleton = _to_global.affine_inverse()
+		var down := _to_skeleton.basis_xform(Vector2.DOWN).normalized()
+		_ragdoll.gravity_x = down.x
+		_ragdoll.gravity_y = down.y
+		if _query == null:
+			_circle = CircleShape2D.new()
+			_query = PhysicsShapeQueryParameters2D.new()
+			_query.shape = _circle
+		_query.collision_mask = ragdoll_collision_mask
+		var own: Array[RID] = []
+		var n: Node = self
+		while n != null:
+			if n is CollisionObject2D:
+				own.append((n as CollisionObject2D).get_rid())
+			n = n.get_parent()
+		_query.exclude = own
+	_ragdoll.update(_skeleton, delta)
+	if was and not _ragdoll.active():
+		ragdoll_ended.emit()
+	var rests := _ragdoll.resting()
+	if rests and not _ragdoll_was_resting:
+		ragdoll_rested.emit()
+	_ragdoll_was_resting = rests
+
+
+# The surface of the level within `radius` of a point, for the ragdoll: [nx, ny, d] in skeleton space, or null.
+func _surface_near(_body: int, x: float, y: float, radius: float):
+	if ragdoll_collision_mask == 0 or not is_inside_tree():
+		return null
+	_circle.radius = maxf(0.5, radius * sqrt(absf(_to_global.determinant())))
+	_query.transform = Transform2D(0.0, _to_global * Vector2(x, y))
+	var hit_info := get_world_2d().direct_space_state.get_rest_info(_query)
+	if hit_info.is_empty():
+		return null
+	var normal := _to_global.basis_xform_inv(hit_info["normal"]).normalized()
+	return [normal.x, normal.y, normal.dot(_to_skeleton * (hit_info["point"] as Vector2))]
+
 
 func stop(track := 0) -> void:
 	if _state != null:

@@ -16,6 +16,8 @@ namespace Osteon2D
         public TextAsset atlasText;
         [Tooltip("Optional: the state machine made in Osteon2D (name.states.json).")]
         public TextAsset stateMachineJson;
+        [Tooltip("Optional: the ragdoll made in Osteon2D (name.ragdoll.json). Add an Osteon Ragdoll component to use it.")]
+        public TextAsset ragdollJson;
         [Tooltip("The atlas page images, in page order.")]
         public Texture2D[] pageTextures;
         [Tooltip("Pixels-to-units factor. 0.01 means 100 skeleton units are 1 Unity unit.")]
@@ -31,6 +33,7 @@ namespace Osteon2D
 
         SkeletonData data;
         StateMachine stateMachine;
+        RagdollData ragdoll;
         Atlas atlas;
         bool warnedShader;
         readonly Dictionary<int, Material> runtimeMaterials = new Dictionary<int, Material>();
@@ -63,6 +66,13 @@ namespace Osteon2D
         {
             if ((stateMachine == null || forceReload) && stateMachineJson != null) stateMachine = StateMachine.FromJson(stateMachineJson.text);
             return stateMachineJson != null ? stateMachine : null;
+        }
+
+        /// <summary>The ragdoll settings, or null when the asset has none.</summary>
+        public RagdollData GetRagdoll(bool forceReload = false)
+        {
+            if ((ragdoll == null || forceReload) && ragdollJson != null) ragdoll = RagdollData.FromJson(ragdollJson.text);
+            return ragdollJson != null ? ragdoll : null;
         }
 
         public Atlas GetAtlas(bool forceReload = false)

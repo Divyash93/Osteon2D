@@ -14,8 +14,10 @@ namespace osteon {
 
 static void trackEdit(Document& doc, const char* label) {
     if (ImGui::IsItemActivated()) doc.beginEdit(label);
-    if (ImGui::IsItemDeactivatedAfterEdit()) doc.commitEdit();
-    else if (ImGui::IsItemDeactivated()) doc.cancelEdit();
+    if (ImGui::IsItemDeactivated()) { // the caller may still have to write the value; no change leaves no step
+        doc.beginEdit(label);             // when the field before it closed the edit they shared
+        doc.commitEditSoon();
+    }
 }
 
 // Numeric fields are typed: click, enter a value. The speed argument is kept so call sites stay the same.
@@ -967,6 +969,7 @@ void Editor::orderToolbarWindows() {
 }
 
 void Editor::frame(float dt) {
+    doc.finishEdit(); // the number typed in the last frame
     smoothPanelScroll();
     if (!doc.playing && wasPlaying) stopAllAudio();
     wasPlaying = doc.playing;
@@ -1016,7 +1019,9 @@ void Editor::frame(float dt) {
         audioTrackTick(t);
         doc.time = t;
     } else audioTrackTick(doc.time);
+    tickRagdoll(dt);
     doc.updatePose(doc.playing ? dt * doc.speed : 0);
+    recordRagdoll();
 
     // Any menu or panel can add or remove bones and slots; the ones drawn after it in this frame must find them posed.
     tickHiddenPanels();
@@ -1118,6 +1123,8 @@ void Editor::frame(float dt) {
     drawPanel(showPoses, &Editor::poseLibraryWindow);
     settlePose();
     drawPanel(showRootMotion, &Editor::rootMotionWindow);
+    settlePose();
+    drawPanel(showRagdoll, &Editor::ragdollWindow);
     settlePose();
     if (showUnpacker) unpackerDialog();
     settlePose();
@@ -1289,6 +1296,7 @@ void Editor::menuBar() {
         ImGui::MenuItem(tr("Pose Library"), nullptr, &showPoses);
         ImGui::MenuItem(tr("State Machine"), nullptr, &showStateMachine);
         ImGui::MenuItem(tr("Root Motion"), nullptr, &showRootMotion);
+        ImGui::MenuItem(tr("Ragdoll"), nullptr, &showRagdoll);
         ImGui::Separator();
         ImGui::MenuItem(tr("Line Bones"), nullptr, &lineBonesAll);
         ImGui::MenuItem(tr("Ghosting"), "I", &ghosting);
@@ -1477,6 +1485,7 @@ void Editor::shortcuts() {
     }
     if (pressed(ImGuiKey_F2)) { beginRename(); return; }
     if (refDrag.part.kind != RefHandle::Kind::None && pressed(ImGuiKey_Escape)) { cancelReferenceDrag(); return; }
+    if (ragTest && pressed(ImGuiKey_Escape)) { stopRagdollTest(); return; }
     // Space acts when it is let go, unless it moved the view meanwhile (Space + drag).
     if (pressed(ImGuiKey_Space)) spaceTap = true;
     const bool tapped = spaceTap && !ImGui::IsKeyDown(ImGuiKey_Space);

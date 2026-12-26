@@ -85,6 +85,16 @@ class PhysicsState:
 	var remaining := 0.0
 	var last_time := 0.0
 
+## Where something else puts a bone: its world matrix, and with placed its world position too.
+class BoneOverride:
+	var placed := false
+	var a := 1.0
+	var b := 0.0
+	var c := 0.0
+	var d := 1.0
+	var x := 0.0
+	var y := 0.0
+
 const CACHE_BONE := 0
 const CACHE_IK := 1
 const CACHE_TRANSFORM := 2
@@ -351,7 +361,20 @@ static func _atan2_deg(yy: float, xx: float) -> float:
 	return atan2(yy, xx) * RAD_DEG
 
 
-func update_world_transform() -> void:
+## Bones something else moves (an OsteonRagdoll): empty, or per bone null or a BoneOverride.
+var overrides: Array = []
+
+func _moved(list: Array) -> bool:
+	if not overrides.is_empty():
+		for b in list:
+			if overrides[b] != null:
+				return true
+	return false
+
+
+## Computes every bone's world matrix. With physics false, physics constraints do not run and move nothing.
+func update_world_transform(run_physics := true) -> void:
+	var over := not overrides.is_empty()
 	_root_a = scale_x
 	_root_d = scale_y
 	for b in bones:
@@ -366,13 +389,26 @@ func update_world_transform() -> void:
 		match item[0]:
 			CACHE_BONE:
 				var b: Bone = bones[item[1]]
+				if over and overrides[item[1]] != null:
+					var o: BoneOverride = overrides[item[1]]
+					var p := _parent_matrix(b)
+					b.world_x = o.x if o.placed else p[0] * b.x + p[1] * b.y + p[4]
+					b.world_y = o.y if o.placed else p[2] * b.x + p[3] * b.y + p[5]
+					b.a = o.a
+					b.b = o.b
+					b.c = o.c
+					b.d = o.d
+					continue
 				update_bone(b, b.x, b.y, b.rotation, b.scale_x, b.scale_y, b.shear_x, b.shear_y)
 			CACHE_IK:
-				_apply_ik(item[1])
+				if not over or not _moved(data.ik[item[1]].bones):
+					_apply_ik(item[1])
 			CACHE_TRANSFORM:
-				_apply_transform(item[1])
+				if not over or not _moved(data.transforms[item[1]].bones):
+					_apply_transform(item[1])
 			CACHE_PHYSICS:
-				_apply_physics(item[1])
+				if run_physics and not (over and overrides[data.physics[item[1]].bone] != null):
+					_apply_physics(item[1])
 
 
 ## Parent matrix as [a, b, c, d, worldX, worldY]; the root's parent is the skeleton scale and offset.

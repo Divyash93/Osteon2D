@@ -85,7 +85,7 @@ Build one side, select its top bone (for example `upper_arm_l`) and choose **Edi
 1. Press **N** (Create) and drag in the viewport from the joint outward. The new bone becomes a child of the selected bone, so select the parent first.
    To put images on the bone at the same time, hold **Ctrl** and click them first: they get a blue outline, and a second click lets one go. Then drag the bone. It is named after the first image and takes all of them along, and they stay where they are. For a single image it is even quicker: hold **Ctrl** and draw the bone right on it. **Esc** lets the picked images go. (After version 0.3.3, not in the download yet.)
 2. To attach an image to a bone, select the image, press **P** and click the bone. **P** also re-parents bones.
-3. Move bones with Rotate (C), Translate (V), Scale (X) and Shear (Z); drag in the viewport or on the gizmo. With any of these tools, **Alt+drag** moves the bone, so you can rotate and move without switching. The arrow keys nudge by 10 px, Shift+arrows by 1 px.
+3. Move bones with Rotate (C), Translate (V), Scale (X) and Shear (Z); drag in the viewport or on the gizmo. With any of these tools, **Alt+drag** moves the bone, so you can rotate and move without switching. The arrow keys nudge by 10 px, Shift+arrows by 1 px. The same tools and number fields work on a picked image. The Shear tool shows a coloured wedge at both ends of each axis: how far it leans from the thin line where it began. Shearing an image makes it a mesh, so the lean shows in every game engine. (Shear on images, and Rotate and Scale on meshes: after version 0.3.3, not in the download yet.)
 4. F2 renames, Ctrl+D duplicates, Del deletes. **+** and **-** move a slot up or down in the draw order.
 5. H hides the selection, Ctrl+H shows everything. Ctrl+B and Ctrl+I show or hide all bones or all images.
 6. Hover an image and a white outline shows what a click would select. A selected image has a blue outline and a box with marked corners. The outline follows the picture itself: a thin line round a sharp edge, and a soft one round a glow. A click takes the picture you see there: where one picture is empty, you pick the one behind it.
@@ -170,6 +170,42 @@ In the picture: **move** blends idle, walk and run by `speed` (1.50 is halfway b
 - **Undo:** Ctrl+Z takes back any change here (a deleted state comes back with its arrows), and Ctrl+Shift+Z or Ctrl+Y does it again. A whole drag, slider move or rename is one step. In 0.3.0 and older, state machine changes cannot be undone yet.
 - A state whose animation was deleted shows in red. Renaming an animation updates the states.
 - The machine is saved with the project. **Export JSON** (and binary) also writes `name.states.json` next to the skeleton, with the states, transitions, parameters and a table of mix times for each pair of animations. **Export to Game Engine** writes it too, and all the runtimes can play it: your game only sets the parameters. See [State machines](https://divyash93.github.io/Osteon2D/runtime-guide.html#state-machines) in the runtime guide.
+
+### Ragdoll: fall, throw, take a hit
+
+> Not in the download yet: this comes with the next version.
+
+The character goes limp: it falls, is thrown or takes a hit, and gets up again. Open **Window > Ragdoll** (or the ragdoll button in the dopesheet).
+
+1. Click **Make Ragdoll**. Osteon finds the body, arms, legs and head, and gives each a shape, a weight and joint limits.
+2. Click **Start Test**. The character falls from the pose you see. Drag it with the mouse to pull and throw it.
+3. Click **Get Up** to blend back into the animation, or **Stop Test** (Esc) to go back.
+
+![The Ragdoll window: the body parts on the character, and the joint limit of the thigh as an orange arc](images/ragdoll.png)
+
+**What the test shows** (the list at the top):
+
+- **Fall down:** the whole body goes limp. **First push** gives it speed at the start. **Mouse** can also be **Hit**: drag an arrow to knock a part.
+- **One part goes limp:** the selected part and everything below it, like a broken arm. The rest stays animated.
+- **Take a hit:** drag an arrow from a part. It is knocked back, and the body springs back into the animation.
+
+**Keep as Animation** turns the last fall, your throws included, into a normal animation with keys. One Ctrl+Z removes it.
+
+**Change the parts** with **Show and edit in the viewport** on: drag a shape to move it, its squares to resize or turn it, and the orange dots to set how far the joint turns. In the window each part has:
+
+- **Shape:** capsule, box or circle.
+- **Weight:** only the balance between the parts matters. Heavy hips and light hands fall best.
+- **Friction** and **Bounce.**
+- **Muscle:** 0 is limp. More pulls the part toward the animation, for a body that still fights.
+- **Limit the joint:** how far it turns from the setup pose, in degrees.
+
+**Whole body** sets gravity, air drag, how long the joints keep swinging, and all muscles at once.
+
+Good to know:
+
+- Bones without a part follow the part above them. Hair and capes with physics keep swinging in the fall.
+- The parts of one character do not bump into each other; the joint limits keep the pose natural.
+- The ragdoll is saved with the project. **Export JSON** and **Export to Game Engine** also write `name.ragdoll.json`, and all the runtimes play it the same way. See [Ragdoll](https://divyash93.github.io/Osteon2D/runtime-guide.html#ragdoll) in the runtime guide.
 
 ### Root motion (for games)
 

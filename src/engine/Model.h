@@ -87,6 +87,9 @@ struct Attachment {
     bool exportable = true;   // included in exported data
     bool showName = false;    // its name is drawn in the viewport
     bool wireframe = false;   // a mesh's vertices and edges are drawn even when it is not selected
+    // A mesh keeps x, y, rotation, scale and shear as the placement its vertices already have, so the transform tools can show
+    // and change it. Only the editor uses them, and only project files store them: every runtime draws the vertices as they are.
+    float shearX = 0, shearY = 0;
 
     const std::string& imagePath() const { return path.empty() ? name : path; }
     bool isVertex() const { return type == AttachmentType::Mesh || type == AttachmentType::LinkedMesh || type == AttachmentType::BoundingBox || type == AttachmentType::Path || type == AttachmentType::Clipping; }

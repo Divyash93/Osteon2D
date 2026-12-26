@@ -634,6 +634,7 @@ void Editor::dopesheetTools(DopeTools group, float h) {
     if (tool("##animlayers", Icon::Skins, "Animation layers: play other animations under this one, and bake them together", showAnimLayers)) showAnimLayers = !showAnimLayers;
     if (tool("##poses", Icon::Pose, "Pose library: save poses and use them again in any animation", showPoses)) showPoses = !showPoses;
     if (tool("##rootmotion", Icon::Translate, "Root motion: how far this animation travels, make it play in place for a game", showRootMotion)) showRootMotion = !showRootMotion;
+    if (tool("##ragdoll", Icon::PhysicsCon, "Ragdoll: let the character fall, throw it with the mouse, and keep the fall as an animation", showRagdoll)) showRagdoll = !showRagdoll;
     }
     if (group == DopeTools::Move) {
     if (tool("##shift", Icon::Shift, "Shift Keys: drag the selected keys in time", !dopeOffset)) dopeOffset = false;

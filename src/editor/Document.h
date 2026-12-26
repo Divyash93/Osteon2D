@@ -11,6 +11,7 @@
 #include "WebExport.h"
 #include "ShareLink.h"
 #include "RootMotion.h"
+#include "Ragdoll.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -110,6 +111,10 @@ struct Document {
     struct Extras;
     void beginExtrasEdit(const std::string& label, const Extras& before);
     void commitEdit();
+    /** Commits the open edit once this frame's changes are in: a typed number is written just after its field closes. */
+    void commitEditSoon() { editEnding = openEdit.has_value(); }
+    void finishEdit() { if (editEnding) commitEdit(); }
+    bool editEnding = false;
     void cancelEdit();
     bool canUndo() const { return !undoStack.empty(); }
     bool canRedo() const { return !redoStack.empty(); }
@@ -282,6 +287,16 @@ struct Document {
     /** A slider constraint for `animation` (-1 = chosen later in the Properties panel). */
     int createSlider(const std::string& name, int animation);
     void convertToMesh(int slot, const std::string& att);
+    /** Where an image sits on its bone. */
+    struct ImagePlace { float x = 0, y = 0, rotation = 0, scaleX = 1, scaleY = 1, shearX = 0, shearY = 0; };
+    static ImagePlace imagePlace(const Attachment& a);
+    /** Puts an image (region, or mesh with or without weights) at a new place: `a` becomes `from`, moved from its place to `to`.
+        A region cannot be sheared, so shearing one makes it a mesh. No undo step of its own. False when `a` is no image with its own shape. */
+    bool placeImage(int slot, Attachment& a, const Attachment& from, const ImagePlace& to);
+    /** The same for a number being typed: always from the shape the open edit began with, so passing through 0 on the way to 0.5 loses nothing. */
+    bool typeImagePlace(int slot, Attachment& a, const ImagePlace& to);
+    /** Turns the deform keys of a mesh along with it, after placeImage. */
+    void placeDeformKeys(int slot, const Attachment& from, const Attachment& now);
     /** The Mesh checkbox unchecked: the mesh becomes a region attachment again, placed where the image was. */
     void convertToRegion(int si, const std::string& name);
     /** Adds a linked mesh that reuses `mesh`'s geometry and weights (to the active skin). */
@@ -415,14 +430,41 @@ struct Document {
     };
     std::map<std::string, RootMotionSetting> rootMotion; // by animation name
 
+    /** The ragdoll (Window > Ragdoll): body parts, weights and joint limits by bone name. Saved in the project (editor block
+     *  key "ragdoll"), exported as `<name>.ragdoll.json`; not part of the exported skeleton. */
+    RagdollData ragdoll;
+    /** A ragdoll test the editor runs: updatePose() lets it move the bones, by `ragdollDelta` seconds once. */
+    Ragdoll* ragdollRun = nullptr;
+    float ragdollDelta = 0;
+    /** Writes `<skeleton path without extension>.ragdoll.json` at the skeleton's scale. Returns the path, or "" when there is
+     *  no ragdoll or it cannot be written. */
+    std::string exportRagdoll(const std::string& skeletonPath, float scale) const;
+    /** What a ragdoll test showed: the local pose of the parts over time (RagdollDoc.cpp). */
+    struct RagdollTake {
+        std::vector<int> parts;                 // bones
+        struct Frame { float time = 0; std::vector<float> pose; }; // rotation, x, y per part
+        std::vector<Frame> frames;
+        std::vector<float> start;               // every bone's rotation, x, y, scale x, y, shear x, y when it began
+        void clear() { parts.clear(); frames.clear(); start.clear(); }
+        float duration() const { return frames.empty() ? 0 : frames.back().time; }
+    };
+    /** Begins a take from the pose of `sk`, which shows the parts of `rag`. */
+    void beginRagdollTake(RagdollTake& take, const Skeleton& sk, const Ragdoll& rag) const;
+    /** Adds what `sk` shows now. */
+    void addRagdollFrame(RagdollTake& take, const Skeleton& sk, float time) const;
+    /** Makes a normal animation from a take: the parts are keyed, constraints that would move them are switched off, and the
+     *  end where nothing moves any more is cut. One undo step. Returns its index, or -1 when there is nothing to keep. */
+    int bakeRagdoll(const RagdollTake& take, const std::string& name);
+
     /** What the project keeps outside the skeleton and undo brings back with it. */
     struct Extras {
         std::vector<ReferenceLayer> references;
         std::map<std::string, AudioTrack> audioTracks;
         std::vector<PreviewLayer> previewLayers;
         std::map<std::string, RootMotionSetting> rootMotion;
+        RagdollData ragdoll;
     };
-    Extras extras() const { return {references, audioTracks, previewLayers, rootMotion}; }
+    Extras extras() const { return {references, audioTracks, previewLayers, rootMotion, ragdoll}; }
     struct Snapshot { SkeletonData data; std::vector<Sel> selection; std::string label; StateMachine machine; std::vector<SavedPose> poses; Extras extras; int animation = -1; size_t bytes = 0; };
     std::deque<Snapshot> undoStack, redoStack;
     std::optional<Snapshot> openEdit;

@@ -6,7 +6,8 @@
 # 1. Pose check: the C++ engine (build\osteon_golden.exe) writes reference poses for several rigs and moments
 #    (bone matrices, draw order, slot colours, every mesh/region vertex). The C#, GDScript and JavaScript cores must
 #    reproduce them to within 0.002 units. The motion rig then plays 50 scripts over time (crossfades, layers, masks,
-#    blends, state machines, physics) and compares every sampled pose, event and state.
+#    blends, state machines, physics) and compares every sampled pose, event and state. The showcase character then
+#    falls, gets hit, is grabbed and gets up in 15 ragdoll scripts, compared the same way.
 # 2. Picture check: the editor renders frames of the test character (Osteon.exe --render); Godot (needs a window,
 #    picture_test.gd) and the web runtime in headless Edge/Chrome (web/tests/picture_test.html) draw the same frames,
 #    and the pictures must match. -WebEngines picks what draws the web pictures: web (osteon-webgl.js), pixi (PixiJS 8)
@@ -58,6 +59,11 @@ $motionRig = Join-Path $root 'runtimes\tests\motion_rig\rig.json'
 $motionGolden = Join-Path $out 'golden_motion.json'
 & $golden $motionRig "script:$(Join-Path $root 'runtimes\tests\motion_rig\scripts.json')" | Set-Content -Encoding ascii $motionGolden
 if ($LASTEXITCODE -ne 0) { throw "osteon_golden failed for the motion rig" }
+# The ragdoll: the showcase character falls, is hit, grabbed and gets up.
+$ragdollRig = Join-Path $root 'samples\showcase\showcase.json'
+$ragdollGolden = Join-Path $out 'golden_ragdoll.json'
+& $golden $ragdollRig "script:$(Join-Path $root 'runtimes\tests\motion_rig\ragdoll_scripts.json')" | Set-Content -Encoding ascii $ragdollGolden
+if ($LASTEXITCODE -ne 0) { throw "osteon_golden failed for the ragdoll" }
 $summary = { process { if ($_ -match 'checks,|MISMATCH|FAIL|warning|ERROR') { "   $_" } } }
 
 # 2. C# core (the Unity runtime without Unity), compiled with the Roslyn compiler that ships with Visual Studio.
@@ -76,6 +82,7 @@ else {
     & $csc -nologo "-out:$exe" @src
     if ($LASTEXITCODE -ne 0) { throw "MotionTest.cs does not compile" }
     Step "C# runtime: motion" { & $exe $motionRig $motionGolden | & $summary }
+    Step "C# runtime: ragdoll" { & $exe $ragdollRig $ragdollGolden | & $summary }
 }
 
 # 3. JavaScript core (the web runtime), run with Node.
@@ -85,6 +92,7 @@ else {
     $test = Join-Path $root 'runtimes\web\tests\test_core.mjs'
     foreach ($r in $rigs) { Step "Web runtime: $($r.name)" { & $node.Source $test (Join-Path $root $r.file) $r.golden | Select-String 'checks,|MISMATCH|warning' | Select-Object -Last 6 | ForEach-Object { "   $_" } } }
     Step "Web runtime: motion" { & $node.Source (Join-Path $root 'runtimes\web\tests\test_motion.mjs') $motionRig $motionGolden | & $summary }
+    Step "Web runtime: ragdoll" { & $node.Source (Join-Path $root 'runtimes\web\tests\test_motion.mjs') $ragdollRig $ragdollGolden | & $summary }
 }
 
 # 3b. C core (runtimes/c/osteon.h), compiled as C with Visual Studio's cl.
@@ -109,6 +117,7 @@ elseif (-not (Invoke-Cl "/Fe:c_test_core.exe `"$cdir\tests\test_core.c`"")) { $f
 elseif (-not (Invoke-Cl "/D_CRT_SECURE_NO_WARNINGS /Fe:c_test_motion.exe `"$cdir\tests\test_motion.c`"")) { $failed += 'C motion test does not compile' }
 else {
     Step "C runtime: motion" { & (Join-Path $out 'c_test_motion.exe') $motionRig $motionGolden | & $summary }
+    Step "C runtime: ragdoll" { & (Join-Path $out 'c_test_motion.exe') $ragdollRig $ragdollGolden | & $summary }
     foreach ($r in $rigs) { Step "C runtime: $($r.name)" { & (Join-Path $out 'c_test_core.exe') (Join-Path $root $r.file) $r.golden | Select-String 'checks,|MISMATCH|warning|ERROR' | Select-Object -Last 6 | ForEach-Object { "   $_" } } }
 }
 
@@ -123,6 +132,7 @@ if (-not $haveGodot) {
         Step "Godot runtime: $($r.name)" { & $Godot --headless --path $proj --script res://tests/test_core.gd -- (Join-Path $root $r.file) $r.golden 2>&1 | Select-String 'checks,|MISMATCH|ERROR' | Select-Object -Last 6 | ForEach-Object { "   $_" } }
     }
     Step "Godot runtime: motion" { & $Godot --headless --path $proj --script res://tests/test_motion.gd -- $motionRig $motionGolden 2>&1 | & $summary }
+    Step "Godot runtime: ragdoll" { & $Godot --headless --path $proj --script res://tests/test_motion.gd -- $ragdollRig $ragdollGolden 2>&1 | & $summary }
 }
 
 # 5. Pictures: the editor renders frames of the test character (Osteon.exe --render); Godot (needs a window) and the

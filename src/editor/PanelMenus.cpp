@@ -12,7 +12,8 @@ std::vector<std::pair<const char*, bool*>> Editor::closablePanels() {
     return {{"Tree", &showTree}, {"Properties", &showProps}, {"Dopesheet", &showDopesheet}, {"Graph", &showGraph}, {"Animations", &showAnimations},
             {"Skins", &showSkins}, {"Events", &showEvents}, {"Mesh Tools", &showMeshTools}, {"Weights", &showWeights}, {"Preview", &showPreview},
             {"Metrics", &showMetrics}, {"Outline", &showOutline}, {"Problems", &showProblems}, {"Reference Layers", &showReferences},
-            {"Animation Layers", &showAnimLayers}, {"Pose Library", &showPoses}, {"State Machine", &showStateMachine}, {"Root Motion", &showRootMotion}};
+            {"Animation Layers", &showAnimLayers}, {"Pose Library", &showPoses}, {"State Machine", &showStateMachine}, {"Root Motion", &showRootMotion},
+            {"Ragdoll", &showRagdoll}};
 }
 
 static bool dockedLeaf(const ImGuiDockNode* n) { return n && n->IsLeafNode() && n->IsVisible && n->HostWindow && n->Windows.Size > 0; }
@@ -138,7 +139,7 @@ void Editor::endTimelinePopup() {
 
 // The windows opened from the timeline (Animation Layers, Root Motion) come up there too, unless they are docked.
 std::vector<std::pair<const char*, bool*>> Editor::toolPanels() {
-    return {{"Reference Layers", &showReferences}, {"Animation Layers", &showAnimLayers}, {"Pose Library", &showPoses}, {"Root Motion", &showRootMotion}};
+    return {{"Reference Layers", &showReferences}, {"Animation Layers", &showAnimLayers}, {"Pose Library", &showPoses}, {"Root Motion", &showRootMotion}, {"Ragdoll", &showRagdoll}};
 }
 
 namespace {

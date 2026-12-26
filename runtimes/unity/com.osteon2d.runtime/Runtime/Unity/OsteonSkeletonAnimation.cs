@@ -49,6 +49,10 @@ namespace Osteon2D
         public event Action<OsteonSkeletonAnimation> UpdateWorld;
         /// <summary>Called after the animations were applied, before the world transforms: change local bone transforms here (OsteonRootMotion does).</summary>
         public event Action<OsteonSkeletonAnimation> UpdateLocal;
+        /// <summary>Called right before the world transforms, with the time that passed (OsteonRagdoll moves the body here).</summary>
+        public event Action<OsteonSkeletonAnimation, float> BeforeWorldTransform;
+        /// <summary>While true the animation or state machine waits (OsteonRagdoll sets it while the body is limp).</summary>
+        [NonSerialized] public bool holdAnimation;
         /// <summary>Called after the mesh was rebuilt.</summary>
         public event Action<OsteonSkeletonAnimation> MeshRebuilt;
 
@@ -135,7 +139,7 @@ namespace Osteon2D
         {
             if (Skeleton == null) { Initialize(false); if (Skeleton == null) return; }
             delta *= timeScale;
-            if (StateMachine != null) StateMachine.Update(delta, State); else State.Update(delta);
+            if (!holdAnimation) { if (StateMachine != null) StateMachine.Update(delta, State); else State.Update(delta); }
             Skeleton.Update(delta);
             if (Skeleton.physics.Length > 0)
             {
@@ -153,6 +157,7 @@ namespace Osteon2D
             State.Apply(Skeleton);
             if (UpdateLocal != null) UpdateLocal(this);
             foreach (var kv in attachmentOverrides) Skeleton.slots[kv.Key].attachment = kv.Value;
+            if (BeforeWorldTransform != null) BeforeWorldTransform(this, delta);
             Skeleton.UpdateWorldTransform();
             if (UpdateWorld != null) UpdateWorld(this);
             RebuildMesh();

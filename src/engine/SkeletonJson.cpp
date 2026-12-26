@@ -115,6 +115,9 @@ struct Reader {
             a.edges = ints(j, "edges");
             for (int& e : a.edges) e /= 2; // stored as float indices (vertex*2)
             a.width = num(j, "width", 0); a.height = num(j, "height", 0);
+            a.x = num(j, "x", 0); a.y = num(j, "y", 0); a.rotation = num(j, "rotation", 0);
+            a.scaleX = num(j, "scaleX", 1); a.scaleY = num(j, "scaleY", 1);
+            a.shearX = num(j, "shearX", 0); a.shearY = num(j, "shearY", 0);
             {
                 int nv = (int)a.uvs.size() / 2;
                 bool bad = a.hullLength < 0 || a.hullLength > nv;
@@ -773,6 +776,15 @@ ordered_json writeAttachment(const Attachment& a, bool nonessential, bool projec
                 j["edges"] = e;
             }
             j["width"] = a.width; j["height"] = a.height;
+        }
+        if (project) { // the placement the vertices already have, for the editor's transform tools
+            if (a.x != 0) j["x"] = a.x;
+            if (a.y != 0) j["y"] = a.y;
+            if (a.rotation != 0) j["rotation"] = a.rotation;
+            if (a.scaleX != 1) j["scaleX"] = a.scaleX;
+            if (a.scaleY != 1) j["scaleY"] = a.scaleY;
+            if (a.shearX != 0) j["shearX"] = a.shearX;
+            if (a.shearY != 0) j["shearY"] = a.shearY;
         }
         if (!defColor) j["color"] = fmtColor(a.color);
         break;

@@ -4,7 +4,7 @@
 //   import { Player } from "./osteon-webgl.js";
 //   const player = await Player.load(canvas, { skeleton: "hero.json", atlas: "hero.atlas", animation: "walk" });
 //   player.setAnimation("run"); player.speed = 1.5; player.paused = true;
-import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Atlas, MeshBuilder, BlendMode, applyAnimation, MixBlend } from "./osteon.js";
+import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Ragdoll, RagdollData, Atlas, MeshBuilder, BlendMode, applyAnimation, MixBlend } from "./osteon.js";
 
 const VERTEX_SHADER = `
 attribute vec2 aPos;
@@ -215,6 +215,8 @@ export class Player {
     this._last = 0;
     this._raf = 0;
     this.stateMachine = null;
+    this.ragdoll = null;
+    if (options.ragdoll) this.setRagdoll(options.ragdoll, options.colliders);
     if (options.skin) this.setSkin(options.skin);
     const anim = options.animation ?? (data.animations.length ? data.animations[0].name : null);
     if (anim) this.setAnimation(anim, this.loop, 0);
@@ -282,22 +284,35 @@ export class Player {
     return this.stateMachine;
   }
 
-  update(dt) {
-    if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
-    this.skeleton.update(dt);
-    this._pose();
+  /** Loads a ragdoll made in Osteon2D (text or object of name.ragdoll.json; null removes it) and returns it:
+   *  ragdoll.start(player.skeleton, vx, vy), ragdoll.hit(player.skeleton, "head", vx, vy), ragdoll.getUp().
+   *  colliders is what it lands on, in skeleton units, y up (see Ragdoll); the default is a floor at y = 0. */
+  setRagdoll(json, colliders) {
+    this.skeleton.overrides = null;
+    this.ragdoll = json ? new Ragdoll(this.data, RagdollData.fromJson(json)) : null;
+    if (this.ragdoll) this.ragdoll.colliders = colliders || [{ type: "ground", x: 0, y: 0, nx: 0, ny: 1 }];
+    return this.ragdoll;
   }
 
-  _pose() {
+  update(dt) {
+    if (this.ragdoll && this.ragdoll.limp); // nobody sees the animation: it waits
+    else if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
+    this.skeleton.update(dt);
+    this._pose(dt);
+  }
+
+  _pose(dt = 0) {
     const sk = this.skeleton;
     sk.setToSetupPose();
     this.state.apply(sk);
+    if (this.ragdoll) this.ragdoll.update(sk, dt);
     sk.updateWorldTransform();
   }
 
   /** Frames the whole animation (sampled) so the camera does not jump while it plays. */
   _updateBounds() {
     const sk = this.skeleton;
+    sk.overrides = null; // a ragdoll puts them back in _pose()
     let box = null;
     const grow = (b) => {
       if (!b) return;

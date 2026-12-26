@@ -744,6 +744,7 @@ void Editor::exportDialog() {
                                    : doc.exportJson(path, st.pretty, st.nonessential, err, st.v43 ? std::string(st.version43) : std::string("4.2.00"), st.jsonScale, st.cleanUp);
             count(ok, path);
             if (ok && !doc.stateMachine.states.empty()) count(!doc.exportStateMachine(path).empty(), stripExtension(path) + ".states.json"); // <name>.states.json next to it
+            if (ok && !doc.ragdoll.empty()) count(!doc.exportRagdoll(path, st.jsonScale).empty(), stripExtension(path) + ".ragdoll.json");
             finish(ok ? warningText(warnings) : err);
             if (ok && st.openAfter) openInExplorer(st.folder);
             return;

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runtime guide - Osteon2D</title><meta name="description" content="Step-by-step guide to playing Osteon2D animations in Godot, Unity, web pages and C / C++."><link rel="stylesheet" href="style.css"></head><body><nav><div class="wrap"><b>Osteon2D</b><a href="index.html">Home</a><a href="getting-started.html">Getting started</a><a href="user-guide.html">User guide</a><a href="runtimes.html">Runtimes</a><a href="runtime-guide.html" class="cur">Runtime guide</a><a href="formats.html">Formats &amp; .skel</a><a href="languages.html">Languages</a><a href="https://github.com/Divyash93/Osteon2D">GitHub</a></div></nav><div class="wrap"><h1 id="using-the-osteon2d-runtimes-a-step-by-step-guide">Using the Osteon2D runtimes: a step-by-step guide</h1><p class="toc"><a href="#one-click-file-gt-export-to-game-engine">One click: File &amp;gt; Export to Game Engine</a> &middot; <a href="#1-export-from-osteon2d">1. Export from Osteon2D</a> &middot; <a href="#2-godot-4">2. Godot 4</a> &middot; <a href="#3-unity">3. Unity</a> &middot; <a href="#state-machines">State machines</a> &middot; <a href="#layers-masks-and-blends">Layers, masks and blends</a> &middot; <a href="#physics">Physics</a> &middot; <a href="#root-motion">Root motion</a> &middot; <a href="#hitboxes-and-hurtboxes">Hitboxes and hurtboxes</a> &middot; <a href="#4-updating-art-or-animation">4. Updating art or animation</a> &middot; <a href="#5-what-the-runtimes-do-not-support-yet">5. What the runtimes do not support yet</a> &middot; <a href="#6-troubleshooting">6. Troubleshooting</a></p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runtime guide - Osteon2D</title><meta name="description" content="Step-by-step guide to playing Osteon2D animations in Godot, Unity, web pages and C / C++."><link rel="stylesheet" href="style.css"></head><body><nav><div class="wrap"><b>Osteon2D</b><a href="index.html">Home</a><a href="getting-started.html">Getting started</a><a href="user-guide.html">User guide</a><a href="runtimes.html">Runtimes</a><a href="runtime-guide.html" class="cur">Runtime guide</a><a href="formats.html">Formats &amp; .skel</a><a href="languages.html">Languages</a><a href="https://github.com/Divyash93/Osteon2D">GitHub</a></div></nav><div class="wrap"><h1 id="using-the-osteon2d-runtimes-a-step-by-step-guide">Using the Osteon2D runtimes: a step-by-step guide</h1><p class="toc"><a href="#one-click-file-gt-export-to-game-engine">One click: File &amp;gt; Export to Game Engine</a> &middot; <a href="#1-export-from-osteon2d">1. Export from Osteon2D</a> &middot; <a href="#2-godot-4">2. Godot 4</a> &middot; <a href="#3-unity">3. Unity</a> &middot; <a href="#state-machines">State machines</a> &middot; <a href="#layers-masks-and-blends">Layers, masks and blends</a> &middot; <a href="#physics">Physics</a> &middot; <a href="#ragdoll">Ragdoll</a> &middot; <a href="#root-motion">Root motion</a> &middot; <a href="#hitboxes-and-hurtboxes">Hitboxes and hurtboxes</a> &middot; <a href="#4-updating-art-or-animation">4. Updating art or animation</a> &middot; <a href="#5-what-the-runtimes-do-not-support-yet">5. What the runtimes do not support yet</a> &middot; <a href="#6-troubleshooting">6. Troubleshooting</a></p>
 <p>Osteon2D ships runtimes that play your animations inside a game engine, a web page or a C / C++ program. Download them from the <a href="https://github.com/Divyash93/Osteon2D/releases/latest">Releases page</a>:</p>
 <table><tr><th>Engine</th><th>Download</th><th>Status</th></tr><tr><td><b>Godot 4.3+</b></td><td><code>Osteon2D-Godot-&lt;version&gt;.zip</code></td><td>Core checked against the editor's own engine in headless Godot 4.7; the sprite node renders correctly in a real window.</td></tr><tr><td><b>Unity 2021.3+</b></td><td><code>com.osteon2d.runtime-&lt;version&gt;.tgz</code>, or the git URL below</td><td>Core checked against the editor's engine. The Unity components, importers and shaders compile, but <b>have not yet been run inside a real Unity editor</b>. Please report anything that goes wrong.</td></tr><tr><td><b>Web</b> (WebGL, PixiJS 8, Phaser 3)</td><td><code>Osteon2D-Web-&lt;version&gt;.zip</code></td><td>Core checked in Node; pictures checked against the editor in Edge. See the <a href="https://github.com/Divyash93/Osteon2D/blob/main/runtimes/web/README.md">web runtime README</a>.</td></tr><tr><td><b>C / C++</b> (SDL 3, raylib, any engine)</td><td><code>Osteon2D-C-&lt;version&gt;.zip</code></td><td>Core checked against the editor's engine; SDL 3 and raylib pictures checked against the editor. See the <a href="https://github.com/Divyash93/Osteon2D/blob/main/runtimes/c/README.md">C runtime README</a>.</td></tr></table>
 <p>This guide walks through Godot and Unity step by step. The web and C zips each contain examples and a sample character to start from.</p>
@@ -158,6 +158,48 @@ state.setBlendValue(move, 1.4);</code></pre>
 <h2 id="physics">Physics</h2>
 <p>Physics constraints (hair, tails, capes) run in every runtime. In Godot, Unity, the web player, PixiJS and Phaser there is nothing to switch on.</p>
 <ul><li><b>Moving through the world:</b> in Godot and Unity the hair also reacts when the node itself moves. <b>Movement Physics</b> sets how much: 0 turns it off.</li><li><b>Teleports and respawns:</b> call <code>reset_physics()</code> (Godot), <code>ResetPhysics()</code> (Unity), <code>skeleton.resetPhysics()</code> (web) or <code>osteon_skeleton_reset_physics(sk)</code> (C) so that the hair does not whip across the screen.</li><li><b>Your own loop:</b> with <code>osteon.js</code> or <code>osteon.h</code> alone, call <code>skeleton.update(dt)</code> / <code>osteon_skeleton_update(sk, dt)</code> each frame. Without it physics stands still.</li></ul>
+<hr>
+<h2 id="ragdoll">Ragdoll</h2>
+<p class="warn">Not in the download yet: this comes with the next version.</p>
+<p>A ragdoll made in <b>Window &gt; Ragdoll</b> is exported as <code>name.ragdoll.json</code>. The runtimes bring their own small simulation, so a fall looks the same in every engine and needs no physics bodies on the bones. The character lands on your level, keeps its speed, and gets up again.</p>
+<p><b>Godot:</b> set <b>Ragdoll Path</b> on the <code>Osteon2DSprite</code> (Export to Game Engine does it for you) and <b>Ragdoll Collision Mask</b> to the layers of your level.</p>
+<pre><code class="lang-gdscript">func die() -&gt; void:
+    $Hero.start_ragdoll(velocity)              # keeps the speed it had
+    await $Hero.ragdoll_rested                 # it lies still
+
+func stand_up() -&gt; void:
+    global_position.x = $Hero.get_ragdoll_position().x   # get up where it lies
+    $Hero.play(&quot;idle&quot;)
+    $Hero.get_up(0.4)
+
+func hurt(from: Vector2) -&gt; void:
+    $Hero.hit(&quot;chest&quot;, (global_position - from).normalized() * 600)   # knocked, then springs back</code></pre>
+<p>Also: <code>start_ragdoll_part(&quot;arm&quot;)</code>, <code>stop_ragdoll()</code>, <code>grab_ragdoll(point)</code>, <code>move_ragdoll_grab(point)</code>, <code>release_ragdoll()</code>, <code>is_ragdoll_active()</code> and the signal <code>ragdoll_ended</code>. The physics bodies the sprite sits under (your <code>CharacterBody2D</code>) are left out of the collision. Stop moving that body yourself while the ragdoll runs.</p>
+<p><b>Unity:</b> set <b>Ragdoll Json</b> on the Skeleton Data asset and add an <b>Osteon Ragdoll</b> component next to the Skeleton Animation (Export to Game Engine does both for a new prefab). It lands on 2D colliders.</p>
+<pre><code class="lang-csharp">var ragdoll = GetComponent&lt;OsteonRagdoll&gt;();
+ragdoll.StartRagdoll(body.velocity);
+ragdoll.Rested += () =&gt; Debug.Log(&quot;lies still&quot;);
+ragdoll.Hit(&quot;chest&quot;, new Vector2(6, 2));       // knocked, then springs back
+transform.position = new Vector3(ragdoll.BodyPosition.x, transform.position.y, 0);
+ragdoll.GetUp(0.4f);</code></pre>
+<p><b>Web</b> (<code>Player</code>, PixiJS and Phaser): everything is in skeleton units, y up.</p>
+<pre><code class="lang-js">const ragdoll = player.setRagdoll(await (await fetch(&quot;hero.ragdoll.json&quot;)).text(), [
+  { type: &quot;ground&quot;, x: 0, y: 0, nx: 0, ny: 1 },            // a floor: a point and which way is out
+  { type: &quot;box&quot;, x: 400, y: 50, w: 200, h: 100, angle: 0 },
+]);
+ragdoll.start(player.skeleton, 300, 200);
+ragdoll.hit(player.skeleton, &quot;chest&quot;, 600, 100);
+ragdoll.getUp(0.4);</code></pre>
+<p><b>C / C++:</b> call the update after the animation is applied and before the world transforms.</p>
+<pre><code class="lang-c">osteon_ragdoll_data* settings = osteon_ragdoll_data_load_file(&quot;hero.ragdoll.json&quot;, error, sizeof error);
+osteon_ragdoll* rag = osteon_ragdoll_create(data, settings);
+osteon_ragdoll_start(rag, skeleton, 300, 200);
+/* every frame */
+osteon_animation_state_apply(state, skeleton);
+osteon_ragdoll_update(rag, skeleton, dt);
+osteon_skeleton_update_world_transform(skeleton);</code></pre>
+<p>Your own loop in C# or JavaScript works the same way: apply, <code>ragdoll.update(skeleton, dt)</code>, then the world transforms.</p>
+<ul><li><b>Slopes and moving things:</b> in <code>osteon.js</code> and <code>osteon.h</code>, give the ragdoll a <code>collide</code> function that asks your game what is near a point. Godot and Unity already do this.</li><li><b>Footsteps in a fall:</b> while the body is only limp the animation waits, so its events do not fire. In your own loop, skip the animation update while <code>limp</code> is true.</li><li><b>Muscles:</b> <code>strength</code> from 0 (limp) to 1 (stiff) overrides the values from the editor. Lower it over a second for a character that slowly loses its strength.</li><li><b>Limits:</b> the parts of one character do not collide with each other, and a ragdoll does not push the game's own physics bodies.</li></ul>
 <hr>
 <h2 id="root-motion">Root motion</h2>
 <p>A walk or run whose hips (or root) move forward can play in place while your game moves the object by the same amount, so the feet do not slide. The runtimes read the bone's travel from its translate keys in the exported animation, so this works with every animation, made in place or not. Call the helper every frame after the animation is applied: it keeps the bone in place and returns how far it moved.</p>

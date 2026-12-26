@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Ragdolls made in Osteon2D (`<name>.ragdoll.json`): the `OsteonRagdoll` component with `StartRagdoll`, `StartPart`, `Hit`, `GetUp`, `Grab`, `Rested` and `Ended`. Bodies land on 2D colliders.
+- `BeforeWorldTransform` event and `holdAnimation` on `OsteonSkeletonAnimation`.
 
 ## [0.3.3] - 2026-12-24
 - No changes in the runtime; the version follows the editor.

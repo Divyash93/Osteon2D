@@ -33,6 +33,7 @@ All the runtimes were **written independently for Osteon2D** from the public doc
 | Events (int, float, string) with callbacks / signals | yes | yes | yes (`onEvent`) | yes (`on_event`) |
 | "Animation finished" callback | yes | yes | yes (`onComplete`) | yes (`on_complete`) |
 | Physics constraints | yes | yes | yes | yes |
+| Ragdoll made in the editor (`.ragdoll.json`): fall, limp parts, hits, get up | yes (2D colliders) | yes (2D physics bodies) | yes (planes, boxes, circles or your own function) | yes (planes, boxes, circles or your own function) |
 | Clipping | yes | yes | yes | yes |
 | Blend modes (normal, additive, multiply, screen) | yes (all four) | yes (screen drawn as additive) | yes (all four) | yes (all four) |
 | Tint black (two colour) | yes (shader `Osteon2D/Tint Black`) | not yet | not yet | not yet |
@@ -53,6 +54,7 @@ All the runtimes were **written independently for Osteon2D** from the public doc
 | GDScript core vs C++ engine | `runtimes\tests\run_godot_test.bat <godot console exe>` | the same suites, 0 mismatches (Godot 4.7.2 headless) |
 | JavaScript core vs C++ engine | `node runtimes\web\tests\test_core.mjs <skeleton> <golden.json>` | the same suites, 0 mismatches (Node 26) |
 | Motion: crossfade chains, masks, additive, blends, physics, state machines | part of `check_runtimes.ps1` (`runtimes/tests/motion_rig`) | every runtime plays 50 scenarios frame by frame like the C++ engine: 92 090 to 115 226 checks each, 0 mismatches |
+| Ragdoll: falls, throws, hits, limp parts, muscles, getting up | part of `check_runtimes.ps1` (`runtimes/tests/motion_rig/ragdoll_scripts.json`) | every runtime plays 15 scenarios frame by frame like the C++ engine: 176 484 to 316 678 checks each, 0 mismatches |
 | Unity layer | `runtimes\tests\run_unity_compile_check.bat` | compiles against stand-ins for the Unity APIs it uses. This catches type errors only. |
 | Everything at once | `runtimes\tests\check_runtimes.ps1 -Godot <godot console exe>` | rebuilds the reference poses from the current engine for three rigs (the sample rig, `samples/spine_check/rich.json` and the picture test character), runs the C#, JavaScript and GDScript checks on each, then the picture checks below |
 | Pictures: Godot vs editor | part of `check_runtimes.ps1` (needs a graphics card) | `Osteon.exe --render` and the Godot runtime draw the same 6 frames of `runtimes/tests/picture_rig` (regions, a weighted mesh, IK, tint, image swaps, a draw-order change); at most 0.5% of the solid pixels and 1% of the covered area may differ. Measured: 0.11–0.32% and 0.02–0.05% |

@@ -327,6 +327,74 @@ Physics constraints (hair, tails, capes) run in every runtime. In Godot, Unity, 
 
 ---
 
+## Ragdoll
+
+> Not in the download yet: this comes with the next version.
+
+A ragdoll made in **Window > Ragdoll** is exported as `name.ragdoll.json`. The runtimes bring their own small simulation, so a fall looks the same in every engine and needs no physics bodies on the bones. The character lands on your level, keeps its speed, and gets up again.
+
+**Godot:** set **Ragdoll Path** on the `Osteon2DSprite` (Export to Game Engine does it for you) and **Ragdoll Collision Mask** to the layers of your level.
+
+```gdscript
+func die() -> void:
+    $Hero.start_ragdoll(velocity)              # keeps the speed it had
+    await $Hero.ragdoll_rested                 # it lies still
+
+func stand_up() -> void:
+    global_position.x = $Hero.get_ragdoll_position().x   # get up where it lies
+    $Hero.play("idle")
+    $Hero.get_up(0.4)
+
+func hurt(from: Vector2) -> void:
+    $Hero.hit("chest", (global_position - from).normalized() * 600)   # knocked, then springs back
+```
+
+Also: `start_ragdoll_part("arm")`, `stop_ragdoll()`, `grab_ragdoll(point)`, `move_ragdoll_grab(point)`, `release_ragdoll()`, `is_ragdoll_active()` and the signal `ragdoll_ended`. The physics bodies the sprite sits under (your `CharacterBody2D`) are left out of the collision. Stop moving that body yourself while the ragdoll runs.
+
+**Unity:** set **Ragdoll Json** on the Skeleton Data asset and add an **Osteon Ragdoll** component next to the Skeleton Animation (Export to Game Engine does both for a new prefab). It lands on 2D colliders.
+
+```csharp
+var ragdoll = GetComponent<OsteonRagdoll>();
+ragdoll.StartRagdoll(body.velocity);
+ragdoll.Rested += () => Debug.Log("lies still");
+ragdoll.Hit("chest", new Vector2(6, 2));       // knocked, then springs back
+transform.position = new Vector3(ragdoll.BodyPosition.x, transform.position.y, 0);
+ragdoll.GetUp(0.4f);
+```
+
+**Web** (`Player`, PixiJS and Phaser): everything is in skeleton units, y up.
+
+```js
+const ragdoll = player.setRagdoll(await (await fetch("hero.ragdoll.json")).text(), [
+  { type: "ground", x: 0, y: 0, nx: 0, ny: 1 },            // a floor: a point and which way is out
+  { type: "box", x: 400, y: 50, w: 200, h: 100, angle: 0 },
+]);
+ragdoll.start(player.skeleton, 300, 200);
+ragdoll.hit(player.skeleton, "chest", 600, 100);
+ragdoll.getUp(0.4);
+```
+
+**C / C++:** call the update after the animation is applied and before the world transforms.
+
+```c
+osteon_ragdoll_data* settings = osteon_ragdoll_data_load_file("hero.ragdoll.json", error, sizeof error);
+osteon_ragdoll* rag = osteon_ragdoll_create(data, settings);
+osteon_ragdoll_start(rag, skeleton, 300, 200);
+/* every frame */
+osteon_animation_state_apply(state, skeleton);
+osteon_ragdoll_update(rag, skeleton, dt);
+osteon_skeleton_update_world_transform(skeleton);
+```
+
+Your own loop in C# or JavaScript works the same way: apply, `ragdoll.update(skeleton, dt)`, then the world transforms.
+
+- **Slopes and moving things:** in `osteon.js` and `osteon.h`, give the ragdoll a `collide` function that asks your game what is near a point. Godot and Unity already do this.
+- **Footsteps in a fall:** while the body is only limp the animation waits, so its events do not fire. In your own loop, skip the animation update while `limp` is true.
+- **Muscles:** `strength` from 0 (limp) to 1 (stiff) overrides the values from the editor. Lower it over a second for a character that slowly loses its strength.
+- **Limits:** the parts of one character do not collide with each other, and a ragdoll does not push the game's own physics bodies.
+
+---
+
 ## Root motion
 
 A walk or run whose hips (or root) move forward can play in place while your game moves the object by the same amount, so the feet do not slide. The runtimes read the bone's travel from its translate keys in the exported animation, so this works with every animation, made in place or not. Call the helper every frame after the animation is applied: it keeps the bone in place and returns how far it moved.

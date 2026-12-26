@@ -1,10 +1,11 @@
-/* Plays the scenarios of motion_rig/scripts.json (crossfades, layers, masks, blends, state machines, physics) and checks every
+/* Plays the scenarios of motion_rig/scripts.json (crossfades, layers, masks, blends, state machines, physics, ragdolls) and checks every
  * sampled pose, event and state against the C++ engine.
  *   test_motion <skeleton.json> <golden.json>
  * Same checks and tolerance as runtimes/web/tests/test_motion.mjs. */
 #define OSTEON_IMPLEMENTATION
 #include "../osteon.h"
 
+static double tolerance = 5e-3;
 static int checks = 0, failures = 0, completed = 0;
 static char at[256], events[4096], expected[4096], entered[128];
 
@@ -13,7 +14,7 @@ static void fail(const char* what, int i, int k, double expect, double got) {
 }
 static void near_to(const char* what, int i, int k, double expect, double got) {
     checks++;
-    if (!(fabs(expect - got) <= 5e-3 + 2e-4 * fabs(expect))) fail(what, i, k, expect, got);
+    if (!(fabs(expect - got) <= tolerance + 2e-4 * fabs(expect))) fail(what, i, k, expect, got);
 }
 static void same(const char* what, const char* expect, const char* got) {
     checks++;
@@ -52,6 +53,26 @@ static void write_json(const osteon__jv* v, char** out) {
     *out = o;
 }
 
+static osteon_ragdoll* load_ragdoll(const osteon_skeleton_data* data, const osteon__jv* j, osteon_ragdoll_collider* colliders) {
+    char *text = (char*)malloc(1 << 16), *o = text, err[256]; const osteon__jv* list = osteon__jget(j, "colliders"); int i;
+    osteon_ragdoll_data* settings; osteon_ragdoll* rag;
+    write_json(osteon__jget(j, "ragdoll"), &o);
+    settings = osteon_ragdoll_data_load_json(text, (size_t)(o - text), err, sizeof err);
+    free(text);
+    if (!settings) { printf("  ERROR %s\n", err); failures++; return NULL; }
+    rag = osteon_ragdoll_create(data, settings);
+    osteon_ragdoll_data_free(settings);
+    for (i = 0; list && i < list->n && i < 8; i++) {
+        const osteon__jv* c = &list->items[i]; const char* type = osteon__jstr(c, "type", "ground"); osteon_ragdoll_collider* k = &colliders[i];
+        k->type = !strcmp(type, "box") ? OSTEON_COLLIDER_BOX : !strcmp(type, "circle") ? OSTEON_COLLIDER_CIRCLE : OSTEON_COLLIDER_GROUND;
+        k->x = osteon__jnum(c, "x", 0); k->y = osteon__jnum(c, "y", 0); k->nx = osteon__jnum(c, "nx", 0); k->ny = osteon__jnum(c, "ny", 1);
+        k->w = osteon__jnum(c, "w", 0); k->h = osteon__jnum(c, "h", 0); k->angle = osteon__jnum(c, "angle", 0);
+        rag->colliders_count = i + 1;
+    }
+    rag->colliders = colliders;
+    return rag;
+}
+
 static void check_pose(const osteon_skeleton* sk, const osteon__jv* pose) {
     const osteon__jv *bones = osteon__jget(pose, "bones"), *order = osteon__jget(pose, "drawOrder"), *slots = osteon__jget(pose, "slots");
     int i, k;
@@ -84,11 +105,14 @@ static void play(const osteon_skeleton_data* data, const osteon__jv* g) {
     osteon_skeleton* sk = osteon_skeleton_create(data);
     osteon_animation_state* st = osteon_animation_state_create(data);
     osteon_state_machine* machine = NULL; osteon_state_machine_runner* runner = NULL;
+    osteon_ragdoll* rag = NULL; osteon_ragdoll_collider colliders[8];
     int si, frame = 0, before = failures, i;
     char err[256];
     st->default_mix = osteon__jnum(j, "mix", 0.2f);
     st->on_event = on_event; st->on_complete = on_complete;
     events[0] = entered[0] = 0;
+    tolerance = osteon__jnum(j, "tolerance", 5e-3f);
+    if (osteon__jget(j, "ragdoll") && !(rag = load_ragdoll(data, j, colliders))) goto done;
     if (mj) {
         char *text = (char*)malloc(1 << 16), *o = text;
         write_json(mj, &o);
@@ -125,9 +149,24 @@ static void play(const osteon_skeleton_data* data, const osteon__jv* g) {
                 osteon_skeleton_update(sk, dt);
                 osteon_skeleton_set_to_setup_pose(sk);
                 osteon_animation_state_apply(st, sk);
+                if (rag) osteon_ragdoll_update(rag, sk, dt);
                 osteon_skeleton_update_world_transform(sk);
             }
-        } else if (!strcmp(op, "sample")) {
+        } else if (!strcmp(op, "place")) { sk->x = (float)num(s, 1); sk->y = (float)num(s, 2); sk->scale_x = (float)num(s, 3); sk->scale_y = (float)num(s, 4); }
+        else if (!strcmp(op, "ragStart")) osteon_ragdoll_start(rag, sk, (float)num(s, 1), (float)num(s, 2));
+        else if (!strcmp(op, "ragPart")) osteon_ragdoll_start_part(rag, sk, str(s, 1));
+        else if (!strcmp(op, "ragHit")) osteon_ragdoll_hit(rag, sk, str(s, 1), (float)num(s, 2), (float)num(s, 3), 0.25f, 0.35f, 0.3f);
+        else if (!strcmp(op, "ragGetUp")) osteon_ragdoll_get_up(rag, (float)num(s, 1));
+        else if (!strcmp(op, "ragStop")) osteon_ragdoll_stop(rag, (float)num(s, 1));
+        else if (!strcmp(op, "ragPush")) osteon_ragdoll_push(rag, osteon_ragdoll_body_for(rag, str(s, 1)), (float)num(s, 2), (float)num(s, 3));
+        else if (!strcmp(op, "ragPushAt")) osteon_ragdoll_push_at(rag, osteon_ragdoll_body_for(rag, str(s, 1)), (float)num(s, 2), (float)num(s, 3), (float)num(s, 4), (float)num(s, 5));
+        else if (!strcmp(op, "ragGrab")) osteon_ragdoll_grab(rag, osteon_ragdoll_body_for(rag, str(s, 1)), (float)num(s, 2), (float)num(s, 3));
+        else if (!strcmp(op, "ragMoveGrab")) osteon_ragdoll_move_grab(rag, (float)num(s, 1), (float)num(s, 2));
+        else if (!strcmp(op, "ragRelease")) osteon_ragdoll_release(rag);
+        else if (!strcmp(op, "ragStrength")) rag->strength = (float)num(s, 1);
+        else if (!strcmp(op, "ragGravity")) { rag->gravity_scale = (float)num(s, 1); rag->gravity_x = (float)num(s, 2); rag->gravity_y = (float)num(s, 3); }
+        else if (!strcmp(op, "ragTranslate")) osteon_ragdoll_translate(rag, (float)num(s, 1), (float)num(s, 2));
+        else if (!strcmp(op, "sample")) {
             const osteon__jv *f = &frames->items[frame], *ev = osteon__jget(f, "events");
             size_t n = 0;
             snprintf(at, sizeof at, "%s frame %d", osteon__jstr(g, "name", ""), frame++);
@@ -137,11 +176,17 @@ static void play(const osteon_skeleton_data* data, const osteon__jv* g) {
             for (i = 0; ev && i < ev->n; i++) n += (size_t)snprintf(expected + n, sizeof expected - n, "%s,", ev->items[i].str);
             same("events", expected, events);
             events[0] = 0;
+            if (rag) {
+                const osteon__jv* want = osteon__jget(f, "ragdoll");
+                near_to("ragdoll", 0, 0, want->items[0].num, rag->active); near_to("ragdoll", 0, 1, want->items[1].num, rag->full);
+                near_to("ragdoll", 0, 2, want->items[2].num, rag->resting); near_to("ragdoll", 0, 3, want->items[3].num, osteon_ragdoll_body_at(rag, sk->x + 20, sk->y + 60, 40));
+            }
             check_pose(sk, osteon__jget(f, "pose"));
         } else { printf("  ERROR unknown step %s\n", op); failures++; }
     }
 done:
     if (failures > before) printf("FAIL %s\n", osteon__jstr(g, "name", ""));
+    osteon_ragdoll_free(rag);
     osteon_state_machine_runner_free(runner); osteon_state_machine_free(machine);
     osteon_animation_state_free(st); osteon_skeleton_free(sk);
 }

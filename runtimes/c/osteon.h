@@ -167,6 +167,9 @@ typedef struct osteon_physics_state {
     double last_time;
 } osteon_physics_state;
 
+/* Where something else (a ragdoll) puts a bone: its world matrix, and with placed its world position too. */
+typedef struct osteon_bone_override { int on, placed; float a, b, c, d, x, y; } osteon_bone_override;
+
 typedef struct osteon_skeleton {
     const osteon_skeleton_data* data;
     osteon_bone* bones; int bones_count;
@@ -176,6 +179,7 @@ typedef struct osteon_skeleton {
     double time; /* the clock physics constraints run on; osteon_skeleton_update moves it */
     int skin; float x, y, scale_x, scale_y; osteon_color color;
     int* cache_; int cache_count_, cache_capacity_;
+    osteon_bone_override* overrides; /* one per bone, or NULL; not owned by the skeleton */
 } osteon_skeleton;
 
 osteon_skeleton* osteon_skeleton_create(const osteon_skeleton_data* data);
@@ -325,6 +329,76 @@ int osteon_state_machine_runner_set_number(osteon_state_machine_runner* runner, 
 int osteon_state_machine_runner_set_trigger(osteon_state_machine_runner* runner, const char* name);
 float osteon_state_machine_runner_value(const osteon_state_machine_runner* runner, const char* name);
 void osteon_state_machine_runner_update(osteon_state_machine_runner* runner, float delta, osteon_animation_state* state);
+
+/* ------------------------------------------------------------------ ragdoll (<name>.ragdoll.json) */
+
+enum { OSTEON_RAGDOLL_CAPSULE, OSTEON_RAGDOLL_BOX, OSTEON_RAGDOLL_CIRCLE };
+typedef struct osteon_ragdoll_body {
+    char bone[128]; int shape; float x, y, rotation, length, width, mass, friction, bounce, strength; int limited; float min, max;
+} osteon_ragdoll_body;
+typedef struct osteon_ragdoll_data { float gravity, air_drag, joint_damping; int substeps; osteon_ragdoll_body* bodies; int bodies_count; } osteon_ragdoll_data;
+
+/* Loads the settings Osteon exports as <name>.ragdoll.json. Returns NULL on failure and writes the reason to error (may be NULL). */
+osteon_ragdoll_data* osteon_ragdoll_data_load_json(const char* json, size_t length, char* error, size_t error_size);
+osteon_ragdoll_data* osteon_ragdoll_data_load_file(const char* path, char* error, size_t error_size);
+void osteon_ragdoll_data_free(osteon_ragdoll_data* data);
+
+/* Something solid, in the skeleton's world space (y up). Ground: everything on the far side of the line through (x, y) that
+ * faces (nx, ny). Box: centre, size and turn in degrees. Circle: centre and radius (w). */
+enum { OSTEON_COLLIDER_GROUND, OSTEON_COLLIDER_BOX, OSTEON_COLLIDER_CIRCLE };
+typedef struct osteon_ragdoll_collider { int type; float x, y, nx, ny, w, h, angle; } osteon_ragdoll_collider;
+/* Asks the game what is within radius of a point (world space): write the surface facing it (nx * x + ny * y = d) and return 1, or
+ * return 0. Called once per point and step. */
+typedef int (*osteon_ragdoll_collide)(int body, double x, double y, double radius, double* nx, double* ny, double* d, void* user_data);
+
+struct osteon__rag_part; struct osteon__rag_point;
+/* Turns a posed skeleton into falling body parts and back: the same small solver as in the Osteon editor and every other
+ * runtime (fixed steps, no physics engine), so a fall looks the same everywhere.
+ *     osteon_ragdoll* rag = osteon_ragdoll_create(data, settings);
+ *     osteon_ragdoll_collider ground = {OSTEON_COLLIDER_GROUND, 0, 0, 0, 1, 0, 0, 0}; rag->colliders = &ground; rag->colliders_count = 1;
+ *     osteon_ragdoll_start(rag, sk, 0, 0);
+ *     every frame: ... osteon_animation_state_apply(state, sk); osteon_ragdoll_update(rag, sk, dt); osteon_skeleton_update_world_transform(sk);
+ *     osteon_ragdoll_get_up(rag, 0.4f); */
+typedef struct osteon_ragdoll {
+    const osteon_ragdoll_collider* colliders; int colliders_count; /* yours */
+    osteon_ragdoll_collide collide; void* user_data;
+    float strength;      /* muscles of all parts: -1 as set for each part (the default), else 0 limp .. 1 stiff */
+    float gravity_scale; /* 1 */
+    float gravity_x, gravity_y; /* 0, -1: which way is down, for a character that is turned */
+    int active, full, resting; float weight; int bodies_count; /* read these: is it on, is the whole body loose, does it lie still */
+    const osteon_skeleton_data* data_; struct osteon__rag_part* parts_; struct osteon__rag_point* points_; int points_count_, bones_count_; int* part_of_bone_;
+    osteon_bone_override* shown_;
+    double gravity_, air_, damping_, unit_, grid_; int substeps_, frozen_;
+    double rest_, settle_, clock_, mix_, rate_, hold_, fade_, hit_strength_, sc_x_, sc_y_, off_x_, off_y_;
+    float last_strength_, last_gravity_; int grab_; double grab_x_, grab_y_, grab_tx_, grab_ty_;
+} osteon_ragdoll;
+
+osteon_ragdoll* osteon_ragdoll_create(const osteon_skeleton_data* data, const osteon_ragdoll_data* settings);
+/* Free it before the skeleton is posed again, or stop it first: a running ragdoll owns sk->overrides. */
+void osteon_ragdoll_free(osteon_ragdoll* rag);
+/* The whole body goes limp from the pose sk shows, moving at (vx, vy) units per second. */
+void osteon_ragdoll_start(osteon_ragdoll* rag, osteon_skeleton* sk, float vx, float vy);
+/* One part and everything below it goes limp; the rest stays animated. */
+int osteon_ragdoll_start_part(osteon_ragdoll* rag, osteon_skeleton* sk, const char* bone);
+/* Hit reaction: knocks a part and lets the body above the hips spring back. Usual values: duration 0.25, blend 0.35, stiffness 0.3. */
+int osteon_ragdoll_hit(osteon_ragdoll* rag, osteon_skeleton* sk, const char* bone, float vx, float vy, float duration, float blend, float stiffness);
+void osteon_ragdoll_get_up(osteon_ragdoll* rag, float duration); /* freezes the fallen pose and blends it into the animation */
+void osteon_ragdoll_stop(osteon_ragdoll* rag, float duration);   /* blends while the simulation goes on (0: at once) */
+void osteon_ragdoll_push(osteon_ragdoll* rag, int body, float vx, float vy);
+void osteon_ragdoll_push_at(osteon_ragdoll* rag, int body, float px, float py, float vx, float vy);
+void osteon_ragdoll_grab(osteon_ragdoll* rag, int body, float x, float y);
+void osteon_ragdoll_move_grab(osteon_ragdoll* rag, float x, float y);
+void osteon_ragdoll_release(osteon_ragdoll* rag);
+void osteon_ragdoll_translate(osteon_ragdoll* rag, float dx, float dy); /* the character moved in the world: the parts stay where they are */
+void osteon_ragdoll_wake(osteon_ragdoll* rag);                          /* call it when solid things changed */
+/* Only limp: the animation shows nowhere, so it can wait (skip osteon_animation_state_update and no footsteps are heard). */
+int osteon_ragdoll_limp(const osteon_ragdoll* rag);
+int osteon_ragdoll_body_for(const osteon_ragdoll* rag, const char* bone); /* the part at or above a bone, or -1 */
+int osteon_ragdoll_body_at(const osteon_ragdoll* rag, float x, float y, float slop);
+int osteon_ragdoll_body_bone(const osteon_ragdoll* rag, int body);
+void osteon_ragdoll_body_transform(const osteon_ragdoll* rag, int body, float* x, float* y, float* degrees);
+/* After the animation was applied and before osteon_skeleton_update_world_transform. */
+void osteon_ragdoll_update(osteon_ragdoll* rag, osteon_skeleton* sk, float delta);
 
 /* ------------------------------------------------------------------ atlas */
 
@@ -1864,7 +1938,14 @@ static void osteon__apply_physics(osteon_skeleton* sk, int index) {
     osteon__update_applied_transform(sk, bone);
 }
 
-void osteon_skeleton_update_world_transform(osteon_skeleton* sk) {
+static int osteon__moved(const osteon_skeleton* sk, const int* list, int count) {
+    int i;
+    if (sk->overrides) for (i = 0; i < count; i++) if (sk->overrides[list[i]].on) return 1;
+    return 0;
+}
+
+/* Every bone's world matrix. Without run_physics, physics constraints do not run and move nothing. */
+static void osteon__pose_bones(osteon_skeleton* sk, int run_physics) {
     int i;
     for (i = 0; i < sk->bones_count; i++) {
         osteon_bone* b = &sk->bones[i];
@@ -1872,12 +1953,22 @@ void osteon_skeleton_update_world_transform(osteon_skeleton* sk) {
     }
     for (i = 0; i < sk->cache_count_; i++) {
         int type = sk->cache_[i * 2], idx = sk->cache_[i * 2 + 1];
-        if (type == OSTEON__CACHE_BONE) { osteon_bone* b = &sk->bones[idx]; osteon__update_bone(sk, b, b->x, b->y, b->rotation, b->scale_x, b->scale_y, b->shear_x, b->shear_y); }
-        else if (type == OSTEON__CACHE_IK) osteon__apply_ik(sk, idx);
-        else if (type == OSTEON__CACHE_PHYSICS) osteon__apply_physics(sk, idx);
-        else osteon__apply_transform(sk, idx);
+        if (type == OSTEON__CACHE_BONE) {
+            osteon_bone* b = &sk->bones[idx]; const osteon_bone_override* o = sk->overrides ? &sk->overrides[idx] : NULL;
+            if (!o || !o->on) osteon__update_bone(sk, b, b->x, b->y, b->rotation, b->scale_x, b->scale_y, b->shear_x, b->shear_y);
+            else {
+                const osteon_bone* p = b->parent >= 0 ? &sk->bones[b->parent] : NULL;
+                b->world_x = o->placed ? o->x : p ? p->a * b->x + p->b * b->y + p->world_x : sk->scale_x * b->x + sk->x;
+                b->world_y = o->placed ? o->y : p ? p->c * b->x + p->d * b->y + p->world_y : sk->scale_y * b->y + sk->y;
+                b->a = o->a; b->b = o->b; b->c = o->c; b->d = o->d;
+            }
+        } else if (type == OSTEON__CACHE_IK) { if (!osteon__moved(sk, sk->data->ik[idx].bones, sk->data->ik[idx].bones_count)) osteon__apply_ik(sk, idx); }
+        else if (type == OSTEON__CACHE_PHYSICS) { if (run_physics && !osteon__moved(sk, &sk->data->physics[idx].bone, 1)) osteon__apply_physics(sk, idx); }
+        else if (!osteon__moved(sk, sk->data->transforms[idx].bones, sk->data->transforms[idx].bones_count)) osteon__apply_transform(sk, idx);
     }
 }
+
+void osteon_skeleton_update_world_transform(osteon_skeleton* sk) { osteon__pose_bones(sk, 1); }
 
 osteon_attachment* osteon_skeleton_attachment_for(const osteon_skeleton* sk, const osteon_slot* slot) {
     return osteon_skeleton_data_find_attachment(sk->data, sk->skin, slot->index, slot->attachment);
@@ -3015,6 +3106,607 @@ void osteon_state_machine_runner_update(osteon_state_machine_runner* r, float de
             return;
         }
     }
+}
+
+/* ---------------------------------------------------------------- ragdoll */
+
+#define OSTEON__RAG_STEP (1.0 / 60)
+#define OSTEON__RAG_RAD (OSTEON__PI / 180.0)
+
+typedef struct osteon__rag_part {
+    int bone, parent; osteon_ragdoll_body set;
+    double ref, sign, lo, hi; int loose; double im, ii, cx, cy, jx, jy, kx, ky, slack_lo, slack_hi;
+    double x, y, a, vx, vy, va, sx, sy, sa, ox, oy, oa, tx, ty, ta, la, lb, lc, ld, bx, by, fa, pull, damp, shown_x, shown_y, shown_a;
+} osteon__rag_part;
+typedef struct osteon__rag_point {
+    int part, planes, fresh, hit[2]; double x, y, r, slack, nx[2], ny[2], d[2], cx[2], cy[2], vn[2];
+} osteon__rag_point;
+
+osteon_ragdoll_data* osteon_ragdoll_data_load_json(const char* json, size_t length, char* error, size_t error_size) {
+    char dummy[8];
+    osteon__jp jp; osteon__jv root; osteon_ragdoll_data* r; const osteon__jv* list; int i;
+    if (!error) { error = dummy; error_size = sizeof dummy; }
+    if (error_size) error[0] = 0;
+    jp.p = json; jp.end = json + length; jp.err = NULL;
+    if (length >= 3 && (unsigned char)json[0] == 0xEF && (unsigned char)json[1] == 0xBB && (unsigned char)json[2] == 0xBF) jp.p += 3;
+    if (!osteon__jparse(&jp, &root, 0)) {
+        snprintf(error, error_size, "Invalid JSON (%s) at byte %d", jp.err ? jp.err : "?", (int)(jp.p - json));
+        osteon__jfree(&root);
+        return NULL;
+    }
+    list = osteon__jget(&root, "bodies");
+    if (!osteon__jis_arr(list) || osteon__jint(&root, "osteonRagdoll", 1) > 1) {
+        snprintf(error, error_size, "%s", osteon__jis_arr(list) ? "This ragdoll was made by a newer Osteon2D; update the runtime" : "Not a ragdoll file");
+        osteon__jfree(&root);
+        return NULL;
+    }
+    r = (osteon_ragdoll_data*)calloc(1, sizeof *r);
+    if (r) r->bodies = (osteon_ragdoll_body*)calloc((size_t)(list->n ? list->n : 1), sizeof *r->bodies);
+    if (!r || !r->bodies) { free(r); osteon__jfree(&root); snprintf(error, error_size, "Out of memory"); return NULL; }
+    r->gravity = osteon__jnum(&root, "gravity", 1000); r->air_drag = osteon__jnum(&root, "airDrag", 0.1f);
+    r->joint_damping = osteon__jnum(&root, "jointDamping", 3); r->substeps = osteon__jint(&root, "substeps", 8);
+    for (i = 0; i < list->n; i++) {
+        const osteon__jv* j = &list->items[i]; osteon_ragdoll_body* b = &r->bodies[r->bodies_count++]; const char* shape = osteon__jstr(j, "shape", "capsule");
+        snprintf(b->bone, sizeof b->bone, "%s", osteon__jstr(j, "bone", ""));
+        b->shape = !strcmp(shape, "circle") ? OSTEON_RAGDOLL_CIRCLE : !strcmp(shape, "box") ? OSTEON_RAGDOLL_BOX : OSTEON_RAGDOLL_CAPSULE;
+        b->x = osteon__jnum(j, "x", 0); b->y = osteon__jnum(j, "y", 0); b->rotation = osteon__jnum(j, "rotation", 0);
+        b->length = osteon__jnum(j, "length", 50); b->width = osteon__jnum(j, "width", 20); b->mass = osteon__jnum(j, "mass", 1);
+        b->friction = osteon__jnum(j, "friction", 0.2f); b->bounce = osteon__jnum(j, "bounce", 0.05f); b->strength = osteon__jnum(j, "strength", 0);
+        b->limited = osteon__jbool(j, "limited", 1); b->min = osteon__jnum(j, "min", -45); b->max = osteon__jnum(j, "max", 45);
+    }
+    osteon__jfree(&root);
+    return r;
+}
+
+osteon_ragdoll_data* osteon_ragdoll_data_load_file(const char* path, char* error, size_t error_size) {
+    size_t n; char* text = osteon_read_file(path, &n); osteon_ragdoll_data* r;
+    if (!text) { if (error && error_size) snprintf(error, error_size, "Cannot read %s", path); return NULL; }
+    r = osteon_ragdoll_data_load_json(text, n, error, error_size);
+    free(text);
+    return r;
+}
+
+void osteon_ragdoll_data_free(osteon_ragdoll_data* data) { if (data) { free(data->bodies); free(data); } }
+
+static double osteon__rag_wrap(double a) { return a - 2 * OSTEON__PI * floor((a + OSTEON__PI) / (2 * OSTEON__PI)); }
+static double osteon__rag_snap(double v, double g) { return floor(v * g + 0.381966) / g; } /* not 0.5: round numbers stay off the edge */
+static double osteon__rag_clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+static double osteon__rag_max(double a, double b) { return a > b ? a : b; }
+static double osteon__rag_min(double a, double b) { return a < b ? a : b; }
+static double osteon__rag_len(double x, double y) { return sqrt(x * x + y * y); }
+
+void osteon_ragdoll_wake(osteon_ragdoll* r) { r->resting = 0; r->rest_ = r->settle_ = 0; }
+void osteon_ragdoll_release(osteon_ragdoll* r) { r->grab_ = -1; osteon_ragdoll_wake(r); }
+
+static double osteon__rag_inertia(const osteon_ragdoll_body* s, double mass, double s2) {
+    double len = osteon__rag_max(1e-3, fabs(s->length)), wid = osteon__rag_max(1e-3, fabs(s->width));
+    return osteon__rag_max(s->shape == OSTEON_RAGDOLL_CIRCLE ? mass * wid * wid * s2 / 8 : mass * (len * len + wid * wid) * s2 / 12, 1e-9);
+}
+
+osteon_ragdoll* osteon_ragdoll_create(const osteon_skeleton_data* data, const osteon_ragdoll_data* s) {
+    osteon_ragdoll* r = (osteon_ragdoll*)calloc(1, sizeof *r); osteon_skeleton* setup = osteon_skeleton_create(data);
+    int i, k, nb = data->bones_count, room = s->bodies_count > 0 ? s->bodies_count : 1;
+    if (r) {
+        r->parts_ = (osteon__rag_part*)calloc((size_t)room, sizeof *r->parts_);
+        r->points_ = (osteon__rag_point*)calloc((size_t)room * 8, sizeof *r->points_);
+        r->part_of_bone_ = (int*)malloc(sizeof(int) * (size_t)(nb ? nb : 1));
+        r->shown_ = (osteon_bone_override*)calloc((size_t)(nb ? nb : 1), sizeof *r->shown_);
+    }
+    if (!r || !setup || !r->parts_ || !r->points_ || !r->part_of_bone_ || !r->shown_) { osteon_ragdoll_free(r); osteon_skeleton_free(setup); return NULL; }
+    r->data_ = data; r->bones_count_ = nb;
+    r->strength = r->last_strength_ = -1; r->gravity_scale = r->last_gravity_ = 1; r->gravity_y = -1; r->grab_ = -1; r->hold_ = -1; r->hit_strength_ = -1;
+    r->sc_x_ = r->sc_y_ = 1;
+    r->gravity_ = s->gravity; r->air_ = osteon__rag_max(0, s->air_drag); r->damping_ = osteon__rag_max(0, s->joint_damping);
+    r->substeps_ = s->substeps < 1 ? 1 : s->substeps > 32 ? 32 : s->substeps;
+    for (i = 0; i < nb; i++) {
+        r->part_of_bone_[i] = -1;
+        for (k = 0; k < s->bodies_count; k++) if (!strcmp(s->bodies[k].bone, data->bones[i].name)) {
+            osteon__rag_part* p = &r->parts_[r->bodies_count];
+            if (r->bodies_count >= room) break;
+            p->bone = i; p->parent = -1; p->set = s->bodies[k]; p->sign = 1; p->la = p->ld = 1;
+            r->part_of_bone_[i] = r->bodies_count++;
+            break;
+        }
+    }
+    osteon__pose_bones(setup, 0);
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part* p = &r->parts_[i]; const osteon_bone *b = &setup->bones[p->bone], *q;
+        for (k = data->bones[p->bone].parent; k >= 0 && p->parent < 0; k = data->bones[k].parent) p->parent = r->part_of_bone_[k];
+        if (p->parent >= 0) { q = &setup->bones[r->parts_[p->parent].bone]; p->ref = osteon__rag_snap(osteon__rag_wrap(atan2((double)b->c, (double)b->a) - atan2((double)q->c, (double)q->a)), 1024); }
+        if (b->parent >= 0) { q = &setup->bones[b->parent]; if (q->a * q->d - q->b * q->c < 0) p->sign = -1; } /* in a mirrored limb the angles count the other way */
+        p->lo = osteon__rag_snap(osteon__rag_min(p->set.min, p->set.max) * OSTEON__RAG_RAD, 1024);
+        p->hi = osteon__rag_snap(osteon__rag_max(p->set.min, p->set.max) * OSTEON__RAG_RAD, 1024);
+        r->unit_ += osteon__rag_max(p->set.length, p->set.width) * sqrt(fabs((double)b->a * b->d - (double)b->b * b->c));
+    }
+    r->unit_ = osteon__rag_max(r->unit_, 1e-3);
+    /* Start values are rounded, so languages that calculate with other precisions begin at the very same numbers. */
+    r->grid_ = pow(2, 13 - floor(log(r->unit_) / log(2.0)));
+    r->unit_ = osteon__rag_snap(r->unit_, r->grid_);
+    for (i = 0; i < nb; i++) if (r->part_of_bone_[i] < 0 && data->bones[i].parent >= 0) r->part_of_bone_[i] = r->part_of_bone_[data->bones[i].parent];
+    osteon_skeleton_free(setup);
+    return r;
+}
+
+void osteon_ragdoll_free(osteon_ragdoll* r) { if (r) { free(r->parts_); free(r->points_); free(r->part_of_bone_); free(r->shown_); free(r); } }
+
+/* Mass, centre and round points of a part, from its settings and the bone's animated matrix. */
+static void osteon__rag_shape(osteon_ragdoll* r, int index) {
+    osteon__rag_part* p = &r->parts_[index]; const osteon_ragdoll_body* s = &p->set;
+    double cs = cos(p->ta), sn = sin(p->ta), g = r->grid_;
+    double ma = cs * p->la + sn * p->lc, mb = cs * p->lb + sn * p->ld, mc = cs * p->lc - sn * p->la, md = cs * p->ld - sn * p->lb;
+    double s2 = osteon__rag_snap(fabs(ma * md - mb * mc), 4096), scale = sqrt(s2);
+    double len = osteon__rag_max(1e-3, fabs(s->length)), wid = osteon__rag_max(1e-3, fabs(s->width)), mass = osteon__rag_max(1e-3, s->mass);
+    double rc = cos(s->rotation * OSTEON__RAG_RAD), rs = sin(s->rotation * OSTEON__RAG_RAD), radius = osteon__rag_min(wid, len) / 2, half = len / 2 - radius;
+    int k, n = half < 1e-3 ? 1 : (int)osteon__rag_clamp(1 + ceil(half / radius - 1e-3), 2, 4);
+    p->cx = osteon__rag_snap(ma * s->x + mb * s->y, g); p->cy = osteon__rag_snap(mc * s->x + md * s->y, g);
+    p->tx = p->bx + cs * p->cx - sn * p->cy; p->ty = p->by + sn * p->cx + cs * p->cy;
+    p->im = p->loose ? 1 / mass : 0;
+    p->ii = p->loose ? 1 / osteon__rag_inertia(s, mass, s2) : 0;
+    if (s->shape == OSTEON_RAGDOLL_CIRCLE) n = 1; else if (s->shape == OSTEON_RAGDOLL_BOX) n = 9;
+    for (k = 0; k < n; k++) {
+        double along = n == 1 ? 0 : -half + 2 * half * k / (n - 1), across = 0, round = radius, lx, ly; osteon__rag_point* pt;
+        if (s->shape == OSTEON_RAGDOLL_CIRCLE) round = wid / 2;
+        else if (s->shape == OSTEON_RAGDOLL_BOX) { if (k == 4) continue; along = (k % 3 - 1) * len / 2; across = (k / 3 - 1) * wid / 2; round = 0; }
+        lx = rc * along - rs * across; ly = rs * along + rc * across;
+        pt = &r->points_[r->points_count_++];
+        memset(pt, 0, sizeof *pt);
+        pt->part = index; pt->fresh = 1;
+        pt->x = osteon__rag_snap(ma * lx + mb * ly, g); pt->y = osteon__rag_snap(mc * lx + md * ly, g); pt->r = osteon__rag_snap(round * scale, g);
+    }
+}
+
+/* Where the animation has every part. Physics constraints do not run: they follow the pose that is shown. */
+static void osteon__rag_read_pose(osteon_ragdoll* r, osteon_skeleton* sk) {
+    osteon_bone_override* was = sk->overrides; int i, moved = 0;
+    sk->overrides = NULL;
+    osteon__pose_bones(sk, 0);
+    sk->overrides = was;
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part* p = &r->parts_[i]; const osteon_bone* b = &sk->bones[p->bone]; double turn, cs, sn;
+        p->la = b->a / r->sc_x_; p->lb = b->b / r->sc_x_; p->lc = b->c / r->sc_y_; p->ld = b->d / r->sc_y_;
+        p->bx = (b->world_x - r->off_x_) / r->sc_x_; p->by = (b->world_y - r->off_y_) / r->sc_y_;
+        turn = osteon__rag_wrap(atan2(p->lc, p->la) - p->ta);
+        p->ta += turn;
+        if (fabs(turn) > 1e-3) moved = 1;
+        cs = cos(p->ta); sn = sin(p->ta);
+        p->tx = p->bx + cs * p->cx - sn * p->cy; p->ty = p->by + sn * p->cx + cs * p->cy;
+    }
+    if (moved) osteon_ragdoll_wake(r);
+}
+
+static void osteon__rag_place(osteon_ragdoll* r, const osteon_skeleton* sk) {
+    r->sc_x_ = fabs(sk->scale_x) > 1e-6 ? sk->scale_x : 1; r->sc_y_ = fabs(sk->scale_y) > 1e-6 ? sk->scale_y : 1;
+    r->off_x_ = sk->x; r->off_y_ = sk->y;
+}
+
+/* Whole turns: the joint's angle starts inside its limits when it can. */
+static double osteon__rag_near(const osteon__rag_part* p, double angle, double parent_angle) {
+    double middle = p->set.limited ? (p->lo + p->hi) / 2 : 0;
+    return parent_angle + p->ref + p->sign * (middle + osteon__rag_wrap(p->sign * (angle - parent_angle - p->ref) - middle));
+}
+
+/* Reads the pose that is shown and makes it the state of every part that is not already simulated. */
+static void osteon__rag_begin(osteon_ragdoll* r, osteon_skeleton* sk) {
+    int i, go = r->active && !r->frozen_ && r->mix_ >= 1; double g; /* go: it goes on where it is */
+    osteon__rag_place(r, sk);
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part* p = &r->parts_[i]; const osteon_bone* b = &sk->bones[p->bone];
+        p->shown_x = (b->world_x - r->off_x_) / r->sc_x_; p->shown_y = (b->world_y - r->off_y_) / r->sc_y_;
+        p->shown_a = atan2(b->c / r->sc_y_, b->a / r->sc_x_);
+        if (!r->active) p->loose = 0;
+    }
+    osteon__rag_read_pose(r, sk);
+    r->points_count_ = 0;
+    g = r->grid_;
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part *p = &r->parts_[i], *q = p->parent >= 0 ? &r->parts_[p->parent] : NULL; double cs, sn;
+        if (!go) p->ta = q ? osteon__rag_near(p, p->ta, q->ta) : osteon__rag_wrap(p->ta);
+        osteon__rag_shape(r, i);
+        if (go && p->loose) continue;
+        p->a = osteon__rag_snap(q ? osteon__rag_near(p, p->shown_a, q->a) : p->shown_a, 1024);
+        cs = cos(p->a); sn = sin(p->a);
+        p->x = osteon__rag_snap(p->shown_x + cs * p->cx - sn * p->cy, g); p->y = osteon__rag_snap(p->shown_y + sn * p->cx + cs * p->cy, g);
+        p->ox = p->x; p->oy = p->y; p->oa = p->a;
+        p->vx = p->vy = p->va = 0;
+        p->slack_lo = p->slack_hi = 0;
+        if (q && p->set.limited) {
+            double rel = p->sign * (p->a - q->a - p->ref);
+            p->slack_lo = osteon__rag_max(0, p->lo - rel); p->slack_hi = osteon__rag_max(0, rel - p->hi);
+        }
+    }
+    for (i = 0; i < r->bodies_count; i++) { /* the joints */
+        osteon__rag_part *p = &r->parts_[i], *q; double cs, sn, dx, dy;
+        if (p->parent < 0) continue;
+        q = &r->parts_[p->parent]; cs = cos(q->ta); sn = sin(q->ta); dx = p->bx - q->tx; dy = p->by - q->ty;
+        p->jx = -p->cx; p->jy = -p->cy;
+        p->kx = osteon__rag_snap(cs * dx + sn * dy, g); p->ky = osteon__rag_snap(cs * dy - sn * dx, g);
+    }
+    if (!go) { r->clock_ = 0; r->full = 0; }
+    r->active = 1; r->frozen_ = 0;
+    r->hold_ = -1; r->rate_ = 0; r->mix_ = 1; r->weight = 1; r->hit_strength_ = -1;
+    osteon_ragdoll_wake(r);
+}
+
+static void osteon__rag_loosen(osteon__rag_part* p, double vx, double vy) {
+    double mass = osteon__rag_max(1e-3, p->set.mass);
+    if (p->loose) return;
+    p->loose = 1;
+    p->vx += vx; p->vy += vy;
+    p->im = 1 / mass;
+    p->ii = 1 / osteon__rag_inertia(&p->set, mass, osteon__rag_snap(fabs(p->la * p->ld - p->lb * p->lc), 4096));
+}
+
+void osteon_ragdoll_start(osteon_ragdoll* r, osteon_skeleton* sk, float vx, float vy) {
+    int i;
+    if (!r->bodies_count) return;
+    osteon__rag_begin(r, sk);
+    for (i = 0; i < r->bodies_count; i++) osteon__rag_loosen(&r->parts_[i], vx / r->sc_x_, vy / r->sc_y_);
+    r->full = 1;
+}
+
+int osteon_ragdoll_start_part(osteon_ragdoll* r, osteon_skeleton* sk, const char* bone) {
+    int i = osteon_ragdoll_body_for(r, bone), k;
+    if (i < 0) return 0;
+    if (r->active && r->full && !r->frozen_ && r->mix_ >= 1) return 1;
+    osteon__rag_begin(r, sk);
+    r->full = 1;
+    for (k = 0; k < r->bodies_count; k++) {
+        osteon__rag_part* p = &r->parts_[k];
+        if (k == i || (k > i && p->parent >= 0 && r->parts_[p->parent].loose)) osteon__rag_loosen(p, 0, 0);
+        if (!p->loose) r->full = 0;
+    }
+    return 1;
+}
+
+int osteon_ragdoll_hit(osteon_ragdoll* r, osteon_skeleton* sk, const char* bone, float vx, float vy, float duration, float blend, float stiffness) {
+    int i = osteon_ragdoll_body_for(r, bone), k, top = i; osteon__rag_part* parts = r->parts_;
+    if (i < 0) return 0;
+    if (r->active && !r->frozen_ && r->hit_strength_ < 0 && r->mix_ >= 1 && parts[i].loose) { osteon_ragdoll_push(r, i, vx, vy); return 1; }
+    osteon__rag_begin(r, sk);
+    while (parts[top].parent >= 0 && parts[parts[top].parent].parent >= 0) top = parts[top].parent;
+    for (k = 0; k < r->bodies_count; k++) { int up = parts[k].parent; if (up >= 0 && (k == top || up == top || parts[up].loose)) osteon__rag_loosen(&parts[k], 0, 0); }
+    for (k = 0; k < r->bodies_count; k++) if (k == i || (parts[i].parent < 0 && parts[k].parent == i)) osteon_ragdoll_push(r, k, vx, vy);
+    r->hold_ = osteon__rag_max(0, duration); r->fade_ = osteon__rag_max(0, blend); r->hit_strength_ = osteon__rag_clamp(stiffness, 0, 1);
+    r->full = 0;
+    return 1;
+}
+
+void osteon_ragdoll_stop(osteon_ragdoll* r, float duration) {
+    if (!r->active) return;
+    r->hold_ = -1;
+    if (duration > 0) r->rate_ = 1.0 / duration;
+    else { r->active = r->full = 0; osteon_ragdoll_release(r); }
+}
+
+void osteon_ragdoll_get_up(osteon_ragdoll* r, float duration) {
+    int i; double t = r->clock_ / OSTEON__RAG_STEP;
+    if (!r->active) return;
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part* p = &r->parts_[i];
+        p->x = p->ox + (p->x - p->ox) * t; p->y = p->oy + (p->y - p->oy) * t; p->a = p->oa + (p->a - p->oa) * t;
+        p->ox = p->x; p->oy = p->y; p->oa = p->a; p->vx = p->vy = p->va = 0;
+    }
+    r->clock_ = 0;
+    osteon_ragdoll_release(r);
+    r->frozen_ = 1;
+    osteon_ragdoll_stop(r, duration);
+}
+
+void osteon_ragdoll_push(osteon_ragdoll* r, int body, float vx, float vy) {
+    if (body < 0 || body >= r->bodies_count || !r->parts_[body].loose) return;
+    r->parts_[body].vx += vx / r->sc_x_; r->parts_[body].vy += vy / r->sc_y_;
+    osteon_ragdoll_wake(r);
+}
+
+void osteon_ragdoll_push_at(osteon_ragdoll* r, int body, float px, float py, float vx, float vy) {
+    osteon__rag_part* p; double x, y, jx, jy;
+    if (body < 0 || body >= r->bodies_count || !r->parts_[body].loose) return;
+    p = &r->parts_[body];
+    x = (px - r->off_x_) / r->sc_x_; y = (py - r->off_y_) / r->sc_y_; jx = vx / r->sc_x_ / p->im; jy = vy / r->sc_y_ / p->im;
+    p->vx += jx * p->im; p->vy += jy * p->im;
+    p->va += ((x - p->x) * jy - (y - p->y) * jx) * p->ii;
+    osteon_ragdoll_wake(r);
+}
+
+void osteon_ragdoll_grab(osteon_ragdoll* r, int body, float x, float y) {
+    const osteon__rag_part* p; double wx = (x - r->off_x_) / r->sc_x_, wy = (y - r->off_y_) / r->sc_y_, cs, sn, dx, dy;
+    if (!r->active || body < 0 || body >= r->bodies_count || !r->parts_[body].loose) return;
+    p = &r->parts_[body]; cs = cos(p->a); sn = sin(p->a); dx = wx - p->x; dy = wy - p->y;
+    r->grab_ = body;
+    r->grab_x_ = osteon__rag_snap(cs * dx + sn * dy, r->grid_); r->grab_y_ = osteon__rag_snap(cs * dy - sn * dx, r->grid_);
+    osteon_ragdoll_move_grab(r, x, y);
+}
+
+void osteon_ragdoll_move_grab(osteon_ragdoll* r, float x, float y) {
+    if (r->grab_ < 0) return;
+    r->grab_tx_ = osteon__rag_snap((x - r->off_x_) / r->sc_x_, r->grid_); r->grab_ty_ = osteon__rag_snap((y - r->off_y_) / r->sc_y_, r->grid_);
+    osteon_ragdoll_wake(r);
+}
+
+void osteon_ragdoll_translate(osteon_ragdoll* r, float dx, float dy) {
+    int i; double x = dx / r->sc_x_, y = dy / r->sc_y_;
+    if (dx == 0 && dy == 0) return;
+    for (i = 0; i < r->bodies_count; i++) { osteon__rag_part* p = &r->parts_[i]; p->x -= x; p->y -= y; p->ox -= x; p->oy -= y; }
+    osteon_ragdoll_wake(r);
+}
+
+int osteon_ragdoll_body_for(const osteon_ragdoll* r, const char* bone) { int b = osteon_skeleton_data_find_bone(r->data_, bone); return b >= 0 ? r->part_of_bone_[b] : -1; }
+int osteon_ragdoll_body_bone(const osteon_ragdoll* r, int body) { return body >= 0 && body < r->bodies_count ? r->parts_[body].bone : -1; }
+
+void osteon_ragdoll_body_transform(const osteon_ragdoll* r, int body, float* x, float* y, float* degrees) {
+    const osteon__rag_part* p = &r->parts_[body]; double t = r->clock_ / OSTEON__RAG_STEP, a = p->oa + (p->a - p->oa) * t;
+    if (x) *x = (float)((p->ox + (p->x - p->ox) * t) * r->sc_x_ + r->off_x_);
+    if (y) *y = (float)((p->oy + (p->y - p->oy) * t) * r->sc_y_ + r->off_y_);
+    if (degrees) *degrees = (float)(atan2(sin(a) * r->sc_y_, cos(a) * r->sc_x_) / OSTEON__RAG_RAD);
+}
+
+int osteon_ragdoll_body_at(const osteon_ragdoll* r, float wx, float wy, float slop) {
+    double x = (wx - r->off_x_) / r->sc_x_, y = (wy - r->off_y_) / r->sc_y_, best_away = slop; int i, best = -1;
+    for (i = 0; i < r->bodies_count; i++) {
+        const osteon__rag_part* p = &r->parts_[i]; const osteon_ragdoll_body* s = &p->set;
+        double cs = cos(p->a - p->ta), sn = sin(p->a - p->ta), dx = x - p->x, dy = y - p->y, ux = cs * dx + sn * dy, uy = cs * dy - sn * dx;
+        double det = p->la * p->ld - p->lb * p->lc, bx, by, rc, rs, px, py, len = fabs(s->length), wid = fabs(s->width), away;
+        if (fabs(det) < 1e-12) continue;
+        bx = (p->ld * ux - p->lb * uy) / det; by = (p->la * uy - p->lc * ux) / det;
+        rc = cos(s->rotation * OSTEON__RAG_RAD); rs = sin(s->rotation * OSTEON__RAG_RAD);
+        px = fabs(rc * bx + rs * by); py = fabs(rc * by - rs * bx);
+        if (s->shape == OSTEON_RAGDOLL_CIRCLE) away = osteon__rag_len(px, py) - wid / 2;
+        else if (s->shape == OSTEON_RAGDOLL_BOX) away = osteon__rag_max(px - len / 2, py - wid / 2);
+        else { double q = osteon__rag_min(wid, len) / 2; away = osteon__rag_len(osteon__rag_max(0, px - (len / 2 - q)), py) - q; }
+        away = osteon__rag_max(0, away * sqrt(fabs(det)));
+        if (away <= best_away) { best_away = away; best = i; }
+    }
+    return best;
+}
+
+/* A line in world space near a point, taken into the simulation's space. Two are enough for a point (floor and wall): the
+ * farther one makes room. */
+static void osteon__rag_world(const osteon_ragdoll* r, osteon__rag_point* pt, double x, double y, double reach, double nx, double ny, double d) {
+    double sx = nx * r->sc_x_, sy = ny * r->sc_y_, sd = d - nx * r->off_x_ - ny * r->off_y_, l = osteon__rag_len(sx, sy), sep; int k;
+    if (l < 1e-12) return;
+    sx /= l; sy /= l; sd /= l;
+    sep = sx * x + sy * y - sd - pt->r;
+    if (sep >= reach) return;
+    if (pt->planes < 2) k = pt->planes++;
+    else {
+        double s0 = pt->nx[0] * x + pt->ny[0] * y - pt->d[0] - pt->r, s1 = pt->nx[1] * x + pt->ny[1] * y - pt->d[1] - pt->r;
+        if (sep >= osteon__rag_max(s0, s1)) return;
+        k = s0 > s1 ? 0 : 1;
+    }
+    pt->nx[k] = sx; pt->ny[k] = sy; pt->d[k] = sd;
+}
+
+/* The surfaces near every point, once per step; the sub-steps work with these lines. */
+static void osteon__rag_find_planes(osteon_ragdoll* r) {
+    double grow = sqrt(fabs(r->sc_x_ * r->sc_y_)); int i, ci, k;
+    for (i = 0; i < r->points_count_; i++) {
+        osteon__rag_point* pt = &r->points_[i]; const osteon__rag_part* p = &r->parts_[pt->part];
+        double cs, sn, rx, ry, x, y, wx, wy, speed, reach, hx, hy, hd;
+        pt->planes = 0;
+        if (!p->loose) continue;
+        cs = cos(p->a); sn = sin(p->a); rx = cs * pt->x - sn * pt->y; ry = sn * pt->x + cs * pt->y;
+        x = p->x + rx; y = p->y + ry; wx = x * r->sc_x_ + r->off_x_; wy = y * r->sc_y_ + r->off_y_;
+        speed = osteon__rag_len(p->vx - p->va * ry, p->vy + p->va * rx) + fabs(r->gravity_ * r->gravity_scale) * OSTEON__RAG_STEP;
+        reach = speed * OSTEON__RAG_STEP * 1.5 + 0.002 * r->unit_;
+        for (ci = 0; ci < r->colliders_count; ci++) {
+            const osteon_ragdoll_collider* c = &r->colliders[ci];
+            if (c->type == OSTEON_COLLIDER_CIRCLE) {
+                double dx = wx - c->x, dy = wy - c->y, l = osteon__rag_len(dx, dy);
+                if (l > 1e-9) osteon__rag_world(r, pt, x, y, reach, dx / l, dy / l, (dx * c->x + dy * c->y) / l + c->w);
+            } else if (c->type == OSTEON_COLLIDER_BOX) {
+                double turn = c->angle * OSTEON__RAG_RAD, bc = cos(turn), bs = sin(turn), dx = wx - c->x, dy = wy - c->y;
+                double lx = bc * dx + bs * dy, ly = bc * dy - bs * dx, hw = fabs(c->w) / 2, hh = fabs(c->h) / 2, nx, ny, px, py, gx, gy;
+                if (fabs(lx) < hw && fabs(ly) < hh) {
+                    if (hw - fabs(lx) < hh - fabs(ly)) { nx = lx < 0 ? -1 : 1; ny = 0; px = nx * hw; py = ly; }
+                    else { nx = 0; ny = ly < 0 ? -1 : 1; px = lx; py = ny * hh; }
+                } else {
+                    double l;
+                    px = osteon__rag_clamp(lx, -hw, hw); py = osteon__rag_clamp(ly, -hh, hh);
+                    nx = lx - px; ny = ly - py; l = osteon__rag_len(nx, ny);
+                    if (l < 1e-9) { nx = 0; ny = 1; } else { nx /= l; ny /= l; }
+                }
+                gx = bc * nx - bs * ny; gy = bs * nx + bc * ny;
+                osteon__rag_world(r, pt, x, y, reach, gx, gy, gx * (c->x + bc * px - bs * py) + gy * (c->y + bs * px + bc * py));
+            } else {
+                double gx = c->nx, gy = c->ny, l = osteon__rag_len(gx, gy);
+                if (l > 1e-9) osteon__rag_world(r, pt, x, y, reach, gx / l, gy / l, (gx * c->x + gy * c->y) / l);
+            }
+        }
+        if (r->collide && r->collide(pt->part, wx, wy, (pt->r + reach) * grow, &hx, &hy, &hd, r->user_data)) osteon__rag_world(r, pt, x, y, reach, hx, hy, hd);
+        if (pt->fresh) { /* what starts inside the ground comes out slowly instead of being shot out */
+            pt->fresh = 0;
+            pt->slack = 0;
+            for (k = 0; k < pt->planes; k++) pt->slack = osteon__rag_max(pt->slack, pt->d[k] + pt->r - pt->nx[k] * x - pt->ny[k] * y);
+        }
+        pt->slack = osteon__rag_max(0, pt->slack - 0.2 * r->unit_ * OSTEON__RAG_STEP);
+    }
+}
+
+static void osteon__rag_substep(osteon_ragdoll* r, double h, double drag, double spin) {
+    double g = r->gravity_ * r->gravity_scale * (r->hit_strength_ >= 0 ? 0 : 1), gx = g * r->gravity_x / r->sc_x_, gy = g * r->gravity_y / r->sc_y_, fastest = 12 * r->unit_; int i, k, count = r->bodies_count;
+    for (i = 0; i < count; i++) { /* joints lose their swing */
+        osteon__rag_part *p = &r->parts_[i], *q; double w, dv;
+        if (p->parent < 0) continue;
+        q = &r->parts_[p->parent]; w = p->ii + q->ii;
+        if (w <= 0) continue;
+        dv = (p->va - q->va) * p->damp / w;
+        p->va -= dv * p->ii; q->va += dv * q->ii;
+    }
+    for (i = 0; i < count; i++) {
+        osteon__rag_part* p = &r->parts_[i];
+        if (p->loose) {
+            double v;
+            p->vx += gx * h; p->vy += gy * h;
+            p->vx *= drag; p->vy *= drag; p->va *= spin;
+            v = osteon__rag_len(p->vx, p->vy);
+            if (v > fastest) { p->vx *= fastest / v; p->vy *= fastest / v; }
+            p->va = osteon__rag_clamp(p->va, -60, 60);
+        }
+        p->sx = p->x; p->sy = p->y; p->sa = p->a;
+        p->x += p->vx * h; p->y += p->vy * h; p->a += p->va * h;
+    }
+    if (r->grab_ >= 0) {
+        osteon__rag_part* p = &r->parts_[r->grab_];
+        double cs = cos(p->a), sn = sin(p->a), rx = cs * r->grab_x_ - sn * r->grab_y_, ry = sn * r->grab_x_ + cs * r->grab_y_;
+        double s = 1 / (1 + 1 / (120 * h * 120 * h)), dx = (r->grab_tx_ - p->x - rx) * s, dy = (r->grab_ty_ - p->y - ry) * s;
+        double a = p->im + p->ii * ry * ry, b = -p->ii * rx * ry, c = p->im + p->ii * rx * rx, det = a * c - b * b;
+        double lx = (c * dx - b * dy) / det, ly = (a * dy - b * dx) / det;
+        p->x += p->im * lx; p->y += p->im * ly; p->a += p->ii * (rx * ly - ry * lx);
+    }
+    /* The joints, from the body outward and back again: a pull at one end reaches the other in the same sub-step. */
+    for (k = 0; k < 2 * count; k++) {
+        osteon__rag_part *p = &r->parts_[k < count ? k : 2 * count - 1 - k], *q; double w, m;
+        double pc, ps, qc, qs, rx, ry, ux, uy, dx, dy, a, b, c, det, lx, ly;
+        if (p->parent < 0) continue;
+        q = &r->parts_[p->parent]; w = p->ii + q->ii; m = p->im + q->im;
+        if (m <= 0) continue;
+        if (p->pull > 0 && k < count) {
+            double e = osteon__rag_wrap((p->a - q->a) - (p->ta - q->ta)) * p->pull / w;
+            p->a -= e * p->ii; q->a += e * q->ii;
+        }
+        if (p->set.limited) {
+            double rel = p->sign * (p->a - q->a - p->ref), lo = p->lo - p->slack_lo, hi = p->hi + p->slack_hi, over = rel < lo ? rel - lo : rel > hi ? rel - hi : 0;
+            if (over != 0) { double e = p->sign * over / w; p->a -= e * p->ii; q->a += e * q->ii; }
+        }
+        pc = cos(p->a); ps = sin(p->a); qc = cos(q->a); qs = sin(q->a);
+        rx = pc * p->jx - ps * p->jy; ry = ps * p->jx + pc * p->jy; ux = qc * p->kx - qs * p->ky; uy = qs * p->kx + qc * p->ky;
+        dx = q->x + ux - p->x - rx; dy = q->y + uy - p->y - ry;
+        a = m + p->ii * ry * ry + q->ii * uy * uy; b = -p->ii * rx * ry - q->ii * ux * uy; c = m + p->ii * rx * rx + q->ii * ux * ux;
+        det = a * c - b * b; lx = (c * dx - b * dy) / det; ly = (a * dy - b * dx) / det;
+        p->x += p->im * lx; p->y += p->im * ly; p->a += p->ii * (rx * ly - ry * lx);
+        q->x -= q->im * lx; q->y -= q->im * ly; q->a -= q->ii * (ux * ly - uy * lx);
+    }
+    /* Surfaces: push out, and hold still what friction can hold. */
+    for (i = 0; i < r->points_count_; i++) {
+        osteon__rag_point* pt = &r->points_[i]; osteon__rag_part* p = &r->parts_[pt->part];
+        for (k = 0; k < pt->planes; k++) {
+            double cs = cos(p->a), sn = sin(p->a), nx = pt->nx[k], ny = pt->ny[k];
+            double cx = cs * pt->x - sn * pt->y - nx * pt->r, cy = sn * pt->x + cs * pt->y - ny * pt->r; /* the touching point, from the centre */
+            double depth = nx * (p->x + cx) + ny * (p->y + cy) - pt->d[k] + pt->slack, rn, push, turn, tc, ts, was_x, was_y, slide, rt, most, held;
+            pt->hit[k] = depth < 0;
+            if (depth >= 0) continue;
+            pt->cx[k] = cx; pt->cy[k] = cy;
+            pt->vn[k] = nx * (p->vx - p->va * cy) + ny * (p->vy + p->va * cx);
+            rn = cx * ny - cy * nx; push = -depth / (p->im + p->ii * rn * rn);
+            p->x += p->im * push * nx; p->y += p->im * push * ny; p->a += p->ii * rn * push;
+            turn = p->sa - p->a; tc = cos(turn); ts = sin(turn); /* the same point at the start of the sub-step */
+            was_x = p->sx + tc * cx - ts * cy; was_y = p->sy + ts * cx + tc * cy;
+            slide = -ny * (p->x + cx - was_x) + nx * (p->y + cy - was_y); rt = cx * nx + cy * ny;
+            most = osteon__rag_max(0, p->set.friction) * push; held = osteon__rag_clamp(-slide / (p->im + p->ii * rt * rt), -most, most);
+            p->x -= p->im * held * ny; p->y += p->im * held * nx; p->a += p->ii * rt * held;
+        }
+    }
+    for (i = 0; i < count; i++) { osteon__rag_part* p = &r->parts_[i]; if (p->loose) { p->vx = (p->x - p->sx) / h; p->vy = (p->y - p->sy) / h; p->va = (p->a - p->sa) / h; } }
+    /* Bounce, and no speed left over from being pushed out. */
+    for (i = 0; i < r->points_count_; i++) {
+        const osteon__rag_point* pt = &r->points_[i]; osteon__rag_part* p = &r->parts_[pt->part];
+        for (k = 0; k < pt->planes; k++) {
+            double nx = pt->nx[k], ny = pt->ny[k], vn, rn, want, j;
+            if (!pt->hit[k]) continue;
+            vn = nx * (p->vx - p->va * pt->cy[k]) + ny * (p->vy + p->va * pt->cx[k]); rn = pt->cx[k] * ny - pt->cy[k] * nx;
+            want = pt->vn[k] < -0.1 * r->unit_ ? -osteon__rag_clamp(p->set.bounce, 0, 1) * pt->vn[k] : 0;
+            j = (want - vn) / (p->im + p->ii * rn * rn);
+            p->vx += p->im * j * nx; p->vy += p->im * j * ny; p->va += p->ii * rn * j;
+        }
+    }
+}
+
+static void osteon__rag_step(osteon_ragdoll* r) {
+    /* A body that touches something and hardly moves comes to rest soon, instead of an arm that swings on for half a minute. */
+    double h = OSTEON__RAG_STEP / r->substeps_, thick = r->air_ + osteon__rag_clamp((r->settle_ - 0.3) * 4, 0, 6), drag = exp(-thick * h), spin = exp(-(thick + 0.5) * h);
+    int i, calm = r->full && r->grab_ < 0, slow = 0;
+    for (i = 0; i < r->bodies_count; i++) { osteon__rag_part* p = &r->parts_[i]; p->ox = p->x; p->oy = p->y; p->oa = p->a; }
+    if (r->resting) return;
+    osteon__rag_find_planes(r);
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part* p = &r->parts_[i];
+        double s = osteon__rag_clamp(r->hit_strength_ >= 0 ? r->hit_strength_ : r->strength >= 0 ? r->strength : p->set.strength, 0, 1) * 60;
+        p->pull = s > 0 ? 1 / (1 + 1 / (s * h * s * h)) : 0;
+        p->damp = 1 - exp(-(r->damping_ + 1.4 * s) * h);
+        p->slack_lo = osteon__rag_max(0, p->slack_lo - 6 * OSTEON__RAG_STEP); /* a pose outside the limits is eased back */
+        p->slack_hi = osteon__rag_max(0, p->slack_hi - 6 * OSTEON__RAG_STEP);
+    }
+    for (i = 0; i < r->substeps_; i++) osteon__rag_substep(r, h, drag, spin);
+    for (i = 0; i < r->points_count_; i++) if (r->points_[i].planes > 0) slow = calm;
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part* p = &r->parts_[i];
+        double speed;
+        if (p->loose) { /* Rounded far below what can be seen: languages whose sin and cos differ in the last digit stay together for good. */
+            p->x = osteon__rag_snap(p->x, 65536); p->y = osteon__rag_snap(p->y, 65536); p->a = osteon__rag_snap(p->a, 67108864);
+            p->vx = osteon__rag_snap(p->vx, 4096); p->vy = osteon__rag_snap(p->vy, 4096); p->va = osteon__rag_snap(p->va, 65536);
+        }
+        speed = osteon__rag_len(p->vx, p->vy);
+        if (speed >= 0.02 * r->unit_ || fabs(p->va) >= 0.3) calm = 0;
+        if (speed >= 0.15 * r->unit_) slow = 0;
+    }
+    r->settle_ = slow ? r->settle_ + OSTEON__RAG_STEP : 0;
+    r->rest_ = calm ? r->rest_ + OSTEON__RAG_STEP : 0;
+    if (r->rest_ >= 0.5) {
+        r->resting = 1;
+        for (i = 0; i < r->bodies_count; i++) r->parts_[i].vx = r->parts_[i].vy = r->parts_[i].va = 0;
+    }
+}
+
+/* Hands the parts to the skeleton: a loose part gets its angle, and its place when nothing carries it. */
+static void osteon__rag_write(osteon_ragdoll* r, osteon_skeleton* sk) {
+    double t = r->clock_ / OSTEON__RAG_STEP, w = r->mix_; int i;
+    sk->overrides = r->shown_;
+    for (i = 0; i < r->bodies_count; i++) {
+        osteon__rag_part* p = &r->parts_[i]; osteon_bone_override* o = &r->shown_[p->bone]; double a, turn, cs, sn;
+        o->on = p->loose;
+        if (!p->loose) { p->fa = p->ta; continue; }
+        a = p->oa + (p->a - p->oa) * t;
+        if (p->parent < 0) p->fa = p->ta + osteon__rag_wrap(a - p->ta) * (w < 1 ? w : 1);
+        else {
+            const osteon__rag_part* q = &r->parts_[p->parent]; double qa = q->loose ? q->oa + (q->a - q->oa) * t : q->ta, animated = p->ta - q->ta;
+            p->fa = q->fa + animated + osteon__rag_wrap(a - qa - animated) * w;
+        }
+        turn = p->fa - p->ta; cs = cos(turn); sn = sin(turn);
+        o->a = (float)((cs * p->la - sn * p->lc) * r->sc_x_); o->b = (float)((cs * p->lb - sn * p->ld) * r->sc_x_);
+        o->c = (float)((sn * p->la + cs * p->lc) * r->sc_y_); o->d = (float)((sn * p->lb + cs * p->ld) * r->sc_y_);
+        o->placed = p->parent < 0;
+        if (o->placed) {
+            double ac = cos(a), sa = sin(a), x = p->ox + (p->x - p->ox) * t - ac * p->cx + sa * p->cy, y = p->oy + (p->y - p->oy) * t - sa * p->cx - ac * p->cy;
+            o->x = (float)((p->bx + (x - p->bx) * w) * r->sc_x_ + r->off_x_); o->y = (float)((p->by + (y - p->by) * w) * r->sc_y_ + r->off_y_);
+        }
+    }
+}
+
+int osteon_ragdoll_limp(const osteon_ragdoll* r) {
+    int i;
+    if (!r->active || !r->full || r->frozen_ || r->rate_ > 0 || r->hold_ >= 0 || r->mix_ < 1 || r->strength > 0) return 0;
+    if (r->strength < 0) for (i = 0; i < r->bodies_count; i++) if (r->parts_[i].set.strength > 0) return 0;
+    return 1;
+}
+
+void osteon_ragdoll_update(osteon_ragdoll* r, osteon_skeleton* sk, float delta) {
+    int i, n;
+    if (!r->active) { sk->overrides = NULL; return; }
+    osteon__rag_place(r, sk);
+    if (r->strength != r->last_strength_ || r->gravity_scale != r->last_gravity_) { r->last_strength_ = r->strength; r->last_gravity_ = r->gravity_scale; osteon_ragdoll_wake(r); }
+    /* A body that is only limp needs no animated pose: half the work. */
+    if (!osteon_ragdoll_limp(r)) osteon__rag_read_pose(r, sk);
+    if (!r->frozen_) {
+        r->clock_ += delta > 0 ? delta : 0;
+        n = (int)osteon__rag_min(floor(r->clock_ / OSTEON__RAG_STEP + 1e-3), 1000);
+        if (n > 5) { n = 5; r->clock_ = n * OSTEON__RAG_STEP; }
+        r->clock_ = osteon__rag_max(0, r->clock_ - n * OSTEON__RAG_STEP);
+        if (n > 0) for (i = 0; i < r->bodies_count; i++) {
+            osteon__rag_part* p = &r->parts_[i];
+            if (p->loose) continue;
+            p->vx = (p->tx - p->x) / (n * OSTEON__RAG_STEP); p->vy = (p->ty - p->y) / (n * OSTEON__RAG_STEP); p->va = (p->ta - p->a) / (n * OSTEON__RAG_STEP);
+        }
+        for (i = 0; i < n; i++) osteon__rag_step(r);
+    }
+    if (r->hold_ >= 0) {
+        r->hold_ -= delta;
+        if (r->hold_ < 0) { r->hold_ = -1; r->rate_ = r->fade_ > 0 ? 1 / r->fade_ : 1e9; }
+    } else if (r->rate_ > 0) {
+        r->mix_ -= r->rate_ * delta;
+        if (r->mix_ <= 0) { r->active = r->full = 0; r->mix_ = 0; r->weight = 0; sk->overrides = NULL; osteon_ragdoll_release(r); return; }
+    }
+    r->weight = (float)r->mix_;
+    osteon__rag_write(r, sk);
 }
 
 /* ---------------------------------------------------------------- atlas */

@@ -74,7 +74,7 @@ sk->scale_x = -1;                                                      /* flip *
 
 Complete programs: [`examples/sdl3_example.c`](examples/sdl3_example.c) and [`examples/raylib_example.c`](examples/raylib_example.c) (build lines at the top of each).
 
-Features are the same as the web runtime: bones with all inherit modes, IK, transform and physics constraints, region / mesh / linked / weighted meshes, deform, skins, slot colours, draw order, sequences, events, crossfades, 1D blends, bone masks, additive tracks, state machines, clipping and the four blend modes. Call `osteon_skeleton_update(sk, dt)` each frame to run physics. Not yet: tint black, path and slider constraints, binary `.skel`.
+Features are the same as the web runtime: bones with all inherit modes, IK, transform and physics constraints, ragdolls, region / mesh / linked / weighted meshes, deform, skins, slot colours, draw order, sequences, events, crossfades, 1D blends, bone masks, additive tracks, state machines, clipping and the four blend modes. Call `osteon_skeleton_update(sk, dt)` each frame to run physics. Not yet: tint black, path and slider constraints, binary `.skel`.
 
 ## How it was checked
 

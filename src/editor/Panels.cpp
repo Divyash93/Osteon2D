@@ -1435,7 +1435,7 @@ void Editor::propertiesView() {
                 if (actionButton("##aedit", Icon::Mesh, tr("Edit Mesh"))) { showMeshTools = true; meshMode = MeshMode::Modify; }
                 if (actionButton("##afreeze", Icon::Lock, tr("Freeze"), setup, "Set the mesh's rotation to 0 and scale to 1 at the current vertex positions")) {
                     doc.checkpoint("Freeze mesh");
-                    a->rotation = 0; a->scaleX = a->scaleY = 1; a->x = a->y = 0;
+                    a->rotation = 0; a->scaleX = a->scaleY = 1; a->x = a->y = 0; a->shearX = a->shearY = 0;
                     setStatus("Mesh frozen: rotation 0, scale 1");
                 }
                 if (doc.mode == Mode::Animate) {
@@ -2142,9 +2142,14 @@ static void meshImageCorners(const Attachment& a, float out[8]) {
             return;
         }
     }
-    Attachment t = a;
-    t.scaleX = t.scaleY = 1; // a mesh's width and height already include the scale it was converted with
-    t.regionCorners(out);
+    // The placement: a mesh's width and height already include its scale; the shear leans the two sides.
+    const float hw = a.width / 2, hh = a.height / 2, ax = a.rotation + a.shearX, ay = a.rotation + 90 + a.shearY;
+    static const float side[8] = {-1, -1, -1, 1, 1, 1, 1, -1};
+    for (int c = 0; c < 4; c++) {
+        const float px = side[c * 2] * hw * (a.scaleX < 0 ? -1 : 1), py = side[c * 2 + 1] * hh * (a.scaleY < 0 ? -1 : 1);
+        out[c * 2] = a.x + cosDeg(ax) * px + cosDeg(ay) * py;
+        out[c * 2 + 1] = a.y + sinDeg(ax) * px + sinDeg(ay) * py;
+    }
 }
 
 // Replaces a mesh's vertices with a new hull (and its UVs) and re-triangulates; the hull is the whole mesh.

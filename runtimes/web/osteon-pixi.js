@@ -10,7 +10,7 @@
 // Each attachment is drawn as a Pixi Mesh with Pixi's own shader, tint and blend modes, so it works with Pixi's WebGL
 // and WebGPU renderers, filters, masks and render textures. Skeleton units are pixels; y points down like Pixi's.
 import { Container, Mesh, MeshGeometry, Texture, Ticker, Assets } from "pixi.js";
-import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Atlas, MeshBuilder, BlendMode } from "./osteon.js";
+import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Ragdoll, RagdollData, Atlas, MeshBuilder, BlendMode } from "./osteon.js";
 
 const BLEND = { [BlendMode.NORMAL]: "normal", [BlendMode.ADDITIVE]: "add", [BlendMode.MULTIPLY]: "multiply", [BlendMode.SCREEN]: "screen" };
 
@@ -60,6 +60,8 @@ export class OsteonSkeleton extends Container {
     const anim = options.animation ?? null;
     if (anim) this.setAnimation(anim, this.loop, 0);
     this.stateMachine = null;
+    this.ragdoll = null;
+    if (options.ragdoll) this.setRagdoll(options.ragdoll, options.colliders);
     if (options.stateMachine) this.setStateMachine(options.stateMachine);
     this.update(0);
     this._autoUpdate = false;
@@ -107,15 +109,31 @@ export class OsteonSkeleton extends Container {
     return this.stateMachine;
   }
 
+  /** Loads a ragdoll made in Osteon2D (text or object of name.ragdoll.json; null removes it) and returns it:
+   *  ragdoll.start(hero.skeleton, vx, vy), ragdoll.hit(hero.skeleton, "head", vx, vy), ragdoll.getUp(). Everything is in skeleton
+   *  units with y up. colliders is what it lands on, seen from this object (see Ragdoll); the default is a floor at its feet. */
+  setRagdoll(json, colliders) {
+    this.skeleton.overrides = null;
+    this.ragdoll = json ? new Ragdoll(this.data, RagdollData.fromJson(json)) : null;
+    if (this.ragdoll) this.ragdoll.colliders = colliders || [{ type: "ground", x: 0, y: 0, nx: 0, ny: 1 }];
+    return this.ragdoll;
+  }
+
   /** Advances the animation by dt seconds and rebuilds the meshes. */
   update(dt) {
-    if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
+    if (this.ragdoll && this.ragdoll.limp); // nobody sees the animation: it waits
+    else if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
     const sk = this.skeleton;
     sk.update(dt);
-    if (this._lastX !== undefined) sk.physicsTranslate((this.x - this._lastX) / (this.scale.x || 1), -(this.y - this._lastY) / (this.scale.y || 1));
+    if (this._lastX !== undefined) {
+      const dx = (this.x - this._lastX) / (this.scale.x || 1), dy = -(this.y - this._lastY) / (this.scale.y || 1);
+      sk.physicsTranslate(dx, dy);
+      if (this.ragdoll) this.ragdoll.translate(dx, dy);
+    }
     this._lastX = this.x; this._lastY = this.y;
     sk.setToSetupPose();
     this.state.apply(sk);
+    if (this.ragdoll) this.ragdoll.update(sk, dt);
     sk.updateWorldTransform();
     this._rebuild();
   }

@@ -279,6 +279,9 @@ TEST(game_export_state_machine_and_missing_features) {
     a.name = "Go";
     a.animation = doc.data.animations[0].name;
     doc.stateMachine.states.push_back(a);
+    RagdollBodyData part;
+    part.bone = doc.data.bones[0].name;
+    doc.ragdoll.bodies = {part};
     PathConstraintData path;
     path.name = "rope";
     doc.data.paths.push_back(path);
@@ -295,6 +298,10 @@ TEST(game_export_state_machine_and_missing_features) {
     CHECK(readStateMachine(readAll(joinPath(unity, "Assets/Osteon2D/hero/hero.states.json")), m, err));
     CHECK(m.states.size() == 1 && m.states[0].name == "Go");
     CHECK(readAll(joinPath(unity, "Assets/Osteon2D/hero/hero.osteonexport")).find("\nstates=hero.states.json\n") != std::string::npos);
+    RagdollData rag;
+    CHECK(readRagdoll(readAll(joinPath(unity, "Assets/Osteon2D/hero/hero.ragdoll.json")), rag, err));
+    CHECK(rag == doc.ragdoll);
+    CHECK(readAll(joinPath(unity, "Assets/Osteon2D/hero/hero.osteonexport")).find("\nragdoll=hero.ragdoll.json\n") != std::string::npos);
     CHECK(r.warnings.size() == 1 && r.warnings[0].find("rope") != std::string::npos);
     // Godot: the ready scene uses it.
     const std::string godot = scratchDir("osteon_game_export_states_godot");
@@ -306,9 +313,10 @@ TEST(game_export_state_machine_and_missing_features) {
     CHECK(r.warnings.empty());
     const std::string scene = joinPath(godot, "osteon2d/hero/hero.tscn");
     CHECK(readAll(scene).find("states_path = \"res://osteon2d/hero/hero.states.json\"") != std::string::npos);
+    CHECK(readAll(scene).find("ragdoll_path = \"res://osteon2d/hero/hero.ragdoll.json\"") != std::string::npos);
     // A kept scene that does not know the state machine: said, not changed.
     writeTextFile(scene, "mine");
     CHECK(exportToGameEngine(doc, o, repoRuntime(), r, err));
     CHECK(readAll(scene) == "mine");
-    CHECK(r.warnings.size() == 1 && r.warnings[0].find("States Path") != std::string::npos);
+    CHECK(r.warnings.size() == 2 && (r.warnings[0] + r.warnings[1]).find("States Path") != std::string::npos && (r.warnings[0] + r.warnings[1]).find("Ragdoll Path") != std::string::npos);
 }

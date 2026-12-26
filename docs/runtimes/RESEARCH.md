@@ -37,7 +37,8 @@ Notes from reading **public documentation only** (Unity and Godot manuals and AP
 | Mesh-based rendering with batching by page and blend mode | yes | yes |
 | Editor preview | yes | yes |
 | Graphic (UI) component, Mecanim / Timeline | not yet | not yet |
-| Slot followers, bounding box followers, ragdoll | not yet | not yet |
+| Ragdoll | yes | yes |
+| Slot followers, bounding box followers | not yet | not yet |
 | Path and physics constraints | not yet | not yet |
 | Runtime skeleton loading from files | yes (data asset) | yes (paths) |
 

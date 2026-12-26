@@ -28,12 +28,16 @@ namespace UnityEngine
     public class MeshFilter : Component { public Mesh sharedMesh; }
     public class MeshRenderer : Component { public string sortingLayerName; public int sortingOrder; public Material[] sharedMaterials; }
     public class RangeAttribute : System.Attribute { public RangeAttribute(float a, float b) { } }
-    public class Transform : Component { public Vector3 position, eulerAngles, localScale; public Quaternion rotation; public Vector3 TransformPoint(Vector3 p) { return p; } public Vector3 InverseTransformVector(Vector3 p) { return p; } }
+    public class Transform : Component { public Vector3 position, eulerAngles, localScale; public Quaternion rotation; public Vector3 TransformPoint(Vector3 p) { return p; } public Vector3 InverseTransformVector(Vector3 p) { return p; } public Vector3 InverseTransformPoint(Vector3 p) { return p; } public bool IsChildOf(Transform t) { return false; } }
     public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
     public struct Vector3 { public float x, y, z; public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; } public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); } }
     public struct Quaternion { public static Quaternion Euler(float x, float y, float z) { return new Quaternion(); } }
     public struct Color32 { public byte r, g, b, a; public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; } }
-    public static class Mathf { public static float Clamp(float v, float a, float b) { return v < a ? a : v > b ? b : v; } public static int Clamp(int v, int a, int b) { return v < a ? a : v > b ? b : v; } public static int RoundToInt(float v) { return (int)Math.Round(v); } public static float Sqrt(float v) { return (float)Math.Sqrt(v); } }
+    public static class Mathf { public static float Clamp(float v, float a, float b) { return v < a ? a : v > b ? b : v; } public static int Clamp(int v, int a, int b) { return v < a ? a : v > b ? b : v; } public static int RoundToInt(float v) { return (int)Math.Round(v); } public static float Sqrt(float v) { return (float)Math.Sqrt(v); } public const float PI = (float)Math.PI; public static float Abs(float v) { return Math.Abs(v); } public static float Max(float a, float b) { return Math.Max(a, b); } public static float Cos(float v) { return (float)Math.Cos(v); } public static float Sin(float v) { return (float)Math.Sin(v); } }
+    public struct LayerMask { public int value; public static implicit operator LayerMask(int v) { return new LayerMask { value = v }; } public static implicit operator int(LayerMask m) { return m.value; } }
+    public class Collider2D : Behaviour { }
+    public struct ContactFilter2D { public bool useTriggers; public void SetLayerMask(LayerMask m) { } }
+    public static class Physics2D { public static int OverlapCircle(Vector2 p, float r, ContactFilter2D f, Collider2D[] results) { return 0; } public static Vector2 ClosestPoint(Vector2 p, Collider2D c) { return p; } }
     public static class Debug { public static void Log(object o) { } public static void LogWarning(object o) { } public static void LogError(object o, Object ctx = null) { } }
     public static class Application { public static bool isPlaying; }
     public static class Time { public static float deltaTime, fixedDeltaTime; }

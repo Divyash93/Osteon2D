@@ -65,6 +65,9 @@ namespace Osteon2D
         internal double lastTime;
     }
 
+    /// <summary>Where something else puts a bone: its world matrix, and with placed its world position too.</summary>
+    public struct BoneOverride { public bool on, placed; public float a, b, c, d, x, y; }
+
     public class Skeleton
     {
         public readonly SkeletonData data;
@@ -273,7 +276,13 @@ namespace Osteon2D
 
         // ---- world transforms ----
 
-        public void UpdateWorldTransform()
+        /// <summary>Bones something else moves (a <see cref="Ragdoll"/>): null, or one entry per bone.</summary>
+        public BoneOverride[] overrides;
+        bool Moved(int bone) { return overrides != null && overrides[bone].on; }
+        bool Moved(System.Collections.Generic.IList<int> list) { if (overrides != null) for (int i = 0; i < list.Count; i++) if (overrides[list[i]].on) return true; return false; }
+
+        /// <summary>Computes every bone's world matrix. With physics false, physics constraints do not run and move nothing.</summary>
+        public void UpdateWorldTransform(bool physics = true)
         {
             rootA = scaleX; rootD = scaleY;
             foreach (var b in bones)
@@ -285,10 +294,20 @@ namespace Osteon2D
             {
                 switch (item.type)
                 {
-                    case CacheType.Bone: UpdateBone(bones[item.index], bones[item.index].x, bones[item.index].y, bones[item.index].rotation, bones[item.index].scaleX, bones[item.index].scaleY, bones[item.index].shearX, bones[item.index].shearY); break;
-                    case CacheType.Ik: ApplyIk(item.index); break;
-                    case CacheType.Transform: ApplyTransform(item.index); break;
-                    case CacheType.Physics: ApplyPhysics(item.index); break;
+                    case CacheType.Bone:
+                        if (!Moved(item.index)) UpdateBone(bones[item.index], bones[item.index].x, bones[item.index].y, bones[item.index].rotation, bones[item.index].scaleX, bones[item.index].scaleY, bones[item.index].shearX, bones[item.index].shearY);
+                        else
+                        {
+                            var b = bones[item.index]; var o = overrides[item.index];
+                            float pa = scaleX, pb = 0, pc = 0, pd = scaleY, px = x, py = y;
+                            if (b.parent >= 0) { var p = bones[b.parent]; pa = p.a; pb = p.b; pc = p.c; pd = p.d; px = p.worldX; py = p.worldY; }
+                            b.worldX = o.placed ? o.x : pa * b.x + pb * b.y + px; b.worldY = o.placed ? o.y : pc * b.x + pd * b.y + py;
+                            b.a = o.a; b.b = o.b; b.c = o.c; b.d = o.d;
+                        }
+                        break;
+                    case CacheType.Ik: if (!Moved(data.ik[item.index].bones)) ApplyIk(item.index); break;
+                    case CacheType.Transform: if (!Moved(data.transforms[item.index].bones)) ApplyTransform(item.index); break;
+                    case CacheType.Physics: if (physics && !Moved(data.physics[item.index].bone)) ApplyPhysics(item.index); break;
                 }
             }
         }

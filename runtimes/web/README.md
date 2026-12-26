@@ -2,7 +2,7 @@
 
 Plays Osteon2D animations in web pages with WebGL, on their own or inside PixiJS 8 and Phaser 3. ES modules, no build step:
 
-- `osteon.js`: loading (Spine 4.x JSON or `.osteon`, libGDX `.atlas`), posing, IK, transform and physics constraints, skins, animation tracks with crossfades, 1D blends, bone masks and additive tracks, state machines, events, clipping, and `MeshBuilder` (triangles for any renderer). Runs in browsers and in Node 18+.
+- `osteon.js`: loading (Spine 4.x JSON or `.osteon`, libGDX `.atlas`), posing, IK, transform and physics constraints, ragdolls, skins, animation tracks with crossfades, 1D blends, bone masks and additive tracks, state machines, events, clipping, and `MeshBuilder` (triangles for any renderer). Runs in browsers and in Node 18+.
 - `osteon-webgl.js`: `Renderer` (draws `MeshBuilder` batches, all four blend modes) and `Player` (loads files, runs the animation loop, fits the skeleton to the canvas, handles resizing and high-DPI screens).
 - `osteon-pixi.js`: `OsteonSkeleton`, a PixiJS 8 container (WebGL and WebGPU). See below.
 - `osteon-phaser.js`: `this.load.osteon(...)` and `this.add.osteon(...)` for Phaser 3.60+. See below.

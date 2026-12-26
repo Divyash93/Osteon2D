@@ -6,6 +6,7 @@
 // Output is one JSON document on stdout: bone world matrices, draw order, slot colours and world vertices.
 #include "../src/engine/Animation.h"
 #include "../src/engine/SkeletonJson.h"
+#include "../src/engine/Ragdoll.h"
 #include "../src/engine/StateMachine.h"
 #include "json.hpp"
 #include <cstdio>
@@ -52,12 +53,34 @@ static void dumpPose(const Skeleton& sk, const char* name) {
 // A scenario is {"name", "skin"?, "mix"?, "machine"?, "steps": [[op, ...], ...]}. The steps are copied to the output, so a
 // runtime's test needs nothing but the output. Each "sample" step adds a frame: the pose, the events since the last one
 // and the state machine's state. Physics runs with the clock.
+// "ragdoll" (its settings, or "auto") and "colliders" put a ragdoll between the animation and the bones; the "rag..." steps
+// drive it. The output holds the settings that were used.
 static void runScript(const SkeletonData& data, const std::string& file) {
     std::ifstream f(file, std::ios::binary);
-    const nlohmann::json list = nlohmann::json::parse(f);
+    nlohmann::json list = nlohmann::json::parse(f);
     bool firstScenario = true;
-    for (const auto& j : list) {
+    for (auto& j : list) {
         Skeleton sk(data);
+        Ragdoll rag;
+        const bool hasRagdoll = j.contains("ragdoll");
+        if (hasRagdoll) {
+            RagdollData settings;
+            std::string err;
+            const bool ok = j["ragdoll"].is_string() ? autoRagdoll(data, settings, err) : readRagdoll(j["ragdoll"].dump(), settings, err);
+            if (!ok) { std::fprintf(stderr, "%s\n", err.c_str()); std::exit(1); }
+            if (j.contains("strength")) for (auto& b : settings.bodies) b.strength = j["strength"];
+            if (j.contains("bounce")) for (auto& b : settings.bodies) b.bounce = j["bounce"];
+            j["ragdoll"] = nlohmann::json::parse(writeRagdoll(settings));
+            rag.configure(data, settings);
+            for (const auto& c : j.value("colliders", nlohmann::json::array())) {
+                RagdollCollider r;
+                const std::string type = c["type"];
+                r.type = type == "box" ? RagdollCollider::Type::Box : type == "circle" ? RagdollCollider::Type::Circle : RagdollCollider::Type::Ground;
+                r.x = c.value("x", 0.0f); r.y = c.value("y", 0.0f); r.nx = c.value("nx", 0.0f); r.ny = c.value("ny", 1.0f);
+                r.w = c.value("w", 0.0f); r.h = c.value("h", 0.0f); r.angle = c.value("angle", 0.0f);
+                rag.colliders.push_back(r);
+            }
+        }
         if (j.contains("skin")) { sk.skin = std::max(0, data.findSkin(j["skin"].get<std::string>())); sk.updateCacheOrder(); }
         AnimationState st(&data);
         if (j.contains("mix")) st.defaultMix = j["mix"];
@@ -100,14 +123,31 @@ static void runScript(const SkeletonData& data, const std::string& file) {
                     sk.update(s[1]);
                     sk.setToSetupPose();
                     st.apply(sk);
+                    if (hasRagdoll) rag.update(sk, s[1]);
                     sk.updateWorldTransform(Physics::Update);
                 }
+            } else if (op == "place") { sk.x = s[1]; sk.y = s[2]; sk.scaleX = s[3]; sk.scaleY = s[4]; }
+            else if (op == "ragStart") rag.start(sk, s[1], s[2]);
+            else if (op == "ragPart") rag.startPart(sk, s[1]);
+            else if (op == "ragHit") rag.hit(sk, s[1], s[2], s[3]);
+            else if (op == "ragGetUp") rag.getUp(s[1]);
+            else if (op == "ragStop") rag.stop(s[1]);
+            else if (op == "ragPush") rag.push(rag.bodyFor(s[1].get<std::string>()), s[2], s[3]);
+            else if (op == "ragPushAt") rag.pushAt(rag.bodyFor(s[1].get<std::string>()), s[2], s[3], s[4], s[5]);
+            else if (op == "ragGrab") rag.grab(rag.bodyFor(s[1].get<std::string>()), s[2], s[3]);
+            else if (op == "ragMoveGrab") rag.moveGrab(s[1], s[2]);
+            else if (op == "ragRelease") rag.release();
+            else if (op == "ragStrength") rag.strength = s[1];
+            else if (op == "ragGravity") { rag.gravityScale = s[1]; rag.gravityX = s[2]; rag.gravityY = s[3]; }
+            else if (op == "ragTranslate") {
+                rag.translate(s[1], s[2]);
             } else if (op == "sample") {
                 if (!firstFrame) std::printf(",");
                 firstFrame = false;
                 std::printf("{\"state\":%s,\"events\":[%s],\"pose\":", nlohmann::json(runner.currentState()).dump().c_str(), fired.c_str());
                 fired.clear();
                 dumpPose(sk, "");
+                if (hasRagdoll) std::printf(",\"ragdoll\":[%d,%d,%d,%d]", rag.active(), rag.full(), rag.resting(), rag.bodyAt(sk.x + 20, sk.y + 60, 40));
                 std::printf("}");
             } else { std::fprintf(stderr, "bad step %s\n", op.c_str()); std::exit(1); }
         }

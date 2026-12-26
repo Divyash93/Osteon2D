@@ -283,7 +283,7 @@ struct Editor {
     bool tbCustom[2] = {};           // [stacked] the panels were moved by hand: otherwise they follow their default places
     bool resetToolbarPanels = false; // Reset Layout also puts the toolbar panels back
     ImVec2 tbPos[2][5]; // [stacked] the toolbar panels, from the viewport's corner; the fifth is only in the stack
-    struct GizmoTarget { bool valid = false; Vec2 origin; Vec2 x{1, 0}, y{0, 1}; };
+    struct GizmoTarget { bool valid = false; Vec2 origin; Vec2 x{1, 0}, y{0, 1}; float restX = 0, restY = 90; bool leans = false; }; // rest: where the axes point without their shear
     GizmoTarget gizmoTarget();
     int gizmoHit(ImVec2 mouse);
     void drawGizmo(ImDrawList* dl);
@@ -360,7 +360,7 @@ struct Editor {
     /** The panels are between two layouts: this frame is not shown, the previous picture stays on screen. */
     /** Something moves on its own, so every frame is drawn. Otherwise the window rests until the mouse or a key wakes it. */
     bool animating() const {
-        return gliding() || tipWaiting || scrollGoalWindow || doc.playing || exportJob.running() || layoutSettling() || slideNode || splash.active() || drag.active || showPreview || showStateMachine ||
+        return gliding() || tipWaiting || scrollGoalWindow || doc.playing || exportJob.running() || layoutSettling() || slideNode || splash.active() || drag.active || showPreview || showStateMachine || ragTest ||
                !pendingOpen.empty() || !pendingImages.empty() || ImGui::IsAnyMouseDown();
     }
     bool layoutSettling() const { return settleFrames > 0 || doc.mode != layoutMode; }
@@ -655,6 +655,37 @@ struct Editor {
     void rootMotionWindow();
     ImVec2 previewTravel(); // how far the Preview character has walked (0 with Preview travel off)
     void drawTravelGround(ImVec2 origin, ImVec2 size, float camX, float camY, float zoom);
+    // Ragdoll (RagdollWindow.cpp): Window > Ragdoll, its shapes in the viewport and the live test there.
+    bool showRagdoll = false, ragShapes = true, ragTest = false, ragHitting = false, ragFloorSet = false, ragWalls = true;
+    static constexpr float kLimitR = 52; // radius of the joint limit arc, before the UI scale
+    struct RagDrag {
+        enum Kind { None, Move, Near, Far, Side, Min, Max, Floor } kind = None;
+        bool moved = false;
+        ImVec2 from;
+        Vec2 world;
+        RagdollBodyData start;
+        Document::Extras before;
+    } ragDrag;
+    Ragdoll ragRun;
+    RagdollData ragSeen;           // the settings the test runs with
+    Document::RagdollTake ragTake; // what the last fall showed
+    std::string ragPath, ragSel, ragListed, ragHover;  // bones of the chosen part and the one under the mouse
+    int ragKind = 0;               // 0 fall, 1 one part, 2 hit
+    int ragMouse = 0;              // during a fall: 0 pull and throw, 1 hit
+    int ragHitBody = -1, ragAnim = -1;
+    size_t ragBones = 0;
+    Mode ragMode = Mode::Setup;
+    Vec2 ragHitFrom;
+    float ragPush[2] = {0, 0}, ragFloor = 0, ragClock = 0;
+    void ragdollWindow();
+    void startRagdollTest();
+    void stopRagdollTest();
+    void tickRagdoll(float dt);    // before the pose is computed
+    void recordRagdoll();          // after it
+    void drawRagdoll(ImDrawList* dl);
+    bool ragdollInput();
+    bool ragdollJoint(const RagdollBodyData& p, Vec2& at, float& zero, float& sign);
+    std::vector<Vec2> ragdollGrips(const RagdollBodyData& p) const;
     // Hitboxes and hurtboxes (Hitboxes.cpp): Edit menu items, and the box section of Properties.
     void addBox(int bone, BoxKind kind); // adds it and turns the Boxes view on
     void hitboxMenuItems();

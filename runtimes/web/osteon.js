@@ -587,6 +587,7 @@ export class Skeleton {
     this.transforms = data.transforms.map(() => new TransformState());
     this.physics = data.physics.map(() => new PhysicsState());
     this.time = 0; // the clock physics constraints run on
+    this.overrides = null; // bones something else moves (a Ragdoll): null, or per bone null or {placed, a, b, c, d, x, y} in world space
     this.skin = 0; this.x = 0; this.y = 0; this.scaleX = 1; this.scaleY = 1; this.color = new Color();
     this._cache = [];
     this.updateCache();
@@ -729,14 +730,22 @@ export class Skeleton {
   }
 
   // ---- world transforms ----
-  updateWorldTransform() {
+  /** Computes every bone's world matrix. physics false: physics constraints do not run and move nothing. */
+  updateWorldTransform(physics = true) {
+    const over = this.overrides, moves = (list) => over !== null && list.some((b) => over[b]);
     this._rootA = this.scaleX; this._rootD = this.scaleY;
     for (const b of this.bones) { b.ax = b.x; b.ay = b.y; b.arotation = b.rotation; b.ascaleX = b.scaleX; b.ascaleY = b.scaleY; b.ashearX = b.shearX; b.ashearY = b.shearY; }
     for (const [type, i] of this._cache) {
-      if (type === CACHE_BONE) { const b = this.bones[i]; this.updateBone(b, b.x, b.y, b.rotation, b.scaleX, b.scaleY, b.shearX, b.shearY); }
-      else if (type === CACHE_IK) this._applyIk(i);
-      else if (type === CACHE_PHYSICS) this._applyPhysics(i);
-      else this._applyTransform(i);
+      if (type === CACHE_BONE) {
+        const b = this.bones[i], o = over !== null ? over[i] : null;
+        if (o) {
+          const p = this._parentMatrix(b);
+          b.worldX = o.placed ? o.x : p[0] * b.x + p[1] * b.y + p[4]; b.worldY = o.placed ? o.y : p[2] * b.x + p[3] * b.y + p[5];
+          b.a = o.a; b.b = o.b; b.c = o.c; b.d = o.d;
+        } else this.updateBone(b, b.x, b.y, b.rotation, b.scaleX, b.scaleY, b.shearX, b.shearY);
+      } else if (type === CACHE_IK) { if (!moves(this.data.ik[i].bones)) this._applyIk(i); }
+      else if (type === CACHE_PHYSICS) { if (physics && !(over !== null && over[this.data.physics[i].bone])) this._applyPhysics(i); }
+      else if (!moves(this.data.transforms[i].bones)) this._applyTransform(i);
     }
   }
 
@@ -2124,6 +2133,600 @@ export class RootMotion {
 
   /** The movement summed since the last take() (skeleton units), and starts the sum again. */
   take() { const p = this.pending; this.pending = { x: 0, y: 0 }; return p; }
+}
+
+// ---------------------------------------------------------------- ragdoll
+
+const RAG_STEP = 1 / 60, RAG_MAX_STEPS = 5, RAG_REST = 0.5, RAG_LIMIT_RETURN = 6, RAG_MUSCLE = 60, RAG_GRAB = 120;
+const ragWrap = (a) => a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI));
+const ragSnapAngle = (v) => Math.floor(v * 1024 + 0.381966) / 1024; // not 0.5: round numbers stay off the edge
+const ragFine = (v, g) => Math.floor(v * g + 0.381966) / g;
+const ragSnapArea = (v) => Math.floor(v * 4096 + 0.381966) / 4096;
+const f32 = Math.fround; // the other runtimes keep settings as 32 bit numbers
+const ragClamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const ragHypot = (x, y) => Math.sqrt(x * x + y * y);
+
+/** The ragdoll settings Osteon exports as <name>.ragdoll.json: body parts by bone name, their weights and joint limits. */
+export class RagdollData {
+  constructor() { this.gravity = 1000; this.airDrag = 0.1; this.jointDamping = 3; this.substeps = 8; this.bodies = []; }
+  static fromJson(json) {
+    const j = typeof json === "string" ? JSON.parse(json) : json;
+    if (!j || !Array.isArray(j.bodies)) throw new Error("Osteon2D: this is not a ragdoll file");
+    const r = new RagdollData(), num = (o, k, def) => f32(Number.isFinite(o[k]) ? o[k] : def);
+    r.gravity = num(j, "gravity", r.gravity); r.airDrag = num(j, "airDrag", r.airDrag);
+    r.jointDamping = num(j, "jointDamping", r.jointDamping); r.substeps = num(j, "substeps", r.substeps);
+    for (const b of j.bodies) r.bodies.push({
+      bone: b.bone, shape: b.shape || "capsule", x: num(b, "x", 0), y: num(b, "y", 0), rotation: num(b, "rotation", 0), length: num(b, "length", 50), width: num(b, "width", 20),
+      mass: num(b, "mass", 1), friction: num(b, "friction", 0.2), bounce: num(b, "bounce", 0.05), strength: num(b, "strength", 0),
+      limited: b.limited !== false, min: num(b, "min", -45), max: num(b, "max", 45),
+    });
+    return r;
+  }
+}
+
+class RagdollPart {
+  constructor(bone, set) {
+    this.bone = bone; this.parent = -1; this.set = set;
+    this.ref = 0; this.sign = 1; this.lo = 0; this.hi = 0; this.loose = false; this.im = 0; this.ii = 0;
+    this.cx = 0; this.cy = 0; this.jx = 0; this.jy = 0; this.kx = 0; this.ky = 0; this.slackLo = 0; this.slackHi = 0;
+    this.x = 0; this.y = 0; this.a = 0; this.vx = 0; this.vy = 0; this.va = 0; this.sx = 0; this.sy = 0; this.sa = 0;
+    this.ox = 0; this.oy = 0; this.oa = 0; this.tx = 0; this.ty = 0; this.ta = 0;
+    this.la = 1; this.lb = 0; this.lc = 0; this.ld = 1; this.bx = 0; this.by = 0; this.fa = 0; this.pull = 0; this.damp = 0;
+  }
+}
+
+/**
+ * Turns a posed skeleton into falling body parts and back. The same small solver as in the Osteon editor and every other
+ * runtime: fixed steps, no physics engine, the same fall everywhere.
+ *   const rag = new Ragdoll(data, RagdollData.fromJson(text)); rag.colliders.push({ type: "ground", x: 0, y: 0, nx: 0, ny: 1 });
+ *   rag.start(skeleton);                       // the character goes limp
+ *   every frame: skeleton.update(dt); skeleton.setToSetupPose(); state.apply(skeleton); rag.update(skeleton, dt); skeleton.updateWorldTransform();
+ *   rag.getUp(0.4);                            // blend back into the animation
+ * colliders (world space): {type: "ground", x, y, nx, ny}, {type: "box", x, y, w, h, angle}, {type: "circle", x, y, w: radius}.
+ * collide(body, x, y, radius) may return [nx, ny, d]: the surface within radius of a point (nx * x + ny * y = d), or null.
+ */
+export class Ragdoll {
+  constructor(data = null, settings = null) {
+    this.colliders = []; this.collide = null;
+    this.strength = -1;     // muscles of all parts: -1 as set for each part, else 0 limp .. 1 stiff
+    this.gravityScale = 1;
+    this.gravityX = 0; this.gravityY = -1; // which way is down, for a character that is turned
+    this.parts = []; this._points = []; this._names = []; this._partOfBone = [];
+    this._gravity = 0; this._air = 0; this._damping = 0; this._unit = 1; this._grid = 64; this._substeps = 8;
+    this._on = false; this._whole = false; this._asleep = false; this._frozen = false;
+    this._rest = 0; this._settle = 0; this._clock = 0; this._weight = 0; this._rate = 0; this._hold = -1; this._fade = 0; this._hitStrength = -1;
+    this._scX = 1; this._scY = 1; this._offX = 0; this._offY = 0; this._lastStrength = -1; this._lastGravity = 1;
+    this._grab = -1; this._grabX = 0; this._grabY = 0; this._grabTx = 0; this._grabTy = 0;
+    if (data) this.configure(data, settings);
+  }
+
+  /** Takes new settings (stops a running ragdoll). */
+  configure(data, s) {
+    this.parts = []; this._points = []; this._on = false;
+    this._gravity = s.gravity; this._air = Math.max(0, s.airDrag); this._damping = Math.max(0, s.jointDamping);
+    this._substeps = ragClamp(Math.floor(s.substeps), 1, 32);
+    const nb = data.bones.length;
+    this._partOfBone = new Array(nb).fill(-1);
+    this._names = data.bones.map((b) => b.name);
+    for (let b = 0; b < nb; b++) {
+      const set = s.bodies.find((v) => v.bone === data.bones[b].name);
+      if (set) { this._partOfBone[b] = this.parts.length; this.parts.push(new RagdollPart(b, set)); }
+    }
+    const setup = new Skeleton(data);
+    setup.updateWorldTransform(false);
+    this._unit = 0;
+    for (const p of this.parts) {
+      for (let b = data.bones[p.bone].parent; b >= 0 && p.parent < 0; b = data.bones[b].parent) p.parent = this._partOfBone[b];
+      const b = setup.bones[p.bone];
+      if (p.parent >= 0) {
+        const q = setup.bones[this.parts[p.parent].bone];
+        p.ref = ragSnapAngle(ragWrap(Math.atan2(b.c, b.a) - Math.atan2(q.c, q.a)));
+      }
+      if (b.parent >= 0) {
+        const q = setup.bones[b.parent];
+        if (q.a * q.d - q.b * q.c < 0) p.sign = -1; // in a mirrored limb the angles count the other way
+      }
+      p.lo = ragSnapAngle(Math.min(p.set.min, p.set.max) * DEG_RAD);
+      p.hi = ragSnapAngle(Math.max(p.set.min, p.set.max) * DEG_RAD);
+      this._unit += Math.max(p.set.length, p.set.width) * Math.sqrt(Math.abs(b.a * b.d - b.b * b.c));
+    }
+    this._unit = Math.max(this._unit, 1e-3);
+    // Start values are rounded, so languages that calculate with other precisions begin at the very same numbers.
+    this._grid = Math.pow(2, 13 - Math.floor(Math.log2(this._unit)));
+    this._unit = this._snap(this._unit);
+    for (let b = 0; b < nb; b++) if (this._partOfBone[b] < 0 && data.bones[b].parent >= 0) this._partOfBone[b] = this._partOfBone[data.bones[b].parent];
+  }
+
+  // Mass, centre and round points of a part, from its settings and the bone's animated matrix.
+  _shape(index) {
+    const p = this.parts[index], s = p.set, cs = Math.cos(p.ta), sn = Math.sin(p.ta);
+    const ma = cs * p.la + sn * p.lc, mb = cs * p.lb + sn * p.ld, mc = cs * p.lc - sn * p.la, md = cs * p.ld - sn * p.lb;
+    const s2 = ragSnapArea(Math.abs(ma * md - mb * mc)), scale = Math.sqrt(s2);
+    p.cx = this._snap(ma * s.x + mb * s.y); p.cy = this._snap(mc * s.x + md * s.y);
+    p.tx = p.bx + cs * p.cx - sn * p.cy; p.ty = p.by + sn * p.cx + cs * p.cy;
+    const len = Math.max(1e-3, Math.abs(s.length)), wid = Math.max(1e-3, Math.abs(s.width)), mass = Math.max(1e-3, s.mass);
+    const inertia = s.shape === "circle" ? mass * wid * wid * s2 / 8 : mass * (len * len + wid * wid) * s2 / 12;
+    p.im = p.loose ? 1 / mass : 0;
+    p.ii = p.loose ? 1 / Math.max(inertia, 1e-9) : 0;
+    const rc = Math.cos(s.rotation * DEG_RAD), rs = Math.sin(s.rotation * DEG_RAD);
+    const add = (along, across, radius) => {
+      const lx = rc * along - rs * across, ly = rs * along + rc * across;
+      this._points.push({ part: index, x: this._snap(ma * lx + mb * ly), y: this._snap(mc * lx + md * ly), r: this._snap(radius * scale), planes: 0, nx: [0, 0], ny: [0, 0], d: [0, 0], slack: 0, fresh: true, hit: [false, false], cx: [0, 0], cy: [0, 0], vn: [0, 0] });
+    };
+    if (s.shape === "circle") add(0, 0, wid / 2);
+    else if (s.shape === "box") { for (let k = 0; k < 9; k++) if (k !== 4) add((k % 3 - 1) * len / 2, (Math.floor(k / 3) - 1) * wid / 2, 0); }
+    else {
+      const r = Math.min(wid, len) / 2, half = len / 2 - r;
+      const n = half < 1e-3 ? 1 : ragClamp(1 + Math.ceil(half / r - 1e-3), 2, 4);
+      for (let k = 0; k < n; k++) add(n === 1 ? 0 : -half + 2 * half * k / (n - 1), 0, r);
+    }
+  }
+
+  // Where the animation has every part. Physics constraints do not run: they follow the pose that is shown.
+  _readPose(sk) {
+    const shown = sk.overrides;
+    sk.overrides = null;
+    sk.updateWorldTransform(false);
+    sk.overrides = shown;
+    let moved = false;
+    for (const p of this.parts) {
+      const b = sk.bones[p.bone];
+      p.la = b.a / this._scX; p.lb = b.b / this._scX; p.lc = b.c / this._scY; p.ld = b.d / this._scY;
+      p.bx = (b.worldX - this._offX) / this._scX; p.by = (b.worldY - this._offY) / this._scY;
+      const turn = ragWrap(Math.atan2(p.lc, p.la) - p.ta);
+      p.ta += turn;
+      if (Math.abs(turn) > 1e-3) moved = true;
+      const cs = Math.cos(p.ta), sn = Math.sin(p.ta);
+      p.tx = p.bx + cs * p.cx - sn * p.cy; p.ty = p.by + sn * p.cx + cs * p.cy;
+    }
+    if (moved) this.wake();
+  }
+
+  _joints() {
+    for (const p of this.parts) {
+      if (p.parent < 0) continue;
+      const q = this.parts[p.parent], cs = Math.cos(q.ta), sn = Math.sin(q.ta), dx = p.bx - q.tx, dy = p.by - q.ty;
+      p.jx = -p.cx; p.jy = -p.cy;
+      p.kx = this._snap(cs * dx + sn * dy); p.ky = this._snap(cs * dy - sn * dx);
+    }
+  }
+
+  _snap(v) { return Math.floor(v * this._grid + 0.381966) / this._grid; }
+
+  _place(sk) {
+    this._scX = Math.abs(sk.scaleX) > 1e-6 ? sk.scaleX : 1; this._scY = Math.abs(sk.scaleY) > 1e-6 ? sk.scaleY : 1;
+    this._offX = sk.x; this._offY = sk.y;
+  }
+
+  // Reads the pose that is shown and makes it the state of every part that is not already simulated.
+  _begin(sk) {
+    this._place(sk);
+    const go = this._on && !this._frozen && this._weight >= 1; // goes on where it is
+    const shown = this.parts.map((p) => {
+      const b = sk.bones[p.bone];
+      return [(b.worldX - this._offX) / this._scX, (b.worldY - this._offY) / this._scY, Math.atan2(b.c / this._scY, b.a / this._scX)];
+    });
+    if (!this._on) for (const p of this.parts) p.loose = false;
+    this._readPose(sk);
+    this._points = [];
+    for (let i = 0; i < this.parts.length; i++) {
+      const p = this.parts[i];
+      const near = (angle, parentAngle) => { // whole turns: the joint's angle starts inside its limits when it can
+        const middle = p.set.limited ? (p.lo + p.hi) / 2 : 0;
+        return parentAngle + p.ref + p.sign * (middle + ragWrap(p.sign * (angle - parentAngle - p.ref) - middle));
+      };
+      if (!go) p.ta = p.parent < 0 ? ragWrap(p.ta) : near(p.ta, this.parts[p.parent].ta);
+      this._shape(i);
+      if (go && p.loose) continue;
+      p.a = ragSnapAngle(p.parent < 0 ? shown[i][2] : near(shown[i][2], this.parts[p.parent].a));
+      const cs = Math.cos(p.a), sn = Math.sin(p.a);
+      p.x = this._snap(shown[i][0] + cs * p.cx - sn * p.cy); p.y = this._snap(shown[i][1] + sn * p.cx + cs * p.cy);
+      p.ox = p.x; p.oy = p.y; p.oa = p.a;
+      p.vx = p.vy = p.va = 0;
+      p.slackLo = p.slackHi = 0;
+      if (p.parent >= 0 && p.set.limited) {
+        const rel = p.sign * (p.a - this.parts[p.parent].a - p.ref);
+        p.slackLo = Math.max(0, p.lo - rel); p.slackHi = Math.max(0, rel - p.hi);
+      }
+    }
+    this._joints();
+    if (!go) { this._clock = 0; this._whole = false; }
+    this._on = true; this._frozen = false;
+    this._hold = -1; this._rate = 0; this._weight = 1; this._hitStrength = -1;
+    this.wake();
+  }
+
+  _loosen(index, vx, vy) {
+    const p = this.parts[index];
+    if (p.loose) return;
+    p.loose = true;
+    p.vx += vx; p.vy += vy;
+    const wid = Math.max(1e-3, Math.abs(p.set.width)), len = Math.max(1e-3, Math.abs(p.set.length)), mass = Math.max(1e-3, p.set.mass);
+    const s2 = ragSnapArea(Math.abs(p.la * p.ld - p.lb * p.lc));
+    p.im = 1 / mass;
+    p.ii = 1 / Math.max(p.set.shape === "circle" ? mass * wid * wid * s2 / 8 : mass * (len * len + wid * wid) * s2 / 12, 1e-9);
+  }
+
+  /** Lets the whole body go limp from the pose the skeleton shows, moving at (vx, vy) units per second. */
+  start(sk, vx = 0, vy = 0) {
+    if (this.parts.length === 0) return;
+    this._begin(sk);
+    for (let i = 0; i < this.parts.length; i++) this._loosen(i, f32(vx) / this._scX, f32(vy) / this._scY);
+    this._whole = true;
+  }
+
+  /** Lets one part and everything below it go limp; the rest stays animated. Call it again for more parts. */
+  startPart(sk, bone) {
+    const i = this.bodyFor(bone);
+    if (i < 0) return false;
+    if (this._on && this._whole && !this._frozen && this._weight >= 1) return true;
+    this._begin(sk);
+    for (let k = i; k < this.parts.length; k++) if (k === i || (this.parts[k].parent >= 0 && this.parts[this.parts[k].parent].loose)) this._loosen(k, 0, 0);
+    this._whole = this.parts.every((p) => p.loose);
+    return true;
+  }
+
+  /** Hit reaction: knocks a part with a speed and lets the body above the hips spring back into the animation. While the whole
+   *  body is limp it is only the knock. */
+  hit(sk, bone, vx, vy, duration = 0.25, blend = 0.35, stiffness = 0.3) {
+    const i = this.bodyFor(bone);
+    if (i < 0) return false;
+    const parts = this.parts;
+    if (this._on && !this._frozen && this._hitStrength < 0 && this._weight >= 1 && parts[i].loose) { this.push(i, vx, vy); return true; }
+    this._begin(sk);
+    let top = i;
+    while (parts[top].parent >= 0 && parts[parts[top].parent].parent >= 0) top = parts[top].parent;
+    for (let k = 0; k < parts.length; k++) { const up = parts[k].parent; if (up >= 0 && (k === top || up === top || parts[up].loose)) this._loosen(k, 0, 0); }
+    for (let k = 0; k < parts.length; k++) if (k === i || (parts[i].parent < 0 && parts[k].parent === i)) this.push(k, vx, vy);
+    this._hold = Math.max(0, duration); this._fade = Math.max(0, blend); this._hitStrength = ragClamp(f32(stiffness), 0, 1);
+    this._whole = false;
+    return true;
+  }
+
+  /** Freezes the fallen pose and blends it into the animation. */
+  getUp(duration = 0.4) {
+    if (!this._on) return;
+    const t = this._clock / RAG_STEP;
+    for (const p of this.parts) {
+      p.x = p.ox + (p.x - p.ox) * t; p.y = p.oy + (p.y - p.oy) * t; p.a = p.oa + (p.a - p.oa) * t;
+      p.ox = p.x; p.oy = p.y; p.oa = p.a; p.vx = p.vy = p.va = 0;
+    }
+    this._clock = 0;
+    this.release();
+    this._frozen = true;
+    this.stop(duration);
+  }
+
+  /** Blends into the animation while the simulation goes on (0: at once). */
+  stop(duration = 0) {
+    if (!this._on) return;
+    this._hold = -1;
+    if (duration > 0) this._rate = 1 / duration;
+    else { this._on = false; this.release(); }
+  }
+
+  /** Changes a part's speed. */
+  push(body, vx, vy) {
+    const p = this.parts[body];
+    if (!p || !p.loose) return;
+    p.vx += f32(vx) / this._scX; p.vy += f32(vy) / this._scY;
+    this.wake();
+  }
+
+  /** The same at a point (world space): the part also spins. */
+  pushAt(body, px, py, vx, vy) {
+    const p = this.parts[body];
+    if (!p || !p.loose) return;
+    const x = (px - this._offX) / this._scX, y = (py - this._offY) / this._scY, jx = f32(vx) / this._scX / p.im, jy = f32(vy) / this._scY / p.im;
+    p.vx += jx * p.im; p.vy += jy * p.im;
+    p.va += ((x - p.x) * jy - (y - p.y) * jx) * p.ii;
+    this.wake();
+  }
+
+  /** Holds a part at a point (world space), like the mouse does; moveGrab() pulls it along, release() lets go. */
+  grab(body, x, y) {
+    const p = this.parts[body];
+    if (!this._on || !p || !p.loose) return;
+    const wx = (x - this._offX) / this._scX, wy = (y - this._offY) / this._scY, cs = Math.cos(p.a), sn = Math.sin(p.a), dx = wx - p.x, dy = wy - p.y;
+    this._grab = body;
+    this._grabX = this._snap(cs * dx + sn * dy); this._grabY = this._snap(cs * dy - sn * dx);
+    this._grabTx = this._snap(wx); this._grabTy = this._snap(wy);
+    this.wake();
+  }
+  moveGrab(x, y) {
+    if (this._grab < 0) return;
+    this._grabTx = this._snap((x - this._offX) / this._scX); this._grabTy = this._snap((y - this._offY) / this._scY);
+    this.wake();
+  }
+  release() { this._grab = -1; this.wake(); }
+  get grabbed() { return this._grab; }
+
+  /** The character moved by (dx, dy) in the world: keeps the parts where they are. */
+  translate(dx, dy) {
+    const x = dx / this._scX, y = dy / this._scY;
+    for (const p of this.parts) { p.x -= x; p.y -= y; p.ox -= x; p.oy -= y; }
+    if (dx !== 0 || dy !== 0) this.wake();
+  }
+  /** Call it when solid things changed while the body lies still. */
+  wake() { this._asleep = false; this._rest = this._settle = 0; }
+
+  get active() { return this._on; }
+  /** The whole body is loose, not only a part of it. */
+  get full() { return this._on && this._whole; }
+  /** Only limp: the animation shows nowhere, so it can wait. */
+  get limp() {
+    if (!this._on || !this._whole || this._frozen || this._rate > 0 || this._hold >= 0 || this._weight < 1 || this.strength > 0) return false;
+    return this.strength >= 0 || !this.parts.some((p) => p.set.strength > 0);
+  }
+  /** Lies still (for half a second). */
+  get resting() { return this._on && this._asleep; }
+  get weight() { return this._weight; }
+  get bodyCount() { return this.parts.length; }
+  bodyBone(body) { return this.parts[body].bone; }
+  bodyLoose(body) { return this.parts[body].loose; }
+  /** The part of a bone (name or index), or of the nearest bone above it that has one; -1 for none. */
+  bodyFor(bone) { const i = typeof bone === "string" ? this._names.indexOf(bone) : bone; return i >= 0 && i < this._partOfBone.length ? this._partOfBone[i] : -1; }
+  /** {x, y, rotation}: centre and turn (degrees) of a part, world space. */
+  bodyTransform(body) {
+    const p = this.parts[body], t = this._clock / RAG_STEP, a = p.oa + (p.a - p.oa) * t;
+    return { x: (p.ox + (p.x - p.ox) * t) * this._scX + this._offX, y: (p.oy + (p.y - p.oy) * t) * this._scY + this._offY, rotation: Math.atan2(Math.sin(a) * this._scY, Math.cos(a) * this._scX) / DEG_RAD };
+  }
+  /** The part at a point (world space), or -1. The one listed last wins where they overlap. */
+  bodyAt(wx, wy, slop = 0) {
+    const x = (wx - this._offX) / this._scX, y = (wy - this._offY) / this._scY;
+    let best = -1, bestAway = slop;
+    this.parts.forEach((p, i) => {
+      const s = p.set, cs = Math.cos(p.a - p.ta), sn = Math.sin(p.a - p.ta), dx = x - p.x, dy = y - p.y;
+      const ux = cs * dx + sn * dy, uy = cs * dy - sn * dx, det = p.la * p.ld - p.lb * p.lc;
+      if (Math.abs(det) < 1e-12) return;
+      const bx = (p.ld * ux - p.lb * uy) / det, by = (p.la * uy - p.lc * ux) / det, rc = Math.cos(s.rotation * DEG_RAD), rs = Math.sin(s.rotation * DEG_RAD);
+      const px = Math.abs(rc * bx + rs * by), py = Math.abs(rc * by - rs * bx), len = Math.abs(s.length), wid = Math.abs(s.width);
+      let away;
+      if (s.shape === "circle") away = ragHypot(px, py) - wid / 2;
+      else if (s.shape === "box") away = Math.max(px - len / 2, py - wid / 2);
+      else { const r = Math.min(wid, len) / 2; away = ragHypot(Math.max(0, px - (len / 2 - r)), py) - r; }
+      away = Math.max(0, away * Math.sqrt(Math.abs(det)));
+      if (away <= bestAway) { bestAway = away; best = i; }
+    });
+    return best;
+  }
+
+  // ---- the solver ----
+
+  _addPlane(pt, sep, nx, ny, d) {
+    if (pt.planes < 2) { const k = pt.planes++; pt.nx[k] = nx; pt.ny[k] = ny; pt.d[k] = d; return; }
+    // Two are enough (floor and wall): the farther one makes room.
+    const p = this.parts[pt.part], cs = Math.cos(p.a), sn = Math.sin(p.a), x = p.x + cs * pt.x - sn * pt.y, y = p.y + sn * pt.x + cs * pt.y;
+    const s0 = pt.nx[0] * x + pt.ny[0] * y - pt.d[0] - pt.r, s1 = pt.nx[1] * x + pt.ny[1] * y - pt.d[1] - pt.r, far = s0 > s1 ? 0 : 1;
+    if (sep >= Math.max(s0, s1)) return;
+    pt.nx[far] = nx; pt.ny[far] = ny; pt.d[far] = d;
+  }
+
+  // A line in world space near a point, taken into the simulation's space.
+  _world(pt, x, y, reach, nx, ny, d) {
+    let sx = nx * this._scX, sy = ny * this._scY, sd = d - nx * this._offX - ny * this._offY;
+    const l = ragHypot(sx, sy);
+    if (l < 1e-12) return;
+    sx /= l; sy /= l; sd /= l;
+    const sep = sx * x + sy * y - sd - pt.r;
+    if (sep < reach) this._addPlane(pt, sep, sx, sy, sd);
+  }
+
+  // The surfaces near every point, once per step; the sub-steps work with these lines.
+  _findPlanes() {
+    const scX = this._scX, scY = this._scY, grow = Math.sqrt(Math.abs(scX * scY)), unit = this._unit;
+    for (const pt of this._points) {
+      pt.planes = 0;
+      const p = this.parts[pt.part];
+      if (!p.loose) continue;
+      const cs = Math.cos(p.a), sn = Math.sin(p.a), rx = cs * pt.x - sn * pt.y, ry = sn * pt.x + cs * pt.y;
+      const x = p.x + rx, y = p.y + ry, wx = x * scX + this._offX, wy = y * scY + this._offY;
+      const speed = ragHypot(p.vx - p.va * ry, p.vy + p.va * rx) + Math.abs(this._gravity * f32(this.gravityScale)) * RAG_STEP;
+      const reach = speed * RAG_STEP * 1.5 + 0.002 * unit;
+      for (const c of this.colliders) {
+        if (c.type === "circle") {
+          const dx = wx - c.x, dy = wy - c.y, l = ragHypot(dx, dy);
+          if (l > 1e-9) this._world(pt, x, y, reach, dx / l, dy / l, (dx * c.x + dy * c.y) / l + c.w);
+        } else if (c.type === "box") {
+          const turn = f32(c.angle || 0) * DEG_RAD, bc = Math.cos(turn), bs = Math.sin(turn), dx = wx - c.x, dy = wy - c.y;
+          const lx = bc * dx + bs * dy, ly = bc * dy - bs * dx, hw = Math.abs(c.w) / 2, hh = Math.abs(c.h) / 2;
+          let nx, ny, px, py;
+          if (Math.abs(lx) < hw && Math.abs(ly) < hh) {
+            if (hw - Math.abs(lx) < hh - Math.abs(ly)) { nx = lx < 0 ? -1 : 1; ny = 0; px = nx * hw; py = ly; }
+            else { nx = 0; ny = ly < 0 ? -1 : 1; px = lx; py = ny * hh; }
+          } else {
+            px = ragClamp(lx, -hw, hw); py = ragClamp(ly, -hh, hh);
+            nx = lx - px; ny = ly - py;
+            const l = ragHypot(nx, ny);
+            if (l < 1e-9) { nx = 0; ny = 1; } else { nx /= l; ny /= l; }
+          }
+          const gx = bc * nx - bs * ny, gy = bs * nx + bc * ny;
+          this._world(pt, x, y, reach, gx, gy, gx * (c.x + bc * px - bs * py) + gy * (c.y + bs * px + bc * py));
+        } else {
+          const gx = f32(c.nx === undefined ? 0 : c.nx), gy = f32(c.ny === undefined ? 1 : c.ny), l = ragHypot(gx, gy);
+          if (l > 1e-9) this._world(pt, x, y, reach, gx / l, gy / l, (gx * (c.x || 0) + gy * (c.y || 0)) / l);
+        }
+      }
+      if (this.collide) { const s = this.collide(pt.part, wx, wy, (pt.r + reach) * grow); if (s) this._world(pt, x, y, reach, s[0], s[1], s[2]); }
+      if (pt.fresh) { // what starts inside the ground comes out slowly instead of being shot out
+        pt.fresh = false;
+        pt.slack = 0;
+        for (let k = 0; k < pt.planes; k++) pt.slack = Math.max(pt.slack, pt.d[k] + pt.r - pt.nx[k] * x - pt.ny[k] * y);
+      }
+      pt.slack = Math.max(0, pt.slack - 0.2 * unit * RAG_STEP);
+    }
+  }
+
+  _substep(h, drag, spin) {
+    const parts = this.parts, unit = this._unit, g = this._gravity * f32(this.gravityScale) * (this._hitStrength >= 0 ? 0 : 1);
+    const gx = g * f32(this.gravityX) / this._scX, gy = g * f32(this.gravityY) / this._scY;
+    for (const p of parts) { // joints lose their swing
+      if (p.parent < 0) continue;
+      const q = parts[p.parent], w = p.ii + q.ii;
+      if (w <= 0) continue;
+      const dv = (p.va - q.va) * p.damp / w;
+      p.va -= dv * p.ii; q.va += dv * q.ii;
+    }
+    const fastest = 12 * unit;
+    for (const p of parts) {
+      if (p.loose) {
+        p.vx += gx * h; p.vy += gy * h;
+        p.vx *= drag; p.vy *= drag; p.va *= spin;
+        const v = ragHypot(p.vx, p.vy);
+        if (v > fastest) { p.vx *= fastest / v; p.vy *= fastest / v; }
+        p.va = ragClamp(p.va, -60, 60);
+      }
+      p.sx = p.x; p.sy = p.y; p.sa = p.a;
+      p.x += p.vx * h; p.y += p.vy * h; p.a += p.va * h;
+    }
+    if (this._grab >= 0) {
+      const p = parts[this._grab], cs = Math.cos(p.a), sn = Math.sin(p.a), rx = cs * this._grabX - sn * this._grabY, ry = sn * this._grabX + cs * this._grabY;
+      const k = 1 / (1 + 1 / (RAG_GRAB * h * RAG_GRAB * h)), dx = (this._grabTx - p.x - rx) * k, dy = (this._grabTy - p.y - ry) * k;
+      const a = p.im + p.ii * ry * ry, b = -p.ii * rx * ry, c = p.im + p.ii * rx * rx, det = a * c - b * b;
+      const lx = (c * dx - b * dy) / det, ly = (a * dy - b * dx) / det;
+      p.x += p.im * lx; p.y += p.im * ly; p.a += p.ii * (rx * ly - ry * lx);
+    }
+    // The joints, from the body outward and back again: a pull at one end reaches the other in the same sub-step.
+    const count = parts.length;
+    for (let k = 0; k < 2 * count; k++) {
+      const p = parts[k < count ? k : 2 * count - 1 - k];
+      if (p.parent < 0) continue;
+      const q = parts[p.parent], w = p.ii + q.ii, m = p.im + q.im;
+      if (m <= 0) continue;
+      if (p.pull > 0 && k < count) {
+        const e = ragWrap((p.a - q.a) - (p.ta - q.ta)) * p.pull / w;
+        p.a -= e * p.ii; q.a += e * q.ii;
+      }
+      if (p.set.limited) {
+        const rel = p.sign * (p.a - q.a - p.ref), lo = p.lo - p.slackLo, hi = p.hi + p.slackHi, over = rel < lo ? rel - lo : rel > hi ? rel - hi : 0;
+        if (over !== 0) { const e = p.sign * over / w; p.a -= e * p.ii; q.a += e * q.ii; }
+      }
+      const pc = Math.cos(p.a), ps = Math.sin(p.a), qc = Math.cos(q.a), qs = Math.sin(q.a);
+      const rx = pc * p.jx - ps * p.jy, ry = ps * p.jx + pc * p.jy, ux = qc * p.kx - qs * p.ky, uy = qs * p.kx + qc * p.ky;
+      const dx = q.x + ux - p.x - rx, dy = q.y + uy - p.y - ry;
+      const a = m + p.ii * ry * ry + q.ii * uy * uy, b = -p.ii * rx * ry - q.ii * ux * uy, c = m + p.ii * rx * rx + q.ii * ux * ux;
+      const det = a * c - b * b, lx = (c * dx - b * dy) / det, ly = (a * dy - b * dx) / det;
+      p.x += p.im * lx; p.y += p.im * ly; p.a += p.ii * (rx * ly - ry * lx);
+      q.x -= q.im * lx; q.y -= q.im * ly; q.a -= q.ii * (ux * ly - uy * lx);
+    }
+    // Surfaces: push out, and hold still what friction can hold.
+    for (const pt of this._points) {
+      pt.hit[0] = pt.hit[1] = false;
+      for (let k = 0; k < pt.planes; k++) {
+        const p = parts[pt.part], cs = Math.cos(p.a), sn = Math.sin(p.a), nx = pt.nx[k], ny = pt.ny[k];
+        const cx = cs * pt.x - sn * pt.y - nx * pt.r, cy = sn * pt.x + cs * pt.y - ny * pt.r; // the touching point, from the centre
+        const depth = nx * (p.x + cx) + ny * (p.y + cy) - pt.d[k] + pt.slack;
+        if (depth >= 0) continue;
+        pt.hit[k] = true;
+        pt.cx[k] = cx; pt.cy[k] = cy;
+        pt.vn[k] = nx * (p.vx - p.va * cy) + ny * (p.vy + p.va * cx);
+        const rn = cx * ny - cy * nx, push = -depth / (p.im + p.ii * rn * rn);
+        p.x += p.im * push * nx; p.y += p.im * push * ny; p.a += p.ii * rn * push;
+        const turn = p.sa - p.a, tc = Math.cos(turn), ts = Math.sin(turn); // the same point at the start of the sub-step
+        const wasX = p.sx + tc * cx - ts * cy, wasY = p.sy + ts * cx + tc * cy;
+        const slide = -ny * (p.x + cx - wasX) + nx * (p.y + cy - wasY), rt = cx * nx + cy * ny;
+        const most = Math.max(0, p.set.friction) * push, hold = ragClamp(-slide / (p.im + p.ii * rt * rt), -most, most);
+        p.x -= p.im * hold * ny; p.y += p.im * hold * nx; p.a += p.ii * rt * hold;
+      }
+    }
+    for (const p of parts) if (p.loose) { p.vx = (p.x - p.sx) / h; p.vy = (p.y - p.sy) / h; p.va = (p.a - p.sa) / h; }
+    // Bounce, and no speed left over from being pushed out.
+    for (const pt of this._points)
+      for (let k = 0; k < pt.planes; k++) {
+        if (!pt.hit[k]) continue;
+        const p = parts[pt.part], nx = pt.nx[k], ny = pt.ny[k], cx = pt.cx[k], cy = pt.cy[k];
+        const vn = nx * (p.vx - p.va * cy) + ny * (p.vy + p.va * cx), rn = cx * ny - cy * nx;
+        const want = pt.vn[k] < -0.1 * unit ? -ragClamp(p.set.bounce, 0, 1) * pt.vn[k] : 0;
+        const j = (want - vn) / (p.im + p.ii * rn * rn);
+        p.vx += p.im * j * nx; p.vy += p.im * j * ny; p.va += p.ii * rn * j;
+      }
+  }
+
+  _step() {
+    const parts = this.parts;
+    for (const p of parts) { p.ox = p.x; p.oy = p.y; p.oa = p.a; }
+    if (this._asleep) return;
+    this._findPlanes();
+    const h = RAG_STEP / this._substeps;
+    for (const p of parts) {
+      const s = ragClamp(this._hitStrength >= 0 ? this._hitStrength : this.strength >= 0 ? f32(this.strength) : p.set.strength, 0, 1) * RAG_MUSCLE;
+      p.pull = s > 0 ? 1 / (1 + 1 / (s * h * s * h)) : 0;
+      p.damp = 1 - Math.exp(-(this._damping + 1.4 * s) * h);
+      p.slackLo = Math.max(0, p.slackLo - RAG_LIMIT_RETURN * RAG_STEP);
+      p.slackHi = Math.max(0, p.slackHi - RAG_LIMIT_RETURN * RAG_STEP);
+    }
+    // A body that touches something and hardly moves comes to rest soon, instead of an arm that swings on for half a minute.
+    const thick = this._air + ragClamp((this._settle - 0.3) * 4, 0, 6), drag = Math.exp(-thick * h), spin = Math.exp(-(thick + 0.5) * h);
+    for (let i = 0; i < this._substeps; i++) this._substep(h, drag, spin);
+    // Rounded far below what can be seen: languages whose sin and cos differ in the last digit stay together for good.
+    for (const p of parts) {
+      if (!p.loose) continue;
+      p.x = ragFine(p.x, 65536); p.y = ragFine(p.y, 65536); p.a = ragFine(p.a, 67108864);
+      p.vx = ragFine(p.vx, 4096); p.vy = ragFine(p.vy, 4096); p.va = ragFine(p.va, 65536);
+    }
+    let calm = this._whole && this._grab < 0, slow = calm && this._points.some((pt) => pt.planes > 0);
+    for (const p of parts) slow = slow && ragHypot(p.vx, p.vy) < 0.15 * this._unit;
+    this._settle = slow ? this._settle + RAG_STEP : 0;
+    for (const p of parts) calm = calm && ragHypot(p.vx, p.vy) < 0.02 * this._unit && Math.abs(p.va) < 0.3;
+    this._rest = calm ? this._rest + RAG_STEP : 0;
+    if (this._rest >= RAG_REST) {
+      this._asleep = true;
+      for (const p of parts) p.vx = p.vy = p.va = 0;
+    }
+  }
+
+  // Hands the parts to the skeleton: a loose part gets its angle, and its place when nothing carries it.
+  _write(sk) {
+    if (!sk.overrides || sk.overrides.length !== sk.bones.length) sk.overrides = new Array(sk.bones.length).fill(null);
+    const t = this._clock / RAG_STEP, w = this._weight, scX = this._scX, scY = this._scY;
+    for (const p of this.parts) {
+      if (!p.loose) { p.fa = p.ta; sk.overrides[p.bone] = null; continue; }
+      const a = p.oa + (p.a - p.oa) * t;
+      if (p.parent < 0) p.fa = p.ta + ragWrap(a - p.ta) * (w < 1 ? w : 1);
+      else {
+        const q = this.parts[p.parent], qa = q.loose ? q.oa + (q.a - q.oa) * t : q.ta, animated = p.ta - q.ta;
+        p.fa = q.fa + animated + ragWrap(a - qa - animated) * w;
+      }
+      const o = sk.overrides[p.bone] || (sk.overrides[p.bone] = { placed: false, a: 1, b: 0, c: 0, d: 1, x: 0, y: 0 });
+      const turn = p.fa - p.ta, cs = Math.cos(turn), sn = Math.sin(turn);
+      o.a = (cs * p.la - sn * p.lc) * scX; o.b = (cs * p.lb - sn * p.ld) * scX;
+      o.c = (sn * p.la + cs * p.lc) * scY; o.d = (sn * p.lb + cs * p.ld) * scY;
+      o.placed = p.parent < 0;
+      if (o.placed) {
+        const ac = Math.cos(a), as = Math.sin(a);
+        const x = p.ox + (p.x - p.ox) * t - ac * p.cx + as * p.cy, y = p.oy + (p.y - p.oy) * t - as * p.cx - ac * p.cy;
+        o.x = (p.bx + (x - p.bx) * w) * scX + this._offX; o.y = (p.by + (y - p.by) * w) * scY + this._offY;
+      }
+    }
+  }
+
+  /** After the animation was applied and before skeleton.updateWorldTransform(). */
+  update(sk, delta) {
+    if (!this._on) { sk.overrides = null; return; }
+    this._place(sk);
+    if (this.strength !== this._lastStrength || this.gravityScale !== this._lastGravity) { this._lastStrength = this.strength; this._lastGravity = this.gravityScale; this.wake(); }
+    // A body that is only limp needs no animated pose: half the work.
+    if (!this.limp) this._readPose(sk);
+    if (!this._frozen) {
+      this._clock += Math.max(0, f32(delta));
+      let n = Math.floor(this._clock / RAG_STEP + 1e-3);
+      if (n > RAG_MAX_STEPS) { n = RAG_MAX_STEPS; this._clock = n * RAG_STEP; }
+      this._clock = Math.max(0, this._clock - n * RAG_STEP);
+      if (n > 0) for (const p of this.parts) {
+        if (p.loose) continue;
+        p.vx = (p.tx - p.x) / (n * RAG_STEP); p.vy = (p.ty - p.y) / (n * RAG_STEP); p.va = (p.ta - p.a) / (n * RAG_STEP);
+      }
+      for (let i = 0; i < n; i++) this._step();
+    }
+    if (this._hold >= 0) {
+      this._hold -= delta;
+      if (this._hold < 0) { this._hold = -1; this._rate = this._fade > 0 ? 1 / this._fade : 1e9; }
+    } else if (this._rate > 0) {
+      this._weight -= this._rate * delta;
+      if (this._weight <= 0) { this._on = false; sk.overrides = null; this.release(); return; }
+    }
+    this._write(sk);
+  }
 }
 
 // ---------------------------------------------------------------- atlas

@@ -234,6 +234,7 @@ bool Skeleton::needsRebuild(const SkeletonData& d) const {
 
 void Skeleton::build(const SkeletonData& d) {
     data = &d;
+    overrides.clear();
     bones.assign(d.bones.size(), Bone());
     for (size_t i = 0; i < bones.size(); i++) {
         bones[i].index = (int)i;
@@ -447,13 +448,25 @@ void Skeleton::updateWorldTransform(Physics phys) {
         b.ax = b.x; b.ay = b.y; b.arotation = b.rotation;
         b.ascaleX = b.scaleX; b.ascaleY = b.scaleY; b.ashearX = b.shearX; b.ashearY = b.shearY;
     }
+    auto anyOverridden = [&](const std::vector<int>& list) {
+        return !overrides.empty() && std::any_of(list.begin(), list.end(), [&](int b) { return overridden(b); });
+    };
     for (auto& item : updateCache) {
         switch (item.type) {
-        case CacheType::Bone: bones[item.index].update(*this); break;
-        case CacheType::Ik: applyIk(*this, item.index); break;
-        case CacheType::Transform: applyTransform(*this, item.index); break;
-        case CacheType::Path: applyPath(*this, item.index); break;
-        case CacheType::Physics: applyPhysics(*this, item.index, phys); break;
+        case CacheType::Bone: {
+            Bone& b = bones[item.index];
+            if (!overridden(item.index)) { b.update(*this); break; }
+            const BoneOverride& o = overrides[item.index];
+            const WorldMatrix& p = parentMatrix(item.index);
+            b.worldX = o.placed ? o.x : p.a * b.x + p.b * b.y + p.worldX;
+            b.worldY = o.placed ? o.y : p.c * b.x + p.d * b.y + p.worldY;
+            b.a = o.a; b.b = o.b; b.c = o.c; b.d = o.d;
+            break;
+        }
+        case CacheType::Ik: if (!anyOverridden(data->ik[item.index].bones)) applyIk(*this, item.index); break;
+        case CacheType::Transform: if (!anyOverridden(data->transforms[item.index].bones)) applyTransform(*this, item.index); break;
+        case CacheType::Path: if (!anyOverridden(data->paths[item.index].bones)) applyPath(*this, item.index); break;
+        case CacheType::Physics: if (!overridden(data->physics[item.index].bone)) applyPhysics(*this, item.index, phys); break;
         case CacheType::Slider: applySlider(*this, item.index); break;
         }
     }

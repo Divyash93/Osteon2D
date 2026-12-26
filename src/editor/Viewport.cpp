@@ -9,6 +9,8 @@
 
 namespace osteon {
 
+static const char* const kShearMeshNote = "The image is a mesh now, so it can lean";
+
 static ImU32 toU32(const Color& c, float a = 1) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, c.a * a)); }
 static const ImU32 kSelect = IM_COL32(90, 210, 255, 255);
 static const ImU32 kSelectFill = IM_COL32(90, 210, 255, 90);
@@ -214,7 +216,13 @@ void Editor::viewport() {
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(vpOrigin, ImVec2(vpOrigin.x + vpSize.x, vpOrigin.y + vpSize.y), true);
+    const bool bonesOn = showBones;
+    decltype(doc.selection) chosen;
+    if (ragTest) { showBones = false; chosen.swap(doc.selection); } // only the character while it falls: no bones, no handles
     drawOverlay(dl);
+    if (ragTest) chosen.swap(doc.selection);
+    showBones = bonesOn;
+    drawRagdoll(dl);
     drawReferenceBox(dl);
     viewportInput();
     settlePose();
@@ -908,6 +916,7 @@ void Editor::viewportInput() {
         meshSoftRadius = clampf(meshSoftRadius * std::pow(1.15f, io.MouseWheel), 2, 150);
     } else if (vpHovered && io.MouseWheel != 0) wheelZoom(io.MouseWheel, mouse); // the point under the pointer stays put
 
+    if (ragdollInput()) return; // the body parts of the Ragdoll window, and the limp character while its test runs
     if (referenceBoxInput()) return; // the box around a reference picture comes first while its Transform is on
 
     if (doc.tool == Tool::Rotate || doc.tool == Tool::Translate || doc.tool == Tool::Scale || doc.tool == Tool::Shear) lastTransformTool = doc.tool;
@@ -1412,7 +1421,7 @@ void Editor::viewportInput() {
             if (a && doc.mode == Mode::Setup && (a->type == AttachmentType::Region || a->type == AttachmentType::Point)) {
                 drag.attachment = doc.primary();
                 drag.startAtt = *a;
-            } else if (a && doc.mode == Mode::Setup && a->isVertex() && !a->isWeighted()) {
+            } else if (a && doc.mode == Mode::Setup && a->isVertex() && a->type != AttachmentType::LinkedMesh && (!a->isWeighted() || (a->type == AttachmentType::Mesh && drag.handle))) {
                 drag.attachment = doc.primary();
                 drag.startAtt = *a;
             } else drag.active = false;
@@ -1899,23 +1908,22 @@ void Editor::viewportInput() {
             const Bone& b = doc.sk.bones[doc.data.slots[si].bone];
             if (a) {
                 const Attachment& s = drag.startAtt;
-                if (a->type == AttachmentType::Region || a->type == AttachmentType::Point) {
+                if (s.type == AttachmentType::Region || s.type == AttachmentType::Point || s.type == AttachmentType::Mesh) {
                     Vec2 origin = b.localToWorld({s.x, s.y});
+                    Document::ImagePlace to = Document::imagePlace(s);
+                    // How far the mouse has gone round the origin; a mirrored bone turns the other way.
+                    float turn = wrapDeg(atan2Deg(mw.y - origin.y, mw.x - origin.x) - atan2Deg(drag.startWorld.y - origin.y, drag.startWorld.x - origin.x));
+                    if (b.a * b.d - b.b * b.c < 0) turn = -turn;
                     switch (drag.tool) {
                     case Tool::Translate: case Tool::Pose: {
                         Vec2 dd = delta;
                         if (drag.handle == 1) dd = drag.axX * delta.dot(drag.axX);
                         else if (drag.handle == 2) dd = drag.axY * delta.dot(drag.axY);
                         Vec2 l = b.worldToLocal(origin + dd);
-                        a->x = l.x; a->y = l.y;
+                        to.x = l.x; to.y = l.y;
                         break;
                     }
-                    case Tool::Rotate: {
-                        float a0 = atan2Deg(drag.startWorld.y - origin.y, drag.startWorld.x - origin.x);
-                        float a1 = atan2Deg(mw.y - origin.y, mw.x - origin.x);
-                        a->rotation = s.rotation + wrapDeg(a1 - a0);
-                        break;
-                    }
+                    case Tool::Rotate: to.rotation = s.rotation + turn; break;
                     case Tool::Scale: {
                         Vec2 v0 = drag.startWorld - origin, v1 = mw - origin;
                         float d0 = v0.len(), d1 = v1.len();
@@ -1923,12 +1931,21 @@ void Editor::viewportInput() {
                             Vec2 ax = drag.handle == 1 ? drag.axX : drag.axY;
                             if (std::fabs(v0.dot(ax)) > 2 / zoom) {
                                 float r = v1.dot(ax) / v0.dot(ax);
-                                if (drag.handle == 1) a->scaleX = s.scaleX * r; else a->scaleY = s.scaleY * r;
+                                if (drag.handle == 1) to.scaleX = s.scaleX * r; else to.scaleY = s.scaleY * r;
                             }
-                        } else if (d0 > 2 / zoom) { a->scaleX = s.scaleX * d1 / d0; a->scaleY = s.scaleY * d1 / d0; }
+                        } else if (d0 > 2 / zoom) { to.scaleX = s.scaleX * d1 / d0; to.scaleY = s.scaleY * d1 / d0; }
                         break;
                     }
+                    case Tool::Shear:
+                        if (drag.handle == 2 || (drag.handle != 1 && io.KeyShift)) to.shearY = s.shearY + turn;
+                        else to.shearX = s.shearX + turn;
+                        break;
                     default: break;
+                    }
+                    if (s.type == AttachmentType::Point) { a->x = to.x; a->y = to.y; a->rotation = to.rotation; a->scaleX = to.scaleX; a->scaleY = to.scaleY; }
+                    else {
+                        const bool wasRegion = a->type == AttachmentType::Region;
+                        if (doc.placeImage(si, *a, s, to) && wasRegion && a->type == AttachmentType::Mesh) setStatus(kShearMeshNote);
                     }
                 } else if (a->isVertex()) { // translate whole unweighted vertex attachment
                     for (size_t k = 0; k + 1 < s.vertices.size(); k += 2) {
@@ -1942,6 +1959,8 @@ void Editor::viewportInput() {
         doc.updatePose();
     }
     if (!down) {
+        if (drag.moved && drag.attachment.type == SelType::Attachment)
+            if (const Attachment* a = selectedAttachment()) doc.placeDeformKeys(drag.attachment.index, drag.startAtt, *a);
         if (drag.moved) doc.commitEdit(); else doc.cancelEdit();
         drag.active = false;
     }
@@ -1962,20 +1981,36 @@ Editor::GizmoTarget Editor::gizmoTarget() {
     float rot = 0, rotY = 90; // rotY: direction of the Y axis (differs from rot + 90 once the bone is sheared)
     Vec2 origin;
     int parentBone = -1;
+    // Where a local direction points in the world.
+    auto side = [](const WorldMatrix& m, float deg) { return atan2Deg(m.c * cosDeg(deg) + m.d * sinDeg(deg), m.a * cosDeg(deg) + m.b * sinDeg(deg)); };
     if (p.type == SelType::Bone && p.index < (int)doc.sk.bones.size()) {
         const Bone& b = doc.sk.bones[p.index];
         origin = {b.worldX, b.worldY};
         rot = b.worldRotationX();
         rotY = b.worldRotationY();
         parentBone = b.parent;
+        if (b.inherit == Inherit::Normal) {
+            const WorldMatrix& pm = doc.sk.parentMatrix(p.index);
+            g.restX = side(pm, b.arotation + (b.ascaleX < 0 ? 180 : 0));
+            g.restY = side(pm, b.arotation + (b.ascaleY < 0 ? 270 : 90));
+        } else { g.restX = rot - b.ashearX; g.restY = rotY - b.ashearY; }
+        g.leans = true;
     } else if (p.type == SelType::Attachment && doc.mode == Mode::Setup && p.index < (int)doc.sk.slots.size()) {
         int si = -1;
         Attachment* a = selectedAttachment(&si);
         if (!a || si < 0) return g;
         const Bone& b = doc.sk.bones[doc.data.slots[si].bone];
-        if (a->type == AttachmentType::Region || a->type == AttachmentType::Point) {
+        if (doc.tool == Tool::Shear && a->type != AttachmentType::Region && a->type != AttachmentType::Mesh) return g; // only images can lean
+        if (a->type == AttachmentType::Region || a->type == AttachmentType::Point || a->type == AttachmentType::Mesh) {
             origin = b.localToWorld({a->x, a->y});
             rot = b.worldRotationX() + a->rotation;
+            if (doc.tool == Tool::Shear || (doc.tool == Tool::Scale && a->type == AttachmentType::Mesh)) { // the image's real sides
+                rot = side(b, a->rotation + a->shearX);
+                rotY = side(b, a->rotation + 90 + a->shearY);
+                g.restX = side(b, a->rotation);
+                g.restY = side(b, a->rotation + 90);
+                g.leans = true;
+            } else rotY = rot + 90;
         } else if (a->isVertex() && !a->isWeighted()) {
             origin = {b.worldX, b.worldY};
             rot = b.worldRotationX();
@@ -1991,7 +2026,7 @@ Editor::GizmoTarget Editor::gizmoTarget() {
     g.x = {cosDeg(rot), sinDeg(rot)};
     g.y = {-sinDeg(rot), cosDeg(rot)};
     // The Shear gizmo follows the real axes: shearing X turns only the X axis, shearing Y only the Y axis, as in Spine.
-    if (doc.tool == Tool::Shear && p.type == SelType::Bone) g.y = {cosDeg(rotY), sinDeg(rotY)};
+    if (doc.tool == Tool::Shear) g.y = {cosDeg(rotY), sinDeg(rotY)};
     return g;
 }
 
@@ -2091,30 +2126,36 @@ void Editor::drawGizmo(ImDrawList* dl) {
     }
     case Tool::Shear: {
         ImU32 cx = pick(1, gRed, redLit), cy = pick(2, gGreen, greenLit);
-        Sel sp = doc.primary();
-        if (sp.type == SelType::Bone && sp.index < (int)doc.sk.bones.size()) {
-            // A wedge per axis, swept from the unsheared direction to the current one, so it shows how far each axis has been sheared.
-            const Bone& b = doc.sk.bones[sp.index];
-            const float R = kShearLen * 0.8f * u, d2r = 3.14159265f / 180.0f;
-            auto wedge = [&](float restDeg, float shearDeg, ImU32 col) {
-                if (std::fabs(shearDeg) < 0.01f) return;
-                // One anti-aliased convex polygon per slice of at most 170 degrees (a wedge is concave past 180);
-                // separate triangles would leave soft seams, so the fill stays smooth.
-                int slices = (int)std::ceil(std::fabs(shearDeg) / 170.0f);
-                float step = shearDeg / slices;
-                for (int s = 0; s < slices; s++) {
-                    ImVec2 q[64];
-                    int n = 0, segs = std::max(4, (int)(std::fabs(step) / 3));
-                    q[n++] = c;
-                    for (int i = 0; i <= segs; i++) {
-                        float a = -(restDeg + step * s + step * i / segs) * d2r;
-                        q[n++] = ImVec2(c.x + std::cos(a) * R, c.y + std::sin(a) * R);
+        if (g.leans) {
+            // How far each axis leans: a wedge at both of its ends, from where the axis was to where it is, which grow into a
+            // full circle at half a turn, and thin lines that stay where the axis was. Past half a turn the short way round is shown.
+            const float R = kShearLen * 0.6f * u, d2r = 3.14159265f / 180.0f;
+            auto wedges = [&](float rest, Vec2 now, int r, int gr) {
+                const float sweep = wrapDeg(atan2Deg(now.y, now.x) - rest);
+                if (std::fabs(sweep) < 0.05f) return;
+                const ImU32 fill = IM_COL32(r, gr, 40, 80), rim = IM_COL32(r, gr, 40, 150), line = IM_COL32(r, gr, 40, 220);
+                for (float end : {0.0f, 180.0f}) {
+                    const float a0 = -(rest + end) * d2r, a1 = a0 - sweep * d2r;
+                    const int segs = std::max(4, (int)(std::fabs(sweep) / 3));
+                    // Two halves, each convex. Hard edges here, or they would overlap in a soft seam; the rim smooths the outside.
+                    const ImDrawListFlags was = dl->Flags;
+                    dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+                    for (int s = 0; s < 2; s++) {
+                        dl->PathClear();
+                        dl->PathLineTo(c);
+                        dl->PathArcTo(c, R, a0 + (a1 - a0) * s / 2, a0 + (a1 - a0) * (s + 1) / 2, segs);
+                        dl->PathFillConvex(fill);
                     }
-                    dl->AddConvexPolyFilled(q, n, col);
+                    dl->Flags = was;
+                    dl->PathClear();
+                    dl->PathArcTo(c, R, a0, a1, segs * 2);
+                    dl->PathStroke(rim, 0, 1.3f * u);
+                    const ImVec2 d(std::cos(a0), std::sin(a0));
+                    dl->AddLine(at(d, 14), at(d, kShearLen * 0.76f), line, 1.6f * u);
                 }
             };
-            wedge(b.worldRotationX() - b.ashearX, b.ashearX, IM_COL32(228, 40, 40, 95));
-            wedge(b.worldRotationY() - b.ashearY, b.ashearY, IM_COL32(40, 228, 40, 95));
+            wedges(g.restX, g.x, 228, 40);
+            wedges(g.restY, g.y, 40, 228);
         }
         auto dotDir = [&](ImVec2 d, ImU32 cc) {
             shaft(d, kShaftStart, kShearLen - 3, cc);
@@ -2538,7 +2579,8 @@ void Editor::viewportToolbarImpl() {
     // Transform tools with numeric fields for the primary selected bone (or attachment, in Setup mode).
     Sel p = doc.primary();
     int bone = p.type == SelType::Bone ? p.index : -1;
-    Attachment* att = bone < 0 ? selectedAttachment() : nullptr;
+    int attSlot = -1;
+    Attachment* att = bone < 0 ? selectedAttachment(&attSlot) : nullptr;
     Document::LocalPose pose{};
     if (bone >= 0) pose = doc.bonePose(bone);
     auto keyButton = [&](const char* id, TimelineType t, int ch) {
@@ -2554,6 +2596,17 @@ void Editor::viewportToolbarImpl() {
         ImVec2 dia[4] = {ImVec2(cc.x, cc.y - 5 * u), ImVec2(cc.x + 5 * u, cc.y), ImVec2(cc.x, cc.y + 5 * u), ImVec2(cc.x - 5 * u, cc.y)};
         cdl->AddConvexPolyFilled(dia, 4, uiG(IM_COL32(245, 245, 245, 255)));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(keyed ? "Keyed at this frame (click to re-key)" : "Set key");
+    };
+    // An image's fields: every edit moves its shape from the place it has to the new one.
+    const bool image = att && (att->type == AttachmentType::Region || (att->type == AttachmentType::Mesh && doc.mode == Mode::Setup));
+    const bool placed = att && (image || att->type == AttachmentType::Point);
+    Document::ImagePlace at = placed ? Document::imagePlace(*att) : Document::ImagePlace{};
+    auto applyPlace = [&] {
+        if (!image) { att->x = at.x; att->y = at.y; att->rotation = at.rotation; att->scaleX = at.scaleX; att->scaleY = at.scaleY; return; }
+        const bool wasRegion = att->type == AttachmentType::Region;
+        if (!doc.typeImagePlace(attSlot, *att, at)) return;
+        if (wasRegion && att->type == AttachmentType::Mesh) setStatus(kShearMeshNote);
+        doc.updatePose();
     };
     auto applyPose = [&](int ch) { if (bone >= 0) { doc.setBonePose(bone, pose, ch); doc.updatePose(); } };
     int emptyRow = 0;
@@ -2573,7 +2626,7 @@ void Editor::viewportToolbarImpl() {
     ImGui::SameLine(0, 4 * u);
     ImGui::SetNextItemWidth(fw * 2 + st.ItemSpacing.x);
     if (bone >= 0) { if (dragFloatEdit(doc, "##rot", &pose.rotation, 0.5f, "%.2f", "Rotate")) applyPose((int)Channel::Rotate); }
-    else if (att) dragFloatEdit(doc, "##rot", &att->rotation, 0.5f, "%.2f", "Rotate");
+    else if (placed) { if (dragFloatEdit(doc, "##rot", &at.rotation, 0.5f, "%.2f", "Rotate")) applyPlace(); }
     else disabledFields(1);
     keyButton("##kr", TimelineType::Rotate, (int)Channel::Rotate);
 
@@ -2588,7 +2641,7 @@ void Editor::viewportToolbarImpl() {
             else { pose.x = v[0]; pose.y = v[1]; }
             applyPose((int)Channel::Translate);
         }
-    } else if (att) { float v[2] = {att->x, att->y}; if (dragFloat2Edit(doc, "##tr", v, 0.5f, "%.2f", "Move attachment")) { att->x = v[0]; att->y = v[1]; } }
+    } else if (placed) { float v[2] = {at.x, at.y}; if (dragFloat2Edit(doc, "##tr", v, 0.5f, "%.2f", "Move attachment")) { at.x = v[0]; at.y = v[1]; applyPlace(); } }
     else disabledFields(2);
     keyButton("##kt", TimelineType::Translate, (int)Channel::Translate);
 
@@ -2596,7 +2649,7 @@ void Editor::viewportToolbarImpl() {
     ImGui::SameLine(0, 4 * u);
     ImGui::SetNextItemWidth(fw * 2 + st.ItemSpacing.x);
     if (bone >= 0) { float v[2] = {pose.sx, pose.sy}; if (dragFloat2Edit(doc, "##sc", v, 0.01f, "%.3f", "Scale")) { pose.sx = v[0]; pose.sy = v[1]; applyPose((int)Channel::Scale); } }
-    else if (att) { float v[2] = {att->scaleX, att->scaleY}; if (dragFloat2Edit(doc, "##sc", v, 0.01f, "%.3f", "Scale attachment")) { att->scaleX = v[0]; att->scaleY = v[1]; } }
+    else if (placed) { float v[2] = {at.scaleX, at.scaleY}; if (dragFloat2Edit(doc, "##sc", v, 0.01f, "%.3f", "Scale attachment")) { at.scaleX = v[0]; at.scaleY = v[1]; applyPlace(); } }
     else disabledFields(2);
     keyButton("##ks", TimelineType::Scale, (int)Channel::Scale);
 
@@ -2604,6 +2657,7 @@ void Editor::viewportToolbarImpl() {
     ImGui::SameLine(0, 4 * u);
     ImGui::SetNextItemWidth(fw * 2 + st.ItemSpacing.x);
     if (bone >= 0) { float v[2] = {pose.shx, pose.shy}; if (dragFloat2Edit(doc, "##sh", v, 0.5f, "%.2f", "Shear")) { pose.shx = v[0]; pose.shy = v[1]; applyPose((int)Channel::Shear); } }
+    else if (image && doc.mode == Mode::Setup) { float v[2] = {at.shearX, at.shearY}; if (dragFloat2Edit(doc, "##sh", v, 0.5f, "%.2f", "Shear image")) { at.shearX = v[0]; at.shearY = v[1]; applyPlace(); } }
     else disabledFields(2);
     keyButton("##kh", TimelineType::Shear, (int)Channel::Shear);
     ImGui::EndGroup();

@@ -56,16 +56,19 @@ void Document::checkpoint(const std::string& label) {
 }
 
 void Document::beginEdit(const std::string& label) {
+    finishEdit();
     if (!openEdit) openEdit = snapshot(label);
 }
 
 void Document::beginMachineEdit(const std::string& label, const StateMachine& before) {
+    finishEdit();
     if (openEdit) return;
     openEdit = snapshot(label);
     openEdit->machine = before;
 }
 
 void Document::beginExtrasEdit(const std::string& label, const Extras& before) {
+    finishEdit();
     if (openEdit) return;
     openEdit = snapshot(label);
     openEdit->extras = before;
@@ -73,7 +76,7 @@ void Document::beginExtrasEdit(const std::string& label, const Extras& before) {
 
 static bool sameExtras(const Document::Extras& a, const Document::Extras& b) {
     return a.references == b.references && a.audioTracks == b.audioTracks && a.previewLayers == b.previewLayers &&
-           rootMotionToJson(a.rootMotion) == rootMotionToJson(b.rootMotion);
+           a.ragdoll == b.ragdoll && rootMotionToJson(a.rootMotion) == rootMotionToJson(b.rootMotion);
 }
 
 static std::string fingerprint(const SkeletonData& d) {
@@ -82,6 +85,7 @@ static std::string fingerprint(const SkeletonData& d) {
 }
 
 void Document::commitEdit() {
+    editEnding = false;
     if (!openEdit) return;
     // A gesture that changed nothing (a click on a slider) must not become an undo step.
     // The binary form is about 20x faster to write; it does not hold every editor field, so only when it is the same
@@ -98,7 +102,7 @@ void Document::commitEdit() {
     dirty = true;
 }
 
-void Document::cancelEdit() { openEdit.reset(); }
+void Document::cancelEdit() { editEnding = false; openEdit.reset(); }
 
 void Document::restore(Snapshot&& s) {
     const Animation* open = currentAnimation();
@@ -112,6 +116,7 @@ void Document::restore(Snapshot&& s) {
     audioTracks = std::move(s.extras.audioTracks);
     previewLayers = std::move(s.extras.previewLayers);
     rootMotion = std::move(s.extras.rootMotion);
+    ragdoll = std::move(s.extras.ragdoll);
     if (open) {
         if (const int same = data.findAnimation(name); same >= 0) animation = same;
         else if (count != data.animations.size()) animation = s.animation; // it was made by this step: back to the one before it
@@ -180,6 +185,7 @@ void Document::updatePose(float physicsDelta) {
     if (sk.needsRebuild(data)) {
         sk.skin = skin;
         sk.build(data);
+        if (ragdollRun) ragdollRun->configure(data, ragdoll); // it must not hold bones that are gone
     } else if (sk.skin != skin) {
         sk.skin = skin;
         sk.updateCacheOrder();
@@ -188,8 +194,9 @@ void Document::updatePose(float physicsDelta) {
         sk.updateCacheOrder();
     }
     Animation* anim = mode == Mode::Animate ? currentAnimation() : nullptr;
+    const bool limp = ragdollRun && ragdollRun->active();
     // Stopped with Simulate off (or Deterministic on): the physics is re-run from frame 0 up to the current frame.
-    if (anim && !playing && !sk.physics.empty() && (deterministic || !simulate) && (time != simTime || animation != simAnim || simInvalid)) {
+    if (anim && !playing && !limp && !sk.physics.empty() && (deterministic || !simulate) && (time != simTime || animation != simAnim || simInvalid)) {
         const float step = 1.0f / 60;
         int steps = std::min(600, (int)std::floor(time / step));
         sk.time = 0;
@@ -219,9 +226,15 @@ void Document::updatePose(float physicsDelta) {
         sk.slots[key.first].deform = pd.offsets;
         sk.slots[key.first].deformFor = key.second;
     }
+    if (ragdollRun) {
+        ragdollRun->update(sk, ragdollDelta);
+        if (limp) physicsDelta = ragdollDelta;
+        ragdollDelta = 0;
+    }
     sk.update(physicsDelta);
     Physics phys = Physics::None;
     if (mode == Mode::Animate) phys = playing ? Physics::Update : Physics::Pose;
+    if (limp) phys = Physics::Update; // hair and capes swing with the body
     sk.updateWorldTransform(phys);
 }
 
@@ -400,6 +413,7 @@ void Document::compensate(int bi, const Skeleton& before) {
                             Vec2 l = nb.worldToLocal(ob.localToWorld({a.vertices[i], a.vertices[i + 1]}));
                             a.vertices[i] = l.x; a.vertices[i + 1] = l.y;
                         }
+                        if (a.type == AttachmentType::Mesh) { Vec2 l = nb.worldToLocal(ob.localToWorld({a.x, a.y})); a.x = l.x; a.y = l.y; a.rotation += dRot; }
                     }
                 }
             }
@@ -1156,6 +1170,7 @@ bool Document::renameSelection(const std::string& n) {
         data.bones[p.index].name = n;
         for (auto& l : previewLayers) std::replace(l.bones.begin(), l.bones.end(), old, n);
         for (auto& sp : poses) for (auto& b : sp.bones) if (b.bone == old) b.bone = n;
+        for (auto& b : ragdoll.bodies) if (b.bone == old) b.bone = n;
         return true;
     }
     case SelType::Slot: if (taken(data.slots, p.index)) return false; checkpoint("Rename"); data.slots[p.index].name = n; return true;
@@ -1286,6 +1301,7 @@ void Document::moveSlotToBone(int si, int newBone) {
                 }
             } else if (a.isVertex() && !a.isWeighted()) {
                 for (size_t i = 0; i + 1 < a.vertices.size(); i += 2) remap(a.vertices[i], a.vertices[i + 1]);
+                if (a.type == AttachmentType::Mesh) { remap(a.x, a.y); a.rotation += dRot; }
             }
         }
     }
@@ -1790,6 +1806,11 @@ Document::MirrorBonesResult Document::mirrorBones(const std::vector<int>& picked
                         m.rotation = -a.rotation;
                         if (a.type == AttachmentType::Region) m.scaleY = -a.scaleY;
                     } else if (a.isVertex() && a.type != AttachmentType::LinkedMesh) {
+                        if (a.type == AttachmentType::Mesh) { // its placement mirrors like a region's
+                            const Vec2 c = mirrorPoint(data.slots[si].bone, a.x, a.y, nb);
+                            m.x = c.x; m.y = c.y;
+                            m.rotation = -a.rotation; m.scaleY = -a.scaleY; m.shearX = -a.shearX; m.shearY = -a.shearY;
+                        }
                         if (!a.isWeighted()) {
                             for (size_t v = 0; v + 1 < m.vertices.size(); v += 2) {
                                 const Vec2 p = mirrorPoint(data.slots[si].bone, a.vertices[v], a.vertices[v + 1], nb);
@@ -1881,23 +1902,152 @@ int Document::createSlider(const std::string& name, int animation) {
     return (int)data.sliders.size() - 1;
 }
 
+static void regionToMesh(Attachment& a) {
+    float c[8];
+    a.regionCorners(c);
+    a.type = AttachmentType::Mesh;
+    if (a.path.empty()) a.path = a.name;
+    a.vertices.assign(c, c + 8);
+    a.bones.clear();
+    a.worldVerticesLength = 8;
+    a.uvs = {0, 1, 0, 0, 1, 0, 1, 1};
+    a.triangles = {0, 1, 2, 2, 3, 0};
+    a.hullLength = 4;
+    a.edges = {0, 1, 1, 2, 2, 3, 3, 0};
+    a.width *= std::fabs(a.scaleX); a.height *= std::fabs(a.scaleY);
+}
+
+namespace {
+// x' = a x + b y + tx, y' = c x + d y + ty, in doubles so repeated edits do not wear the mesh.
+struct Affine {
+    double a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+    double det() const { return a * d - b * c; }
+    Affine operator*(const Affine& o) const {
+        return {a * o.a + b * o.c, a * o.b + b * o.d, c * o.a + d * o.c, c * o.b + d * o.d, a * o.tx + b * o.ty + tx, c * o.tx + d * o.ty + ty};
+    }
+    Affine inverse() const {
+        const double k = 1 / det();
+        return {d * k, -b * k, -c * k, a * k, (b * ty - d * tx) * k, (c * tx - a * ty) * k};
+    }
+};
+Affine affineOf(const Document::ImagePlace& p) {
+    const double r = 3.14159265358979323846 / 180, x = ((double)p.rotation + p.shearX) * r, y = ((double)p.rotation + 90 + p.shearY) * r;
+    return {std::cos(x) * p.scaleX, std::cos(y) * p.scaleY, std::sin(x) * p.scaleX, std::sin(y) * p.scaleY, p.x, p.y};
+}
+Affine affineOf(const WorldMatrix& m) { return {m.a, m.b, m.c, m.d, m.worldX, m.worldY}; }
+// Flat images cannot be opened up again, so a scale stops just before 0 and a shear just before the two axes meet.
+Document::ImagePlace notFlat(Document::ImagePlace p) {
+    for (float* s : {&p.scaleX, &p.scaleY}) if (std::fabs(*s) < 0.001f) *s = *s < 0 ? -0.001f : 0.001f;
+    if (std::fabs(std::cos(((double)p.shearY - p.shearX) * 3.14159265358979323846 / 180)) < 0.002) p.shearY += 0.2f;
+    return p;
+}
+}
+
+Document::ImagePlace Document::imagePlace(const Attachment& a) { return {a.x, a.y, a.rotation, a.scaleX, a.scaleY, a.shearX, a.shearY}; }
+
+bool Document::placeImage(int si, Attachment& a, const Attachment& from, const ImagePlace& wanted) {
+    if (si < 0 || si >= (int)data.slots.size()) return false;
+    if (from.type != AttachmentType::Region && from.type != AttachmentType::Mesh) return false;
+    Attachment out = from;
+    ImagePlace to = wanted;
+    if (out.type == AttachmentType::Region && (to.shearX != 0 || to.shearY != 0)) {
+        const ImagePlace shown = notFlat(imagePlace(out)); // an image scaled to nothing opens up a little first
+        out.scaleX = shown.scaleX; out.scaleY = shown.scaleY;
+        regionToMesh(out);
+    }
+    if (out.type == AttachmentType::Mesh) {
+        to = notFlat(to);
+        const Affine old = affineOf(imagePlace(out));
+        if (std::fabs(old.det()) < 1e-12) return false;
+        const Affine move = affineOf(to) * old.inverse();
+        auto put = [](const Affine& m, float& x, float& y) { const double px = x, py = y; x = (float)(m.a * px + m.b * py + m.tx); y = (float)(m.c * px + m.d * py + m.ty); };
+        if (!out.isWeighted()) {
+            for (size_t i = 0; i + 1 < out.vertices.size(); i += 2) put(move, out.vertices[i], out.vertices[i + 1]);
+        } else {
+            const Affine slot = affineOf(sk.bones[data.slots[si].bone]);
+            if (std::fabs(slot.det()) < 1e-12) return false;
+            const Affine world = slot * move * slot.inverse();
+            size_t v = 0;
+            for (size_t i = 0; i < out.bones.size();) {
+                const int n = out.bones[i++];
+                for (int k = 0; k < n && i < out.bones.size() && v + 2 < out.vertices.size(); k++, i++, v += 3) {
+                    const int bi = out.bones[i];
+                    if (bi < 0 || bi >= (int)sk.bones.size()) continue;
+                    const Affine bone = affineOf(sk.bones[bi]);
+                    if (std::fabs(bone.det()) > 1e-12) put(bone.inverse() * world * bone, out.vertices[v], out.vertices[v + 1]);
+                }
+            }
+        }
+        out.width *= std::fabs(to.scaleX / out.scaleX); out.height *= std::fabs(to.scaleY / out.scaleY);
+    }
+    out.x = to.x; out.y = to.y; out.rotation = to.rotation;
+    out.scaleX = to.scaleX; out.scaleY = to.scaleY; out.shearX = to.shearX; out.shearY = to.shearY;
+    a = std::move(out);
+    dirty = true;
+    return true;
+}
+
+bool Document::typeImagePlace(int si, Attachment& a, const ImagePlace& to) {
+    Attachment from = a;
+    if (openEdit) {
+        for (int s : {skin, 0})
+            if (s >= 0 && s < (int)data.skins.size() && s < (int)openEdit->data.skins.size() && data.skins[s].get(si, a.name) == &a)
+                if (const Attachment* began = openEdit->data.skins[s].get(si, a.name)) {
+                    from = *began;
+                    data.animations = openEdit->data.animations; // its deform keys turn from where they were, too
+                    break;
+                }
+    }
+    if (!placeImage(si, a, from, to)) return false;
+    placeDeformKeys(si, from, a);
+    return true;
+}
+
+void Document::placeDeformKeys(int si, const Attachment& from, const Attachment& now) {
+    if (from.type != AttachmentType::Mesh || now.type != AttachmentType::Mesh || si < 0 || si >= (int)data.slots.size()) return;
+    const Affine old = affineOf(imagePlace(from));
+    if (std::fabs(old.det()) < 1e-12) return;
+    const Affine move = affineOf(imagePlace(now)) * old.inverse();
+    if (std::fabs(move.a - 1) + std::fabs(move.b) + std::fabs(move.c) + std::fabs(move.d - 1) < 1e-9) return; // only moved: offsets stay
+    std::vector<Affine> each; // per x, y pair of a deform key
+    if (!now.isWeighted()) each.assign(now.vertices.size() / 2, move);
+    else {
+        const Affine slot = affineOf(sk.bones[data.slots[si].bone]);
+        if (std::fabs(slot.det()) < 1e-12) return;
+        const Affine world = slot * move * slot.inverse();
+        for (size_t i = 0; i < now.bones.size();) {
+            const int n = now.bones[i++];
+            for (int k = 0; k < n && i < now.bones.size(); k++, i++) {
+                const int bi = now.bones[i];
+                const Affine bone = bi >= 0 && bi < (int)sk.bones.size() ? affineOf(sk.bones[bi]) : Affine();
+                each.push_back(std::fabs(bone.det()) > 1e-12 ? bone.inverse() * world * bone : Affine());
+            }
+        }
+    }
+    auto shares = [&](const std::string& att) { // the mesh itself, and the linked meshes that use its shape
+        if (att == now.name) return true;
+        for (const Skin& s : data.skins)
+            if (const Attachment* l = s.get(si, att)) if (l->type == AttachmentType::LinkedMesh && l->parentMesh == now.name) return true;
+        return false;
+    };
+    for (Animation& an : data.animations)
+        for (Timeline& tl : an.timelines) {
+            if (tl.type != TimelineType::Deform || tl.target != si || !shares(tl.attachment)) continue;
+            for (Key& k : tl.keys)
+                for (size_t i = 0; k.deform.size() == each.size() * 2 && i < each.size(); i++) {
+                    const double x = k.deform[i * 2], y = k.deform[i * 2 + 1];
+                    k.deform[i * 2] = (float)(each[i].a * x + each[i].b * y);
+                    k.deform[i * 2 + 1] = (float)(each[i].c * x + each[i].d * y);
+                }
+        }
+}
+
 void Document::convertToMesh(int si, const std::string& name) {
     Attachment* a = nullptr;
     for (auto& s : data.skins) if ((a = s.get(si, name))) break;
     if (!a || a->type != AttachmentType::Region) return;
     checkpoint("Convert to mesh");
-    float c[8];
-    a->regionCorners(c);
-    a->type = AttachmentType::Mesh;
-    if (a->path.empty()) a->path = a->name;
-    a->vertices.assign(c, c + 8);
-    a->bones.clear();
-    a->worldVerticesLength = 8;
-    a->uvs = {0, 1, 0, 0, 1, 0, 1, 1};
-    a->triangles = {0, 1, 2, 2, 3, 0};
-    a->hullLength = 4;
-    a->edges = {0, 1, 1, 2, 2, 3, 3, 0};
-    a->width *= std::fabs(a->scaleX); a->height *= std::fabs(a->scaleY);
+    regionToMesh(*a);
 }
 
 void Document::convertToRegion(int si, const std::string& name) {
@@ -1928,6 +2078,7 @@ void Document::convertToRegion(int si, const std::string& name) {
     a->rotation = std::atan2(c[5] - c[3], c[4] - c[2]) * 57.2957795f;
     a->x = mx; a->y = my;
     a->scaleX = a->scaleY = 1;
+    a->shearX = a->shearY = 0;
     a->type = AttachmentType::Region;
     a->vertices.clear(); a->uvs.clear(); a->triangles.clear(); a->edges.clear(); a->bones.clear();
     a->hullLength = 0; a->worldVerticesLength = 0; a->wireframe = false;
@@ -2048,6 +2199,7 @@ void Document::newProject() {
     stateMachine = StateMachine();
     gameExport.clear();
     rootMotion.clear();
+    ragdoll = RagdollData();
     previewLayers.clear();
     poses.clear();
     undoStack.clear(); redoStack.clear(); openEdit.reset();
@@ -2172,6 +2324,7 @@ std::string Document::editorState(const std::string& projectDir) const {
         j["poses"].push_back(jp);
     }
     if (!rootMotion.empty()) j["rootMotion"] = rootMotionToJson(rootMotion);
+    if (!ragdoll.empty()) j["ragdoll"] = nlohmann::json::parse(writeRagdoll(ragdoll, false));
     if (!stateMachine.empty()) j["stateMachine"] = nlohmann::json::parse(writeStateMachine(stateMachine, false));
     return j.dump();
 }
@@ -2293,6 +2446,11 @@ void Document::applyEditorState(const std::string& text) {
                 poses.push_back(std::move(p));
             }
         rootMotion = j.contains("rootMotion") ? rootMotionFromJson(j["rootMotion"]) : std::map<std::string, RootMotionSetting>();
+        ragdoll = RagdollData();
+        if (j.contains("ragdoll")) {
+            std::string err;
+            readRagdoll(j["ragdoll"].dump(), ragdoll, err); // damaged data: no ragdoll
+        }
         stateMachine = StateMachine();
         if (j.contains("stateMachine") && j["stateMachine"].is_object()) {
             std::string err;

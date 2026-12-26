@@ -63,7 +63,7 @@ bool Editor::headerIcon(const char* id, Icon icon, const char* tooltip) {
 static Icon panelIcon(const std::string& name) {
     static const std::pair<const char*, Icon> icons[] = {{"Mesh Tools", Icon::Mesh}, {"Skins", Icon::Skins}, {"Weights", Icon::Weights}, {"Animations", Icon::Animations},
         {"Events", Icon::Events}, {"Dopesheet", Icon::Key}, {"Graph", Icon::CurveBezier}, {"Animation Layers", Icon::Onion}, {"Pose Library", Icon::Pose},
-        {"State Machine", Icon::Constraints}, {"Root Motion", Icon::Translate}, {"Metrics", Icon::Metrics}, {"Problems", Icon::Problems}, {"Outline", Icon::Image},
+        {"State Machine", Icon::Constraints}, {"Root Motion", Icon::Translate}, {"Ragdoll", Icon::PhysicsCon}, {"Metrics", Icon::Metrics}, {"Problems", Icon::Problems}, {"Outline", Icon::Image},
         {"Preview", Icon::Play}, {"Reference Layers", Icon::ImagesFolder}, {"Tree", Icon::Skeleton}};
     for (const auto& [panel, icon] : icons) if (name == panel) return icon;
     return Icon::Adjust; // Properties
@@ -175,6 +175,7 @@ void Editor::headerViewsMenu() {
     view("Pose Library", nullptr, showPoses);
     view("State Machine", nullptr, showStateMachine);
     view("Root Motion", nullptr, showRootMotion);
+    view("Ragdoll", nullptr, showRagdoll);
     ImGui::Separator();
     view("Metrics", "Alt+M", showMetrics);
     view("Problems", "Alt+B", showProblems);

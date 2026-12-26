@@ -67,6 +67,10 @@ struct PhysicsConstraint {
 
 struct SliderConstraint { float time = 0, mix = 1; bool active = true; };
 
+/** A bone posed from outside (a ragdoll): its world matrix replaces what the animation and the constraints give it. Without
+ *  `placed` its origin stays where its parent carries it. Constraints that move such a bone are left out. */
+struct BoneOverride { bool on = false, placed = false; float a = 1, b = 0, c = 0, d = 1, x = 0, y = 0; };
+
 enum class Physics { None, Reset, Update, Pose };
 
 struct Skeleton {
@@ -108,6 +112,9 @@ struct Skeleton {
     bool worldVertices(const Slot& slot, const Attachment& a, std::vector<float>& out) const;
     /** Axis-aligned bounds of all visible attachments. Returns false if empty. */
     bool bounds(float& minX, float& minY, float& maxX, float& maxY) const;
+
+    std::vector<BoneOverride> overrides; // empty, or one per bone (Ragdoll.h)
+    bool overridden(int bone) const { return bone < (int)overrides.size() && overrides[bone].on; }
 
     WorldMatrix rootMatrix; // virtual parent of the root bone
 };

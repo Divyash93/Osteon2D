@@ -14,7 +14,7 @@
 // The skeleton draws with the Osteon2D WebGL renderer inside Phaser's WebGL context, through Phaser's Extern game object,
 // so it follows cameras (scroll, zoom, rotation), containers and depth like any other game object. Skeleton units are
 // pixels; y points down like Phaser's.
-import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Atlas, MeshBuilder } from "./osteon.js";
+import { SkeletonData, Skeleton, AnimationState, StateMachine, StateMachineRunner, Ragdoll, RagdollData, Atlas, MeshBuilder } from "./osteon.js";
 import { Renderer } from "./osteon-webgl.js";
 
 const SKEL = "osteon-skeleton:", ATLAS = "osteon-atlas:", PAGE = "osteon-page:";
@@ -56,6 +56,8 @@ export function installOsteon(Phaser = globalThis.Phaser) {
       if (options.skin) this.skeleton.setSkinByName(options.skin);
       if (options.animation) this.setAnimation(options.animation, this.loop, 0);
       this.stateMachine = null;
+      this.ragdoll = null;
+      if (options.ragdoll) this.setRagdoll(options.ragdoll, options.colliders);
       if (options.stateMachine) this.setStateMachine(options.stateMachine);
       this.updatePose(0);
     }
@@ -84,15 +86,31 @@ export function installOsteon(Phaser = globalThis.Phaser) {
       return this.stateMachine;
     }
 
+    /** Loads a ragdoll made in Osteon2D (text or object of name.ragdoll.json; null removes it) and returns it:
+     *  ragdoll.start(hero.skeleton, vx, vy), ragdoll.hit(hero.skeleton, "head", vx, vy), ragdoll.getUp(). Everything is in skeleton
+     *  units with y up. colliders is what it lands on, seen from this object (see Ragdoll); the default is a floor at its feet. */
+    setRagdoll(json, colliders) {
+      this.skeleton.overrides = null;
+      this.ragdoll = json ? new Ragdoll(this.skeletonData, RagdollData.fromJson(json)) : null;
+      if (this.ragdoll) this.ragdoll.colliders = colliders || [{ type: "ground", x: 0, y: 0, nx: 0, ny: 1 }];
+      return this.ragdoll;
+    }
+
     /** Advances the animation by dt seconds (game objects on the update list do this every frame). */
     updatePose(dt) {
-      if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
+      if (this.ragdoll && this.ragdoll.limp); // nobody sees the animation: it waits
+      else if (this.stateMachine) this.stateMachine.update(dt, this.state); else this.state.update(dt);
       const sk = this.skeleton;
       sk.update(dt);
-      if (this._lastX !== undefined) sk.physicsTranslate((this.x - this._lastX) / (this.scaleX || 1), -(this.y - this._lastY) / (this.scaleY || 1));
+      if (this._lastX !== undefined) {
+        const dx = (this.x - this._lastX) / (this.scaleX || 1), dy = -(this.y - this._lastY) / (this.scaleY || 1);
+        sk.physicsTranslate(dx, dy);
+        if (this.ragdoll) this.ragdoll.translate(dx, dy);
+      }
       this._lastX = this.x; this._lastY = this.y;
       sk.setToSetupPose();
       this.state.apply(sk);
+      if (this.ragdoll) this.ragdoll.update(sk, dt);
       sk.updateWorldTransform();
       this.batches = this.asset.builder.build(sk);
     }

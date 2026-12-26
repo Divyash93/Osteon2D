@@ -87,6 +87,9 @@ namespace Osteon2D.Editor
             var states = AssetDatabase.LoadAssetAtPath<TextAsset>(dir + "/" + Value(values, "states", baseName + ".states.json"));
             if (states != null && asset.stateMachineJson != states) { asset.stateMachineJson = states; EditorUtility.SetDirty(asset); AssetDatabase.SaveAssets(); }
             if (asset.stateMachineJson != null) asset.GetStateMachine(true);
+            var ragdoll = AssetDatabase.LoadAssetAtPath<TextAsset>(dir + "/" + Value(values, "ragdoll", baseName + ".ragdoll.json"));
+            if (ragdoll != null && asset.ragdollJson != ragdoll) { asset.ragdollJson = ragdoll; EditorUtility.SetDirty(asset); AssetDatabase.SaveAssets(); }
+            if (asset.ragdollJson != null) asset.GetRagdoll(true);
 
             string prefabPath = dir + "/" + baseName + ".prefab";
             bool prefabCreated = false;
@@ -98,6 +101,7 @@ namespace Osteon2D.Editor
                 anim.initialSkin = Value(values, "skin", "default");
                 anim.animationName = Value(values, "animation", "");
                 anim.useStateMachine = asset.stateMachineJson != null;
+                if (asset.ragdollJson != null) go.AddComponent<OsteonRagdoll>();
                 PrefabUtility.SaveAsPrefabAsset(go, prefabPath);
                 Object.DestroyImmediate(go);
                 prefabCreated = true;
